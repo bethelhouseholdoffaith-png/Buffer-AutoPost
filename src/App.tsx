@@ -8,6 +8,11 @@ import { SettingsModal, AppSettings } from './components/SettingsModal';
 import { EditPostModal } from './components/EditPostModal';
 import { OnboardingModal } from './features/onboarding/OnboardingModal';
 import { WelcomeAnimation } from './components/WelcomeAnimation';
+import { InstallPwaModal } from './components/InstallPwaModal';
+import { MobileBottomNav, StudioTab } from './components/MobileBottomNav';
+import { LiquidGlassButton } from './components/LiquidGlassButton';
+import { ContentLibraryView } from './components/ContentLibraryView';
+import { AnalyticsView } from './components/AnalyticsView';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { AdminDashboard } from './features/admin/AdminDashboard';
 import {
@@ -103,14 +108,27 @@ export default function App() {
   const [isRefreshingChannels, setIsRefreshingChannels] = useState(false);
   const [appBanner, setAppBanner] = useState<string | null>(null);
 
-  // Selected Channel Filter
+  // Selected Channel Filter & Unified 8-View Navigation Tab
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>('all');
+  const [activeTab, setActiveTab] = useState<StudioTab>('home');
+
+  const handleSelectTab = (tab: StudioTab) => {
+    setActiveTab(tab);
+    if (tab === 'settings') {
+      setIsSettingsOpen(true);
+    } else if (tab === 'create-post') {
+      setTargetDateKey(nextOpenSpot.dateKey);
+      setTargetTime(undefined);
+      setIsUploadWizardOpen(true);
+    }
+  };
 
   // Modals & Drawers
   const [isKeyModalOpen, setIsKeyModalOpen] = useState(false);
   const [keyModalInitialStep, setKeyModalInitialStep] = useState<1 | 2>(1);
   const [isUploadWizardOpen, setIsUploadWizardOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [editingPost, setEditingPost] = useState<ScheduledPostItem | null>(null);
 
@@ -398,6 +416,19 @@ export default function App() {
     await updateCloudPost(updated.id, updated);
   };
 
+  const handleDuplicateDraft = async (post: ScheduledPostItem) => {
+    const duplicated: ScheduledPostItem = {
+      ...post,
+      id: `draft-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      title: `${post.title} (Draft Copy)`,
+      status: 'draft',
+      bufferPostIds: undefined,
+      createdAt: Date.now(),
+    };
+    setScheduledPosts((prev) => [duplicated, ...prev]);
+    await createCloudPost(duplicated);
+  };
+
   const themeClasses =
     settings.theme === 'light'
       ? 'bg-[#ffffff] text-[#111111]'
@@ -564,6 +595,7 @@ export default function App() {
               }}
               onOpenKeyModal={handleOpenKeyModal}
               onOpenSettings={() => setIsSettingsOpen(true)}
+              onOpenInstall={() => setIsInstallModalOpen(true)}
               onOpenAdmin={authUser.role === 'admin' ? navigateToAdmin : undefined}
               onLogout={handleLogout}
               onRefreshChannels={() => loadBufferBootstrap(true)}
@@ -580,6 +612,16 @@ export default function App() {
               weeklyPostCounts={weeklyPostCounts}
               rateLimit={rateLimit}
               theme={settings.theme}
+              activeTab={activeTab}
+              onSelectTab={handleSelectTab}
+            />
+
+            {/* iPhone-First Mobile Bottom Glass Navigation */}
+            <MobileBottomNav
+              activeTab={activeTab}
+              onSelectTab={handleSelectTab}
+              theme={settings.theme}
+              liquidGlass={settings.liquidGlass}
             />
 
             {/* Middle Calendar */}
@@ -635,39 +677,126 @@ export default function App() {
                 </div>
               )}
 
-              <CalendarGrid
-                currentDate={currentCalendarDate}
-                onPrevMonth={() =>
-                  setCurrentCalendarDate(
-                    (d) => new Date(d.getFullYear(), d.getMonth() - 1, 1)
-                  )
-                }
-                onNextMonth={() =>
-                  setCurrentCalendarDate(
-                    (d) => new Date(d.getFullYear(), d.getMonth() + 1, 1)
-                  )
-                }
-                onToday={() => {
-                  const now = new Date();
-                  setCurrentCalendarDate(new Date(now.getFullYear(), now.getMonth(), 1));
-                }}
-                scheduledPosts={
-                  selectedChannelId && selectedChannelId !== 'all'
-                    ? scheduledPosts.filter(
-                        (p) => p.channelId === selectedChannelId || p.channelId === 'all'
-                      )
-                    : scheduledPosts
-                }
-                nextOpenDateKey={nextOpenSpot.dateKey}
-                nextOpenTime={nextOpenSpot.time}
-                nextOpenTimeLabel={nextOpenSpot.label}
-                onOpenUploadForDate={handleOpenUploadForDate}
-                onEditPost={(post) => setEditingPost(post)}
-                onDeletePost={handleDeletePost}
-                channels={channels}
-                selectedChannelId={selectedChannelId}
-                theme={settings.theme}
-              />
+              {activeTab === 'library' ? (
+                <ContentLibraryView
+                  posts={scheduledPosts}
+                  channels={channels}
+                  theme={settings.theme}
+                  liquidGlass={settings.liquidGlass}
+                  onEditPost={(post) => setEditingPost(post)}
+                  onDeletePost={handleDeletePost}
+                  onDuplicateDraft={handleDuplicateDraft}
+                  onOpenUpload={() => {
+                    setTargetDateKey(nextOpenSpot.dateKey);
+                    setTargetTime(undefined);
+                    setIsUploadWizardOpen(true);
+                  }}
+                />
+              ) : activeTab === 'ai-studio' ? (
+                <div className="flex-1 p-6 overflow-y-auto space-y-4 font-sans">
+                  <div>
+                    <h2 className="text-lg font-extrabold text-white">AI Studio & Video Grounding</h2>
+                    <p className="text-xs text-[#9ea3ae]">Generate grounded video titles, captions, hashtags, and variations using Gemini API.</p>
+                  </div>
+                  <div className="p-6 rounded-2xl border border-amber-500/30 bg-amber-950/20 space-y-3">
+                    <h3 className="text-sm font-bold text-amber-200">Gemini API Integration Status</h3>
+                    <p className="text-xs text-amber-300/80 leading-relaxed">
+                      {keyStatus.hasGeminiKey
+                        ? 'Your Gemini API key is securely configured. Use the Upload Wizard when scheduling videos to automatically run AI video analysis and title generation.'
+                        : 'Gemini API key is not yet connected. Click below to connect your key and unlock automated AI video content generation.'}
+                    </p>
+                    {!keyStatus.hasGeminiKey && (
+                      <LiquidGlassButton
+                        isLight={isLight}
+                        liquidGlass={settings.liquidGlass}
+                        onClick={() => handleOpenKeyModal(2)}
+                      >
+                        Connect Gemini Key
+                      </LiquidGlassButton>
+                    )}
+                  </div>
+                </div>
+              ) : activeTab === 'analytics' ? (
+                <AnalyticsView
+                  channels={channels}
+                  keyStatus={keyStatus}
+                  theme={settings.theme}
+                  liquidGlass={settings.liquidGlass}
+                  onOpenKeyModal={handleOpenKeyModal}
+                />
+              ) : activeTab === 'social' ? (
+                <div className="flex-1 p-6 overflow-y-auto space-y-4 font-sans">
+                  <div>
+                    <h2 className="text-lg font-extrabold text-white">Connected Social Accounts</h2>
+                    <p className="text-xs text-[#9ea3ae]">Manage your Buffer-connected channels and platforms.</p>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {channels.length === 0 ? (
+                      <div className="p-6 rounded-2xl border border-[#22242c] bg-[#111318] text-center space-y-3 col-span-full">
+                        <p className="text-xs text-[#7b808c]">No social channels connected via Buffer yet.</p>
+                        <LiquidGlassButton
+                          isLight={isLight}
+                          liquidGlass={settings.liquidGlass}
+                          onClick={() => handleOpenKeyModal(1)}
+                        >
+                          Connect Buffer Account
+                        </LiquidGlassButton>
+                      </div>
+                    ) : (
+                      channels.map((ch) => (
+                        <div key={ch.id} className="p-4 rounded-2xl border border-[#22242c] bg-[#111318] flex items-center justify-between">
+                          <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center font-bold text-white">
+                              {ch.service.charAt(0).toUpperCase()}
+                            </div>
+                            <div>
+                              <p className="text-xs font-bold text-white">{ch.name}</p>
+                              <p className="text-[10px] text-[#7b808c] capitalize">{ch.service}</p>
+                            </div>
+                          </div>
+                          <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                            Connected
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <CalendarGrid
+                  currentDate={currentCalendarDate}
+                  onPrevMonth={() =>
+                    setCurrentCalendarDate(
+                      (d) => new Date(d.getFullYear(), d.getMonth() - 1, 1)
+                    )
+                  }
+                  onNextMonth={() =>
+                    setCurrentCalendarDate(
+                      (d) => new Date(d.getFullYear(), d.getMonth() + 1, 1)
+                    )
+                  }
+                  onToday={() => {
+                    const now = new Date();
+                    setCurrentCalendarDate(new Date(now.getFullYear(), now.getMonth(), 1));
+                  }}
+                  scheduledPosts={
+                    selectedChannelId && selectedChannelId !== 'all'
+                      ? scheduledPosts.filter(
+                          (p) => p.channelId === selectedChannelId || p.channelId === 'all'
+                        )
+                      : scheduledPosts
+                  }
+                  nextOpenDateKey={nextOpenSpot.dateKey}
+                  nextOpenTime={nextOpenSpot.time}
+                  nextOpenTimeLabel={nextOpenSpot.label}
+                  onOpenUploadForDate={handleOpenUploadForDate}
+                  onEditPost={(post) => setEditingPost(post)}
+                  onDeletePost={handleDeletePost}
+                  channels={channels}
+                  selectedChannelId={selectedChannelId}
+                  theme={settings.theme}
+                />
+              )}
             </main>
 
             {/* 4-Step Upload Wizard Modal */}
@@ -711,6 +840,14 @@ export default function App() {
               onOpenKeyOnboarding={handleOpenKeyModal}
               onClearIntegrationKey={handleClearIntegrationKey}
               onRuntimeChanged={bootSession}
+            />
+
+            {/* Install PWA Modal */}
+            <InstallPwaModal
+              isOpen={isInstallModalOpen}
+              onClose={() => setIsInstallModalOpen(false)}
+              theme={settings.theme}
+              liquidGlass={settings.liquidGlass}
             />
           </motion.div>
         </div>

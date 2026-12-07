@@ -660,3 +660,181 @@ export async function updateBufferGraphQLPost(
   invalidateBufferSessionCache(token);
   return { success: true, post: payload?.post, rateLimit };
 }
+
+// ==========================================
+// Buffer Real Analytics & Post Insights
+// ==========================================
+
+export const GET_AGGREGATED_METRICS_QUERY = `
+  query GetAggregatedMetrics($input: AggregatedPostMetricsInput!) {
+    aggregatedPostMetrics(input: $input) {
+      metricsUpdatedAt
+      metrics {
+        name
+        description
+        type
+        unit
+        value
+      }
+    }
+  }
+`;
+
+export const GET_CHANNEL_POSTS_QUERY = `
+  query GetChannelPosts($input: PostsInput!, $first: Int) {
+    posts(input: $input, first: $first) {
+      edges {
+        node {
+          id
+          text
+          status
+          dueAt
+          sentAt
+          channelId
+          channelService
+          createdAt
+          metrics {
+            name
+            type
+            value
+            unit
+            description
+          }
+          assets {
+            ... on VideoAsset {
+              source
+              thumbnail
+            }
+            ... on ImageAsset {
+              source
+              thumbnail
+            }
+          }
+        }
+      }
+    }
+  }
+`;
+
+const analyticsCache = new Map<string, { fetchedAt: number; data: any }>();
+const ANALYTICS_CACHE_TTL_MS = 2 * 60 * 1000; // 2 minutes
+
+export async function fetchBufferAnalytics(
+  token: string,
+  params: {
+    organizationId: string;
+    channelIds?: string[];
+    startDateTime: string;
+    endDateTime: string;
+  }
+): Promise<{
+  metricsUpdatedAt?: string;
+  metrics: Array<{
+    name: string;
+    description: string;
+    type: string;
+    unit: string;
+    value: number;
+  }>;
+  rateLimit: BufferRateLimitSnapshot;
+}> {
+  const tokenHash = hashCredential(token);
+  const cacheKey = `${tokenHash}:${params.organizationId}:${(params.channelIds || []).sort().join(',')}:${params.startDateTime}:${params.endDateTime}`;
+
+  const cached = analyticsCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < ANALYTICS_CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  const input: Record<string, any> = {
+    organizationId: params.organizationId,
+    startDateTime: params.startDateTime,
+    endDateTime: params.endDateTime,
+  };
+  if (Array.isArray(params.channelIds) && params.channelIds.length > 0) {
+    input.channelIds = params.channelIds;
+  }
+
+  try {
+    const { data, rateLimit } = await executeBufferGraphQL(token, GET_AGGREGATED_METRICS_QUERY, {
+      input,
+    });
+    const result = {
+      metricsUpdatedAt: data?.aggregatedPostMetrics?.metricsUpdatedAt,
+      metrics: Array.isArray(data?.aggregatedPostMetrics?.metrics)
+        ? data.aggregatedPostMetrics.metrics
+        : [],
+      rateLimit,
+    };
+    analyticsCache.set(cacheKey, { fetchedAt: Date.now(), data: result });
+    return result;
+  } catch (err: any) {
+    // If the account has no metrics permission or platform unsupported, return empty metrics gracefully with rateLimit
+    if (/permission|not exposed|unsupported/i.test(err?.message || '')) {
+      return { metrics: [], rateLimit: getStoredRateLimit(token) };
+    }
+    throw err;
+  }
+}
+
+export async function fetchBufferPosts(
+  token: string,
+  params: {
+    organizationId: string;
+    channelIds?: string[];
+    status?: string[];
+    first?: number;
+  }
+): Promise<{
+  posts: Array<{
+    id: string;
+    text: string;
+    status: string;
+    dueAt?: string;
+    sentAt?: string;
+    channelId: string;
+    channelService: string;
+    createdAt?: string;
+    metrics?: Array<{ name: string; type: string; value: number; unit: string; description?: string }>;
+    assets?: Array<{ source?: string; thumbnail?: string }>;
+  }>;
+  rateLimit: BufferRateLimitSnapshot;
+}> {
+  const tokenHash = hashCredential(token);
+  const cacheKey = `posts:${tokenHash}:${params.organizationId}:${(params.channelIds || []).sort().join(',')}:${(params.status || []).sort().join(',')}:${params.first || 30}`;
+
+  const cached = analyticsCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < ANALYTICS_CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  const filter: Record<string, any> = {};
+  if (Array.isArray(params.channelIds) && params.channelIds.length > 0) {
+    filter.channelIds = params.channelIds;
+  }
+  if (Array.isArray(params.status) && params.status.length > 0) {
+    filter.status = params.status;
+  }
+
+  const input: Record<string, any> = {
+    organizationId: params.organizationId,
+  };
+  if (Object.keys(filter).length > 0) {
+    input.filter = filter;
+  }
+
+  try {
+    const { data, rateLimit } = await executeBufferGraphQL(token, GET_CHANNEL_POSTS_QUERY, {
+      input,
+      first: params.first || 30,
+    });
+    const edges = Array.isArray(data?.posts?.edges) ? data.posts.edges : [];
+    const posts = edges.map((e: any) => e.node).filter(Boolean);
+    const result = { posts, rateLimit };
+    analyticsCache.set(cacheKey, { fetchedAt: Date.now(), data: result });
+    return result;
+  } catch (err: any) {
+    return { posts: [], rateLimit: getStoredRateLimit(token) };
+  }
+}
+

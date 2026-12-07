@@ -7,6 +7,8 @@ import {
   BufferChannel,
   BufferRateLimitInfo,
   CloudScheduledPost,
+  BufferAnalyticsData,
+  BufferPostMetric,
   KeyStatus,
   PlatformPostOptions,
   SessionInfo,
@@ -461,6 +463,29 @@ export async function loadBufferBootstrap(forceRefresh = false): Promise<{
     success: true,
     channels: data.channels || [],
     rateLimit: data.rateLimit,
+  };
+}
+
+export async function fetchBufferAnalytics(params?: {
+  startDate?: string;
+  endDate?: string;
+  channelIds?: string[];
+}): Promise<BufferAnalyticsData> {
+  const qs = new URLSearchParams();
+  if (params?.startDate) qs.set('startDate', params.startDate);
+  if (params?.endDate) qs.set('endDate', params.endDate);
+  if (params?.channelIds && params.channelIds.length > 0) {
+    qs.set('channelIds', params.channelIds.join(','));
+  }
+  const query = qs.toString();
+  const data = await apiFetch<BufferAnalyticsData>(`/api/buffer/analytics${query ? `?${query}` : ''}`);
+  return {
+    metricsUpdatedAt: data.metricsUpdatedAt,
+    metrics: Array.isArray(data.metrics) ? data.metrics : [],
+    posts: Array.isArray(data.posts) ? data.posts : [],
+    rateLimit: data.rateLimit,
+    disconnected: Boolean(data.disconnected),
+    error: data.error,
   };
 }
 

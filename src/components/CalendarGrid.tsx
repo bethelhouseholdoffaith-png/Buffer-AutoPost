@@ -16,6 +16,11 @@ export interface ScheduledPostItem {
   dateKey: string; // "YYYY-MM-DD" (Local Time)
   videoUrl?: string;
   platformOptions?: PlatformPostOptions;
+  status?: 'draft' | 'scheduled' | 'published' | 'failed';
+  mediaType?: 'video' | 'image';
+  caption?: string;
+  createdAt?: number;
+  updatedAt?: number;
 }
 
 interface CalendarGridProps {

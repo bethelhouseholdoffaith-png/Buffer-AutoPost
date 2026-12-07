@@ -20,6 +20,8 @@ import {
   deleteBufferGraphQLPost,
   updateBufferGraphQLPost,
   getStoredRateLimit,
+  fetchBufferAnalytics,
+  fetchBufferPosts,
 } from './server/bufferService.js';
 import {
   validateGeminiApiKey,
@@ -378,6 +380,80 @@ app.get('/api/buffer/schedule', requireAuth, async (req, res) => {
     return res.status(err?.statusCode || 400).json({
       success: false,
       error: redactSecrets(err?.message || 'Failed to load Buffer schedules.', [token]),
+    });
+  }
+});
+
+app.get('/api/buffer/analytics', requireAuth, async (req, res) => {
+  const { bufferToken: token } = await getUserCredentials(req.authUser!.id);
+  if (!token) {
+    return res.json({
+      success: true,
+      disconnected: true,
+      metrics: [],
+      posts: [],
+      error: 'Buffer API key is not connected.',
+    });
+  }
+
+  try {
+    const bootstrap = await fetchBufferBootstrap(token);
+    const orgId = bootstrap.organizations[0]?.id;
+    if (!orgId) {
+      return res.json({
+        success: true,
+        disconnected: false,
+        metrics: [],
+        posts: [],
+        error: 'No organization found in connected Buffer account.',
+      });
+    }
+
+    const { startDate, endDate, channelIds } = req.query;
+    const endDateTime = endDate ? new Date(String(endDate)).toISOString() : new Date().toISOString();
+    // Default to 30 days ago
+    const startDateTime = startDate
+      ? new Date(String(startDate)).toISOString()
+      : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+
+    const selectedChannels = channelIds
+      ? String(channelIds)
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : undefined;
+
+    const [analyticsResult, postsResult] = await Promise.all([
+      fetchBufferAnalytics(token, {
+        organizationId: orgId,
+        channelIds: selectedChannels,
+        startDateTime,
+        endDateTime,
+      }),
+      fetchBufferPosts(token, {
+        organizationId: orgId,
+        channelIds: selectedChannels,
+        status: ['sent', 'scheduled'],
+        first: 30,
+      }),
+    ]);
+
+    return res.json({
+      success: true,
+      disconnected: false,
+      metricsUpdatedAt: analyticsResult.metricsUpdatedAt,
+      metrics: analyticsResult.metrics,
+      posts: postsResult.posts,
+      rateLimit: analyticsResult.rateLimit,
+    });
+  } catch (err: any) {
+    return res.json({
+      success: false,
+      disconnected: false,
+      metrics: [],
+      posts: [],
+      error: redactSecrets(err?.message || 'Failed to fetch Buffer analytics.', [token]),
+      rateLimit: getStoredRateLimit(token),
     });
   }
 });

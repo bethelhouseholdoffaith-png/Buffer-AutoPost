@@ -56,6 +56,11 @@ export interface DbScheduledPost {
   dateKey: string;
   videoUrl: string;
   platformOptions?: Record<string, unknown>;
+  status?: 'draft' | 'scheduled' | 'published' | 'failed';
+  mediaType?: 'video' | 'image';
+  caption?: string;
+  createdAt?: number;
+  updatedAt?: number;
 }
 
 const DEFAULT_PREFS: DbPreferences = {
@@ -198,6 +203,16 @@ export async function initDatabase(): Promise<void> {
 
       CREATE INDEX IF NOT EXISTS idx_audit_created ON admin_audit_logs(created_at DESC);
     `);
+
+    try {
+      await db.execute(`ALTER TABLE scheduled_posts ADD COLUMN status TEXT DEFAULT 'scheduled'`);
+    } catch {}
+    try {
+      await db.execute(`ALTER TABLE scheduled_posts ADD COLUMN media_type TEXT DEFAULT 'video'`);
+    } catch {}
+    try {
+      await db.execute(`ALTER TABLE scheduled_posts ADD COLUMN caption TEXT`);
+    } catch {}
 
     await bootstrapAdminFromEnv();
   })();
@@ -796,6 +811,11 @@ export async function getUserScheduledPosts(userId: string): Promise<DbScheduled
     platformOptions: r.platform_options_json
       ? JSON.parse(String(r.platform_options_json))
       : undefined,
+    status: (r.status as 'draft' | 'scheduled' | 'published' | 'failed') || 'scheduled',
+    mediaType: (r.media_type as 'video' | 'image') || 'video',
+    caption: r.caption ? String(r.caption) : String(r.title),
+    createdAt: r.created_at ? Number(r.created_at) : undefined,
+    updatedAt: r.updated_at ? Number(r.updated_at) : undefined,
   }));
 }
 
@@ -808,8 +828,8 @@ export async function upsertUserScheduledPost(
   const now = Date.now();
   await db.execute({
     sql: `INSERT INTO scheduled_posts
-          (id, user_id, channel_id, channel_name, service, avatar, time_label, title, date_key, video_url, buffer_post_ids_json, platform_options_json, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (id, user_id, channel_id, channel_name, service, avatar, time_label, title, date_key, video_url, buffer_post_ids_json, platform_options_json, status, media_type, caption, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(user_id, id) DO UPDATE SET
             channel_id = excluded.channel_id,
             channel_name = excluded.channel_name,
@@ -821,6 +841,9 @@ export async function upsertUserScheduledPost(
             video_url = excluded.video_url,
             buffer_post_ids_json = excluded.buffer_post_ids_json,
             platform_options_json = excluded.platform_options_json,
+            status = excluded.status,
+            media_type = excluded.media_type,
+            caption = excluded.caption,
             updated_at = excluded.updated_at`,
     args: [
       post.id,
@@ -835,7 +858,10 @@ export async function upsertUserScheduledPost(
       post.videoUrl || '',
       post.bufferPostIds ? JSON.stringify(post.bufferPostIds) : null,
       post.platformOptions ? JSON.stringify(post.platformOptions) : null,
-      now,
+      post.status || 'scheduled',
+      post.mediaType || 'video',
+      post.caption || post.title || '',
+      post.createdAt || now,
       now,
     ],
   });

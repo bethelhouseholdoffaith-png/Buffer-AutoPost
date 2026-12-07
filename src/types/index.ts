@@ -99,6 +99,41 @@ export interface CloudScheduledPost {
   dateKey: string;
   videoUrl?: string;
   platformOptions?: PlatformPostOptions;
+  status?: 'draft' | 'scheduled' | 'published' | 'failed';
+  mediaType?: 'video' | 'image';
+  caption?: string;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface BufferPostMetric {
+  name: string;
+  description?: string;
+  type: string;
+  unit?: string;
+  value: number;
+}
+
+export interface BufferPostItem {
+  id: string;
+  text: string;
+  status: string;
+  dueAt?: string;
+  sentAt?: string;
+  channelId: string;
+  channelService: string;
+  createdAt?: string;
+  metrics?: BufferPostMetric[];
+  assets?: Array<{ source?: string; thumbnail?: string }>;
+}
+
+export interface BufferAnalyticsData {
+  metricsUpdatedAt?: string;
+  metrics: BufferPostMetric[];
+  posts: BufferPostItem[];
+  rateLimit?: BufferRateLimitInfo;
+  disconnected?: boolean;
+  error?: string;
 }
 
 export interface AuthSnapshot {

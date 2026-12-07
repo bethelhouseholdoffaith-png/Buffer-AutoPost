@@ -22,7 +22,16 @@ import {
   RefreshCw,
   Shield,
   LogOut,
+  Download,
+  Home,
+  FolderOpen,
+  Sparkles,
+  PlusCircle,
+  Calendar,
+  BarChart3,
+  Share2,
 } from 'lucide-react';
+import { StudioTab } from './MobileBottomNav';
 
 interface SidebarProps {
   currentUser: AuthUser;
@@ -33,6 +42,7 @@ interface SidebarProps {
   onOpenKeyModal: (step?: 1 | 2) => void;
   onOpenSettings: () => void;
   onOpenAdmin?: () => void;
+  onOpenInstall?: () => void;
   onLogout: () => Promise<void>;
   onRefreshChannels?: () => void;
   isRefreshingChannels?: boolean;
@@ -48,6 +58,8 @@ interface SidebarProps {
   weeklyPostCounts?: Record<string, number>;
   rateLimit?: BufferRateLimitInfo;
   theme?: 'black' | 'charcoal' | 'light';
+  activeTab: StudioTab;
+  onSelectTab: (tab: StudioTab) => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -59,6 +71,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenKeyModal,
   onOpenSettings,
   onOpenAdmin,
+  onOpenInstall,
   onLogout,
   onRefreshChannels,
   isRefreshingChannels = false,
@@ -74,6 +87,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   weeklyPostCounts = {},
   rateLimit = {},
   theme = 'black',
+  activeTab,
+  onSelectTab,
 }) => {
   const isAllSelected = selectedChannelId === null || selectedChannelId === 'all';
   const isLight = theme === 'light';
@@ -215,8 +230,57 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         )}
 
+        {/* Unified 8-View Navigation Menu */}
+        <div className={`space-y-1 ${collapsed ? 'w-full flex flex-col items-center' : 'w-full'}`}>
+          {!collapsed && (
+            <div className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#7b808c]">
+              Workspace Navigation
+            </div>
+          )}
+          {[
+            { id: 'home' as StudioTab, label: 'Home Dashboard', icon: <Home className="w-4 h-4 shrink-0" /> },
+            { id: 'library' as StudioTab, label: 'Content Library', icon: <FolderOpen className="w-4 h-4 shrink-0" /> },
+            { id: 'ai-studio' as StudioTab, label: 'AI Studio', icon: <Sparkles className="w-4 h-4 shrink-0 text-amber-400" /> },
+            { id: 'create-post' as StudioTab, label: 'Create Post', icon: <PlusCircle className="w-4 h-4 shrink-0" /> },
+            { id: 'calendar' as StudioTab, label: 'Calendar Schedule', icon: <Calendar className="w-4 h-4 shrink-0" /> },
+            { id: 'analytics' as StudioTab, label: 'Analytics Hub', icon: <BarChart3 className="w-4 h-4 shrink-0 text-emerald-400" /> },
+            { id: 'social' as StudioTab, label: 'Social Accounts', icon: <Share2 className="w-4 h-4 shrink-0" /> },
+            { id: 'settings' as StudioTab, label: 'Studio Settings', icon: <Settings className="w-4 h-4 shrink-0" /> },
+          ].map((item) => {
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  onSelectTab(item.id);
+                  onCloseMobile();
+                }}
+                title={item.label}
+                className={`flex items-center rounded-xl text-xs font-semibold transition cursor-pointer ${
+                  collapsed ? 'w-10 h-10 justify-center p-0' : 'w-full justify-between px-3 py-2'
+                } ${
+                  isActive
+                    ? isLight
+                      ? 'bg-black text-white shadow-sm'
+                      : 'bg-white text-black shadow-sm'
+                    : isLight
+                    ? 'text-neutral-700 hover:bg-neutral-200/80 hover:text-black'
+                    : 'text-[#9ea3ae] hover:bg-white/[0.06] hover:text-white'
+                }`}
+              >
+                <span className={`flex items-center gap-2.5 min-w-0 ${collapsed ? 'justify-center' : ''}`}>
+                  {item.icon}
+                  {!collapsed && <span className="truncate">{item.label}</span>}
+                </span>
+                {!collapsed && isActive && <ChevronRight className="w-3 h-3 opacity-60 shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+
         {/* Primary Upload Action */}
-        <div className={collapsed ? 'w-full flex justify-center' : 'w-full'}>
+        <div className={collapsed ? 'w-full flex justify-center pt-2' : 'w-full pt-2'}>
           <button
             onClick={() => {
               onOpenUpload();
@@ -422,6 +486,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className="flex items-center gap-2">
               <Shield className="w-3.5 h-3.5 shrink-0" />
               {!collapsed && <span>Admin Console</span>}
+            </span>
+            {!collapsed && <ChevronRight className="w-3.5 h-3.5 text-[#737373]" />}
+          </button>
+        )}
+
+        {onOpenInstall && (
+          <button
+            type="button"
+            onClick={() => {
+              onOpenInstall();
+              onCloseMobile();
+            }}
+            title="Install App"
+            className={`flex items-center rounded-xl text-xs font-semibold border transition cursor-pointer ${
+              collapsed ? 'w-10 h-10 justify-center p-0' : 'w-full justify-between px-3 py-2'
+            } ${
+              isLight
+                ? 'border-neutral-300 bg-white text-neutral-900 hover:border-black'
+                : 'border-[#252832] bg-[#12141a] text-white hover:border-white/40'
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <Download className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+              {!collapsed && <span>Install PWA App</span>}
             </span>
             {!collapsed && <ChevronRight className="w-3.5 h-3.5 text-[#737373]" />}
           </button>
