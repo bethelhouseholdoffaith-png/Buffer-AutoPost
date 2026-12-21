@@ -9,3 +9,4 @@ tmp_analysis/
 .env*
 !.env.example
 data/
+.env
