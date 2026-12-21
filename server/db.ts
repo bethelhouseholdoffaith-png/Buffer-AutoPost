@@ -106,6 +106,8 @@ export interface DbSessionInfo {
 
 export interface DbScheduledPost {
   id: string;
+  organizationId?: string;
+  createdByUserId?: string | null;
   bufferPostIds?: Record<string, string>;
   bufferPostId?: string;
   isImported?: boolean;
@@ -323,6 +325,18 @@ export function getDb(): Client {
   return dbClient;
 }
 
+export function resetDbClientForTests(): void {
+  if (dbClient) {
+    try {
+      dbClient.close();
+    } catch {
+      // ignore close errors
+    }
+    dbClient = null;
+  }
+  initPromise = null;
+}
+
 export async function initDatabase(): Promise<void> {
   if (initPromise) return initPromise;
 
@@ -442,6 +456,13 @@ export async function initDatabase(): Promise<void> {
         data_blob BLOB NOT NULL,
         sha256 TEXT NOT NULL,
         size_bytes INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS system_settings (
+        key TEXT PRIMARY KEY,
+        value_json TEXT NOT NULL,
+        updated_by_user_id TEXT,
         updated_at INTEGER NOT NULL
       );
     `);
@@ -1186,6 +1207,51 @@ export interface DbWallpaperRecord {
   updatedAt: number;
 }
 
+export async function getSystemSetting<T = Record<string, unknown>>(
+  key: string
+): Promise<T | null> {
+  await initDatabase();
+  const db = getDb();
+  const res = await db.execute({
+    sql: `SELECT value_json FROM system_settings WHERE key = ? LIMIT 1`,
+    args: [key],
+  });
+  if (res.rows.length === 0 || !res.rows[0].value_json) return null;
+  try {
+    return JSON.parse(String(res.rows[0].value_json)) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function setSystemSetting(
+  key: string,
+  value: unknown,
+  updatedByUserId?: string | null
+): Promise<void> {
+  await initDatabase();
+  const db = getDb();
+  const now = Date.now();
+  await db.execute({
+    sql: `INSERT INTO system_settings (key, value_json, updated_by_user_id, updated_at)
+          VALUES (?, ?, ?, ?)
+          ON CONFLICT(key) DO UPDATE SET
+            value_json = excluded.value_json,
+            updated_by_user_id = excluded.updated_by_user_id,
+            updated_at = excluded.updated_at`,
+    args: [key, JSON.stringify(value), updatedByUserId || null, now],
+  });
+}
+
+export async function deleteSystemSetting(key: string): Promise<void> {
+  await initDatabase();
+  const db = getDb();
+  await db.execute({
+    sql: `DELETE FROM system_settings WHERE key = ?`,
+    args: [key],
+  });
+}
+
 export async function saveUserWallpaper(
   userId: string,
   params: { mimeType: string; data: Uint8Array; sha256: string }
@@ -1283,6 +1349,115 @@ export async function deleteUserWallpaper(userId: string): Promise<DbPreferences
   });
 }
 
+function mapScheduledPostRow(r: any): DbScheduledPost {
+  let bufferPostIds: Record<string, string> | undefined;
+  if (r.buffer_post_ids_json) {
+    try {
+      bufferPostIds = JSON.parse(String(r.buffer_post_ids_json));
+    } catch {
+      bufferPostIds = undefined;
+    }
+  }
+  let platformOptions: Record<string, unknown> | undefined;
+  if (r.platform_options_json) {
+    try {
+      platformOptions = JSON.parse(String(r.platform_options_json));
+    } catch {
+      platformOptions = undefined;
+    }
+  }
+  return {
+    id: String(r.id),
+    organizationId: r.organization_id ? String(r.organization_id) : undefined,
+    createdByUserId: r.user_id != null ? String(r.user_id) : null,
+    bufferPostIds,
+    bufferPostId: r.buffer_post_id ? String(r.buffer_post_id) : undefined,
+    isImported: Boolean(r.is_imported),
+    importedAt: r.imported_at != null ? Number(r.imported_at) : undefined,
+    publishedAt: r.published_at != null ? Number(r.published_at) : undefined,
+    channelId: String(r.channel_id),
+    channelName: String(r.channel_name),
+    service: String(r.service),
+    avatar: r.avatar ? String(r.avatar) : undefined,
+    time: String(r.time_label),
+    title: String(r.title),
+    dateKey: String(r.date_key),
+    videoUrl: String(r.video_url || ''),
+    platformOptions,
+    status: (r.status as 'draft' | 'scheduled' | 'published' | 'failed') || 'scheduled',
+    mediaType: (r.media_type as 'video' | 'image') || 'video',
+    caption: r.caption ? String(r.caption) : String(r.title),
+    createdAt: r.created_at ? Number(r.created_at) : undefined,
+    updatedAt: r.updated_at ? Number(r.updated_at) : undefined,
+  };
+}
+
+export async function getOrgChannels(organizationId: string): Promise<any[]> {
+  await initDatabase();
+  const db = getDb();
+  const res = await db.execute({
+    sql: `SELECT data_json FROM user_channels WHERE organization_id = ? ORDER BY updated_at DESC`,
+    args: [organizationId],
+  });
+  return res.rows
+    .map((r) => {
+      try {
+        return JSON.parse(String(r.data_json));
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+}
+
+export async function replaceOrgChannels(
+  organizationId: string,
+  actorUserId: string,
+  channels: any[]
+): Promise<void> {
+  await initDatabase();
+  const db = getDb();
+  const now = Date.now();
+  const tx = await db.transaction('write');
+  try {
+    await tx.execute({
+      sql: `DELETE FROM user_channels WHERE organization_id = ?`,
+      args: [organizationId],
+    });
+    const seen = new Set<string>();
+    for (const ch of channels) {
+      if (!ch?.id) continue;
+      const chId = String(ch.id);
+      if (seen.has(chId)) continue;
+      seen.add(chId);
+      await tx.execute({
+        sql: `INSERT INTO user_channels (id, user_id, organization_id, data_json, updated_at)
+              VALUES (?, ?, ?, ?, ?)`,
+        args: [chId, actorUserId, organizationId, JSON.stringify(ch), now],
+      });
+    }
+    await tx.commit();
+  } catch (err) {
+    if (!tx.closed) {
+      await tx.rollback();
+    }
+    throw err;
+  }
+}
+
+export async function removeOrgChannel(
+  organizationId: string,
+  channelId: string
+): Promise<boolean> {
+  await initDatabase();
+  const db = getDb();
+  const res = await db.execute({
+    sql: `DELETE FROM user_channels WHERE organization_id = ? AND id = ?`,
+    args: [organizationId, channelId],
+  });
+  return res.rowsAffected > 0;
+}
+
 export async function getUserChannels(userId: string): Promise<any[]> {
   await initDatabase();
   const db = getDb();
@@ -1304,17 +1479,35 @@ export async function getUserChannels(userId: string): Promise<any[]> {
 export async function replaceUserChannels(userId: string, channels: any[]): Promise<void> {
   await initDatabase();
   const db = getDb();
-  const now = Date.now();
-  await db.execute({
-    sql: `DELETE FROM user_channels WHERE user_id = ?`,
+  const userRes = await db.execute({
+    sql: `SELECT active_org_id FROM users WHERE id = ? LIMIT 1`,
     args: [userId],
   });
-  for (const ch of channels) {
-    if (!ch?.id) continue;
-    await db.execute({
-      sql: `INSERT INTO user_channels (id, user_id, data_json, updated_at) VALUES (?, ?, ?, ?)`,
-      args: [String(ch.id), userId, JSON.stringify(ch), now],
+  const activeOrgId = userRes.rows[0]?.active_org_id
+    ? String(userRes.rows[0].active_org_id)
+    : null;
+  if (activeOrgId) {
+    await replaceOrgChannels(activeOrgId, userId, channels);
+    return;
+  }
+  const now = Date.now();
+  const tx = await db.transaction('write');
+  try {
+    await tx.execute({
+      sql: `DELETE FROM user_channels WHERE user_id = ?`,
+      args: [userId],
     });
+    for (const ch of channels) {
+      if (!ch?.id) continue;
+      await tx.execute({
+        sql: `INSERT INTO user_channels (id, user_id, data_json, updated_at) VALUES (?, ?, ?, ?)`,
+        args: [String(ch.id), userId, JSON.stringify(ch), now],
+      });
+    }
+    await tx.commit();
+  } catch (err) {
+    if (!tx.closed) await tx.rollback();
+    throw err;
   }
 }
 
@@ -1327,6 +1520,45 @@ export async function removeUserChannel(userId: string, channelId: string): Prom
   });
 }
 
+export async function getOrgScheduledPosts(organizationId: string): Promise<DbScheduledPost[]> {
+  await initDatabase();
+  const db = getDb();
+  const res = await db.execute({
+    sql: `SELECT * FROM scheduled_posts WHERE organization_id = ? ORDER BY created_at DESC`,
+    args: [organizationId],
+  });
+  return res.rows.map(mapScheduledPostRow);
+}
+
+export async function getOrgScheduledPostById(
+  organizationId: string,
+  postId: string
+): Promise<DbScheduledPost | null> {
+  await initDatabase();
+  const db = getDb();
+  const res = await db.execute({
+    sql: `SELECT * FROM scheduled_posts WHERE organization_id = ? AND id = ? LIMIT 1`,
+    args: [organizationId, postId],
+  });
+  if (res.rows.length === 0) return null;
+  return mapScheduledPostRow(res.rows[0]);
+}
+
+export async function findPostOrgsByBufferPostId(bufferPostId: string): Promise<string[]> {
+  await initDatabase();
+  const db = getDb();
+  const trimmed = String(bufferPostId || '').trim();
+  if (!trimmed) return [];
+  const res = await db.execute({
+    sql: `SELECT DISTINCT organization_id
+          FROM scheduled_posts
+          WHERE organization_id IS NOT NULL
+            AND (buffer_post_id = ? OR buffer_post_ids_json LIKE ?)`,
+    args: [trimmed, `%"${trimmed.replace(/[%_\\]/g, '')}"%`],
+  });
+  return res.rows.map((r) => String(r.organization_id));
+}
+
 export async function getUserScheduledPosts(userId: string): Promise<DbScheduledPost[]> {
   await initDatabase();
   const db = getDb();
@@ -1334,34 +1566,12 @@ export async function getUserScheduledPosts(userId: string): Promise<DbScheduled
     sql: `SELECT * FROM scheduled_posts WHERE user_id = ? ORDER BY created_at DESC`,
     args: [userId],
   });
-  return res.rows.map((r) => ({
-    id: String(r.id),
-    bufferPostIds: r.buffer_post_ids_json ? JSON.parse(String(r.buffer_post_ids_json)) : undefined,
-    bufferPostId: r.buffer_post_id ? String(r.buffer_post_id) : undefined,
-    isImported: Boolean(r.is_imported),
-    importedAt: r.imported_at != null ? Number(r.imported_at) : undefined,
-    publishedAt: r.published_at != null ? Number(r.published_at) : undefined,
-    channelId: String(r.channel_id),
-    channelName: String(r.channel_name),
-    service: String(r.service),
-    avatar: r.avatar ? String(r.avatar) : undefined,
-    time: String(r.time_label),
-    title: String(r.title),
-    dateKey: String(r.date_key),
-    videoUrl: String(r.video_url || ''),
-    platformOptions: r.platform_options_json
-      ? JSON.parse(String(r.platform_options_json))
-      : undefined,
-    status: (r.status as 'draft' | 'scheduled' | 'published' | 'failed') || 'scheduled',
-    mediaType: (r.media_type as 'video' | 'image') || 'video',
-    caption: r.caption ? String(r.caption) : String(r.title),
-    createdAt: r.created_at ? Number(r.created_at) : undefined,
-    updatedAt: r.updated_at ? Number(r.updated_at) : undefined,
-  }));
+  return res.rows.map(mapScheduledPostRow);
 }
 
-export async function upsertUserScheduledPost(
-  userId: string,
+export async function upsertOrgScheduledPost(
+  organizationId: string,
+  actorUserId: string,
   post: DbScheduledPost
 ): Promise<DbScheduledPost> {
   await initDatabase();
@@ -1369,9 +1579,9 @@ export async function upsertUserScheduledPost(
   const now = Date.now();
   await db.execute({
     sql: `INSERT INTO scheduled_posts
-          (id, user_id, channel_id, channel_name, service, avatar, time_label, title, date_key, video_url, buffer_post_ids_json, buffer_post_id, is_imported, imported_at, published_at, platform_options_json, status, media_type, caption, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(user_id, id) DO UPDATE SET
+          (id, user_id, organization_id, channel_id, channel_name, service, avatar, time_label, title, date_key, video_url, buffer_post_ids_json, buffer_post_id, is_imported, imported_at, published_at, platform_options_json, status, media_type, caption, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(organization_id, id) DO UPDATE SET
             channel_id = excluded.channel_id,
             channel_name = excluded.channel_name,
             service = excluded.service,
@@ -1389,7 +1599,8 @@ export async function upsertUserScheduledPost(
             updated_at = excluded.updated_at`,
     args: [
       post.id,
-      userId,
+      post.createdByUserId || actorUserId,
+      organizationId,
       post.channelId,
       post.channelName,
       post.service,
@@ -1411,11 +1622,36 @@ export async function upsertUserScheduledPost(
       now,
     ],
   });
-  return post;
+  return {
+    ...post,
+    organizationId,
+    createdByUserId: post.createdByUserId || actorUserId,
+    updatedAt: now,
+  };
 }
 
-export async function importHistoricalBufferPosts(
+export async function upsertUserScheduledPost(
   userId: string,
+  post: DbScheduledPost
+): Promise<DbScheduledPost> {
+  await initDatabase();
+  const db = getDb();
+  const userRes = await db.execute({
+    sql: `SELECT active_org_id FROM users WHERE id = ? LIMIT 1`,
+    args: [userId],
+  });
+  const activeOrgId = userRes.rows[0]?.active_org_id
+    ? String(userRes.rows[0].active_org_id)
+    : null;
+  if (!activeOrgId) {
+    throw new Error('Active organization is required to save scheduled posts.');
+  }
+  return await upsertOrgScheduledPost(activeOrgId, userId, post);
+}
+
+export async function importOrgHistoricalBufferPosts(
+  organizationId: string,
+  actorUserId: string,
   candidates: Array<{
     bufferPostId: string;
     channelId: string;
@@ -1435,8 +1671,10 @@ export async function importHistoricalBufferPosts(
   const db = getDb();
 
   const existingRes = await db.execute({
-    sql: `SELECT channel_id, buffer_post_id, buffer_post_ids_json FROM scheduled_posts WHERE user_id = ?`,
-    args: [userId],
+    sql: `SELECT channel_id, buffer_post_id, buffer_post_ids_json
+          FROM scheduled_posts
+          WHERE organization_id = ?`,
+    args: [organizationId],
   });
 
   const knownKeys = new Set<string>();
@@ -1479,12 +1717,13 @@ export async function importHistoricalBufferPosts(
     const rowId = `buf-hist-${item.channelId}-${item.bufferPostId}`.slice(0, 140);
     const res = await db.execute({
       sql: `INSERT INTO scheduled_posts
-            (id, user_id, channel_id, channel_name, service, avatar, time_label, title, date_key, video_url, buffer_post_ids_json, buffer_post_id, is_imported, imported_at, published_at, platform_options_json, status, media_type, caption, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL, 'published', ?, ?, ?, ?)
+            (id, user_id, organization_id, channel_id, channel_name, service, avatar, time_label, title, date_key, video_url, buffer_post_ids_json, buffer_post_id, is_imported, imported_at, published_at, platform_options_json, status, media_type, caption, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL, 'published', ?, ?, ?, ?)
             ON CONFLICT DO NOTHING`,
       args: [
         rowId,
-        userId,
+        actorUserId,
+        organizationId,
         item.channelId,
         item.channelName,
         item.service,
@@ -1514,6 +1753,51 @@ export async function importHistoricalBufferPosts(
   }
 
   return { importedCount, skippedCount };
+}
+
+export async function importHistoricalBufferPosts(
+  userId: string,
+  candidates: Array<{
+    bufferPostId: string;
+    channelId: string;
+    channelName: string;
+    service: string;
+    avatar?: string;
+    time: string;
+    title: string;
+    caption: string;
+    dateKey: string;
+    mediaUrl?: string;
+    mediaType: 'video' | 'image';
+    publishedAt: number;
+  }>
+): Promise<{ importedCount: number; skippedCount: number }> {
+  await initDatabase();
+  const db = getDb();
+  const userRes = await db.execute({
+    sql: `SELECT active_org_id FROM users WHERE id = ? LIMIT 1`,
+    args: [userId],
+  });
+  const activeOrgId = userRes.rows[0]?.active_org_id
+    ? String(userRes.rows[0].active_org_id)
+    : null;
+  if (!activeOrgId) {
+    throw new Error('Active organization is required to import historical Buffer posts.');
+  }
+  return await importOrgHistoricalBufferPosts(activeOrgId, userId, candidates);
+}
+
+export async function deleteOrgScheduledPost(
+  organizationId: string,
+  postId: string
+): Promise<boolean> {
+  await initDatabase();
+  const db = getDb();
+  const res = await db.execute({
+    sql: `DELETE FROM scheduled_posts WHERE organization_id = ? AND id = ?`,
+    args: [organizationId, postId],
+  });
+  return res.rowsAffected > 0;
 }
 
 export async function deleteUserScheduledPost(userId: string, postId: string): Promise<void> {

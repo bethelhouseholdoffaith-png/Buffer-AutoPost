@@ -560,7 +560,11 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
     if (updatedRateLimit) {
       setRateLimit(updatedRateLimit);
     }
-    await createCloudPost(newPost);
+    const res = await createCloudPost(newPost);
+    if (!res.success) {
+      setScheduledPosts((prev) => prev.filter((p) => p.id !== newPost.id));
+      setAppBanner(res.error || 'Could not save this post to your organization.');
+    }
   };
 
   const handleDeletePost = async (post: ScheduledPostItem) => {
@@ -569,8 +573,14 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
       return;
     }
     const bufferIds = post.bufferPostIds ? Object.values(post.bufferPostIds) : [];
+    const previousPosts = scheduledPosts;
     setScheduledPosts((prev) => prev.filter((p) => p.id !== post.id));
-    await deleteCloudPost(post.id);
+    const res = await deleteCloudPost(post.id);
+    if (!res.success) {
+      setScheduledPosts(previousPosts);
+      setAppBanner(res.error || 'Could not delete this post from your organization.');
+      return;
+    }
 
     if (keyStatus.hasBufferKey && bufferIds.length > 0) {
       try {
@@ -612,8 +622,13 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
       }
     }
 
+    const previousPosts = scheduledPosts;
     setScheduledPosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-    await updateCloudPost(updated.id, updated);
+    const res = await updateCloudPost(updated.id, updated);
+    if (!res.success) {
+      setScheduledPosts(previousPosts);
+      setAppBanner(res.error || 'Could not update this post in your organization.');
+    }
   };
 
   const handleDuplicateDraft = async (post: ScheduledPostItem) => {
@@ -628,7 +643,11 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
       createdAt: Date.now(),
     };
     setScheduledPosts((prev) => [duplicated, ...prev]);
-    await createCloudPost(duplicated);
+    const res = await createCloudPost(duplicated);
+    if (!res.success) {
+      setScheduledPosts((prev) => prev.filter((p) => p.id !== duplicated.id));
+      setAppBanner(res.error || 'Could not create a draft copy in your organization.');
+    }
   };
 
   // Redirect unauthenticated users hitting /dashboard/* to /login

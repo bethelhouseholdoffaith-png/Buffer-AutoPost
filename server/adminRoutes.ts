@@ -10,6 +10,13 @@ import {
   recordAuditLog,
   revokeAllUserSessions,
 } from './db.js';
+import {
+  CloudflareAiError,
+  getAdminAiProviderStatus,
+  setAdminCloudflareTextModel,
+  testCloudflareConnection,
+} from './aiProvider.js';
+import { redactSecrets } from './cookies.js';
 
 export function registerAdminRoutes(app: Express) {
   // Overview statistics + recent audit logs
@@ -337,5 +344,105 @@ export function registerAdminRoutes(app: Express) {
     const limit = Math.min(200, Math.max(10, Number(req.query.limit || 80)));
     const logs = await listAuditLogs(limit);
     return res.json({ success: true, logs });
+  });
+
+  // ==========================================
+  // Admin-Only AI Provider Status & Config
+  // (Never returns CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN)
+  // ==========================================
+  app.get('/api/admin/ai/status', requireAuth, requireAdmin, async (_req, res) => {
+    try {
+      const status = await getAdminAiProviderStatus();
+      return res.json({ success: true, ...status });
+    } catch {
+      return res.status(500).json({
+        success: false,
+        error: 'Could not load AI provider configuration.',
+      });
+    }
+  });
+
+  app.post('/api/admin/ai/cloudflare/test', requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const overrideModel =
+        typeof req.body?.model === 'string' && req.body.model.trim()
+          ? req.body.model.trim()
+          : undefined;
+      const result = await testCloudflareConnection(overrideModel);
+      const status = await getAdminAiProviderStatus();
+
+      await recordAuditLog({
+        actorUserId: req.authUser!.id,
+        actorEmail: req.authUser!.email,
+        action: 'admin.ai_connection_tested',
+        details: {
+          provider: 'cloudflare',
+          model: result.model,
+          success: result.success,
+          latencyMs: result.latencyMs,
+          errorCode: result.errorCode || null,
+        },
+        ipAddress: getClientIp(req),
+      });
+
+      return res.json({
+        success: true,
+        testResult: result,
+        textProvider: status.textProvider,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: redactSecrets(err?.message || 'Cloudflare test failed.', [
+          process.env.CLOUDFLARE_API_TOKEN,
+          process.env.CLOUDFLARE_ACCOUNT_ID,
+        ]),
+      });
+    }
+  });
+
+  app.patch('/api/admin/ai/config', requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const resetToEnv = Boolean(req.body?.resetToEnv);
+      const rawModel =
+        resetToEnv
+          ? null
+          : typeof req.body?.textModel === 'string'
+          ? req.body.textModel
+          : '';
+
+      const updated = await setAdminCloudflareTextModel(rawModel, req.authUser!.id);
+      const status = await getAdminAiProviderStatus();
+
+      await recordAuditLog({
+        actorUserId: req.authUser!.id,
+        actorEmail: req.authUser!.email,
+        action: 'admin.ai_model_updated',
+        details: {
+          provider: 'cloudflare',
+          activeModel: updated.activeModel,
+          modelSource: updated.modelSource,
+          resetToEnv,
+        },
+        ipAddress: getClientIp(req),
+      });
+
+      return res.json({
+        success: true,
+        ...status,
+      });
+    } catch (err: any) {
+      if (err instanceof CloudflareAiError) {
+        return res.status(err.httpStatus).json({
+          success: false,
+          errorCode: err.errorCode,
+          error: err.message,
+        });
+      }
+      return res.status(500).json({
+        success: false,
+        error: 'Could not update AI model configuration.',
+      });
+    }
   });
 }

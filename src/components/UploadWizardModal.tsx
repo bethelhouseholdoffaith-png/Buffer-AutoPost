@@ -13,6 +13,7 @@ import {
   RefreshCw,
   KeyRound,
   FileVideo,
+  Sparkles,
 } from 'lucide-react';
 import {
   VideoMetadata,
@@ -26,6 +27,7 @@ import { PlatformIcon, getPlatformDisplayName } from './PlatformIcon';
 import { LiquidGlassSurface } from './LiquidGlassSurface';
 import {
   analyzeExistingVideo,
+  generateAiTextApi,
   getRuntimeInfo,
   scheduleBufferPosts,
   uploadAndAnalyzeVideo,
@@ -330,6 +332,31 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
 
   const handleRetryAnalysis = () => runExistingVideoAnalysis(false);
   const handleRegenerateTitle = () => runExistingVideoAnalysis(true);
+
+  const [isPolishingText, setIsPolishingText] = useState(false);
+  const [polishError, setPolishError] = useState<string | null>(null);
+
+  const handlePolishTitleText = async () => {
+    if (!activeTitle.trim() || isPolishingText) return;
+    setIsPolishingText(true);
+    setPolishError(null);
+    try {
+      const res = await generateAiTextApi({
+        task: 'caption',
+        input: activeTitle.trim(),
+      });
+      if (!res.success || !res.text) {
+        setPolishError(res.error || 'Could not polish text right now.');
+        return;
+      }
+      setActiveTitle(res.text);
+      setUserEditedTitle(true);
+    } catch {
+      setPolishError('Could not reach AI text service.');
+    } finally {
+      setIsPolishingText(false);
+    }
+  };
 
   const handleStep2Next = () => {
     if (!activeTitle.trim()) return;
@@ -933,13 +960,25 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
 
                     {/* Editable Title Input */}
                     <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] font-medium text-[#8e929c]">
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#8e929c]">
                         <label htmlFor="wizard-video-title">
                           {isManualTitleMode || userEditedTitle
                             ? 'Title (User-entered)'
                             : 'Generated Title (Editable)'}
                         </label>
-                        <span className="tabular-nums">{activeTitle.length} chars</span>
+                        <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            disabled={!activeTitle.trim() || isPolishingText}
+                            onClick={handlePolishTitleText}
+                            className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer transition"
+                            title="Polish this text with centralized Cloudflare Workers AI (does not re-analyze video)"
+                          >
+                            <Sparkles className={`w-3 h-3 ${isPolishingText ? 'animate-pulse' : ''}`} />
+                            <span>{isPolishingText ? 'Polishing…' : 'Polish text'}</span>
+                          </button>
+                          <span className="tabular-nums">{activeTitle.length} chars</span>
+                        </div>
                       </div>
                       <input
                         id="wizard-video-title"
@@ -948,6 +987,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
                         onChange={(e) => {
                           setActiveTitle(e.target.value);
                           setUserEditedTitle(true);
+                          if (polishError) setPolishError(null);
                         }}
                         placeholder="Enter video title..."
                         className={`w-full px-3.5 py-2.5 text-sm font-semibold rounded-xl border focus:outline-none transition ${
@@ -956,6 +996,11 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
                             : 'border-[#2c3038] bg-[#121318] text-white focus:border-white'
                         }`}
                       />
+                      {polishError && (
+                        <p role="alert" className="text-[11px] text-rose-400">
+                          {polishError}
+                        </p>
+                      )}
                     </div>
 
                     {/* 2 Grounded Alternatives */}

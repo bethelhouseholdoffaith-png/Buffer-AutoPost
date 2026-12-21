@@ -34,22 +34,26 @@ import {
   PREFERRED_GEMINI_VIDEO_MODEL,
 } from './server/geminiService.js';
 import {
+  findPostOrgsByBufferPostId,
+  getOrgChannels,
+  getOrgScheduledPosts,
   getUserCredentials,
-  getUserScheduledPosts,
-  importHistoricalBufferPosts,
+  importOrgHistoricalBufferPosts,
   initDatabase,
-  replaceUserChannels,
+  replaceOrgChannels,
   setUserBufferToken,
   setUserGeminiKey,
   updateUserOnboarding,
 } from './server/db.js';
 import { attachAuthContext, registerAuthRoutes, requireAuth } from './server/authRoutes.js';
 import { registerAdminRoutes } from './server/adminRoutes.js';
+import { registerAiRoutes } from './server/aiRoutes.js';
 import { initWebsiteSchema, registerWebsiteRoutes } from './server/websiteRoutes.js';
 import {
-  getUserOrgMembership,
+  hasMinOrgRole,
   initOrganizationSchema,
   registerOrganizationRoutes,
+  resolveActiveOrganization,
 } from './server/organizationRoutes.js';
 
 dotenv.config();
@@ -86,6 +90,7 @@ const ALLOWED_VIDEO_EXTS = new Set([
 interface MediaUploadRecord {
   uploadId: string;
   ownerUserId: string;
+  organizationId: string;
   mediaToken: string;
   filePath: string;
   originalName: string;
@@ -176,6 +181,7 @@ registerAuthRoutes(app);
 registerOrganizationRoutes(app);
 registerWebsiteRoutes(app);
 registerAdminRoutes(app);
+registerAiRoutes(app);
 
 function buildPublicMediaUrl(req: express.Request, uploadId: string, mediaToken: string): string {
   const host = req.get('x-forwarded-host') || req.get('host') || 'localhost:3000';
@@ -238,16 +244,22 @@ app.post('/api/keys/buffer', requireAuth, async (req, res) => {
   }
 
   try {
+    const activeOrg = await resolveActiveOrganization(req.authUser!);
     const bootstrap = await fetchBufferBootstrap(cleanedToken, { forceRefresh: true });
     await setUserBufferToken(req.authUser!.id, cleanedToken);
-    await replaceUserChannels(req.authUser!.id, bootstrap.channels);
+    if (hasMinOrgRole(activeOrg.role, 'admin')) {
+      await replaceOrgChannels(activeOrg.id, req.authUser!.id, bootstrap.channels);
+    }
     if (!req.authUser!.onboardingCompleted && req.authUser!.onboardingStep < 6) {
       await updateUserOnboarding(req.authUser!.id, { onboardingStep: 6, advanceOnly: true });
     }
+    const channels = hasMinOrgRole(activeOrg.role, 'admin')
+      ? bootstrap.channels
+      : await getOrgChannels(activeOrg.id);
     return res.json({
       success: true,
       organizations: bootstrap.organizations,
-      channels: bootstrap.channels,
+      channels,
       rateLimit: bootstrap.rateLimit,
     });
   } catch (err: any) {
@@ -303,9 +315,12 @@ app.post('/api/keys/clear', requireAuth, async (req, res) => {
   const prevCreds = await getUserCredentials(req.authUser!.id);
 
   if (target === 'buffer' || target === 'all') {
+    const activeOrg = await resolveActiveOrganization(req.authUser!);
     if (prevCreds.bufferToken) invalidateBufferSessionCache(prevCreds.bufferToken);
     await setUserBufferToken(req.authUser!.id, null);
-    await replaceUserChannels(req.authUser!.id, []);
+    if (hasMinOrgRole(activeOrg.role, 'admin')) {
+      await replaceOrgChannels(activeOrg.id, req.authUser!.id, []);
+    }
     clearKeyCookie(req, res, BUFFER_COOKIE_NAME);
   }
   if (target === 'gemini' || target === 'all') {
@@ -326,19 +341,43 @@ app.post('/api/keys/clear', requireAuth, async (req, res) => {
 // ==========================================
 
 app.get('/api/buffer/bootstrap', requireAuth, async (req, res) => {
+  const activeOrg = await resolveActiveOrganization(req.authUser!);
   const { bufferToken: token } = await getUserCredentials(req.authUser!.id);
   if (!token) {
+    const sharedChannels = await getOrgChannels(activeOrg.id);
+    if (sharedChannels.length > 0) {
+      return res.json({
+        success: true,
+        organizationId: activeOrg.id,
+        sharedFromOrg: true,
+        organizations: [],
+        channels: sharedChannels,
+        rateLimit: {},
+      });
+    }
     return res.status(401).json({ success: false, error: 'Buffer API key is not connected.' });
   }
 
   try {
     const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
     const data = await fetchBufferBootstrap(token, { forceRefresh });
-    await replaceUserChannels(req.authUser!.id, data.channels);
+    if (hasMinOrgRole(activeOrg.role, 'admin')) {
+      await replaceOrgChannels(activeOrg.id, req.authUser!.id, data.channels);
+      return res.json({
+        success: true,
+        organizationId: activeOrg.id,
+        organizations: data.organizations,
+        channels: data.channels,
+        rateLimit: data.rateLimit,
+      });
+    }
+    const sharedChannels = await getOrgChannels(activeOrg.id);
     return res.json({
       success: true,
+      organizationId: activeOrg.id,
+      sharedFromOrg: true,
       organizations: data.organizations,
-      channels: data.channels,
+      channels: sharedChannels.length > 0 ? sharedChannels : data.channels,
       rateLimit: data.rateLimit,
     });
   } catch (err: any) {
@@ -353,18 +392,40 @@ app.get('/api/buffer/bootstrap', requireAuth, async (req, res) => {
 });
 
 app.get('/api/buffer/channels', requireAuth, async (req, res) => {
+  const activeOrg = await resolveActiveOrganization(req.authUser!);
   const { bufferToken: token } = await getUserCredentials(req.authUser!.id);
   if (!token) {
+    const sharedChannels = await getOrgChannels(activeOrg.id);
+    if (sharedChannels.length > 0) {
+      return res.json({
+        success: true,
+        organizationId: activeOrg.id,
+        sharedFromOrg: true,
+        channels: sharedChannels,
+        rateLimit: {},
+      });
+    }
     return res.status(401).json({ success: false, error: 'Buffer API key is not connected.' });
   }
 
   try {
     const forceRefresh = req.query.refresh === '1';
     const data = await fetchBufferBootstrap(token, { forceRefresh });
-    await replaceUserChannels(req.authUser!.id, data.channels);
+    if (hasMinOrgRole(activeOrg.role, 'admin')) {
+      await replaceOrgChannels(activeOrg.id, req.authUser!.id, data.channels);
+      return res.json({
+        success: true,
+        organizationId: activeOrg.id,
+        channels: data.channels,
+        rateLimit: data.rateLimit,
+      });
+    }
+    const sharedChannels = await getOrgChannels(activeOrg.id);
     return res.json({
       success: true,
-      channels: data.channels,
+      organizationId: activeOrg.id,
+      sharedFromOrg: true,
+      channels: sharedChannels.length > 0 ? sharedChannels : data.channels,
       rateLimit: data.rateLimit,
     });
   } catch (err: any) {
@@ -479,6 +540,15 @@ app.get('/api/buffer/analytics', requireAuth, async (req, res) => {
 
 // Idempotent current-month Buffer history import (uses sentAt ONLY)
 app.post('/api/buffer/import-history', requireAuth, async (req, res) => {
+  const activeOrg = await resolveActiveOrganization(req.authUser!);
+  if (!hasMinOrgRole(activeOrg.role, 'editor')) {
+    return res.status(403).json({
+      success: false,
+      errorCode: 'FORBIDDEN',
+      error: 'Viewer role cannot import Buffer history into this organization.',
+    });
+  }
+
   const { bufferToken: token } = await getUserCredentials(req.authUser!.id);
   if (!token) {
     return res.status(401).json({
@@ -491,7 +561,9 @@ app.post('/api/buffer/import-history', requireAuth, async (req, res) => {
 
   try {
     const bootstrap = await fetchBufferBootstrap(token);
-    await replaceUserChannels(req.authUser!.id, bootstrap.channels);
+    if (hasMinOrgRole(activeOrg.role, 'admin')) {
+      await replaceOrgChannels(activeOrg.id, req.authUser!.id, bootstrap.channels);
+    }
 
     const history = await fetchBufferMonthlyHistory(token, {
       organizations: bootstrap.organizations,
@@ -499,8 +571,12 @@ app.post('/api/buffer/import-history', requireAuth, async (req, res) => {
       timeZone,
     });
 
-    const dbSummary = await importHistoricalBufferPosts(req.authUser!.id, history.candidates);
-    const updatedPosts = await getUserScheduledPosts(req.authUser!.id);
+    const dbSummary = await importOrgHistoricalBufferPosts(
+      activeOrg.id,
+      req.authUser!.id,
+      history.candidates
+    );
+    const updatedPosts = await getOrgScheduledPosts(activeOrg.id);
 
     return res.json({
       success: true,
@@ -529,15 +605,13 @@ app.post('/api/buffer/import-history', requireAuth, async (req, res) => {
 });
 
 app.post('/api/buffer/posts', requireAuth, async (req, res) => {
-  if (req.authUser!.activeOrgId) {
-    const member = await getUserOrgMembership(req.authUser!.id, req.authUser!.activeOrgId);
-    if (member && member.role === 'viewer') {
-      return res.status(403).json({
-        success: false,
-        errorCode: 'FORBIDDEN',
-        error: 'Viewer role has read-only access in this organization.',
-      });
-    }
+  const activeOrg = await resolveActiveOrganization(req.authUser!);
+  if (!hasMinOrgRole(activeOrg.role, 'editor')) {
+    return res.status(403).json({
+      success: false,
+      errorCode: 'FORBIDDEN',
+      error: 'Viewer role has read-only access in this organization.',
+    });
   }
   const creds = await getUserCredentials(req.authUser!.id);
   const token = creds.bufferToken;
@@ -564,7 +638,11 @@ app.post('/api/buffer/posts', requireAuth, async (req, res) => {
   }
 
   const mediaRec = uploadId ? mediaRegistry.get(String(uploadId)) : undefined;
-  if (!mediaRec || mediaRec.ownerUserId !== req.authUser!.id) {
+  if (
+    !mediaRec ||
+    mediaRec.ownerUserId !== req.authUser!.id ||
+    mediaRec.organizationId !== activeOrg.id
+  ) {
     return res.status(400).json({
       success: false,
       error: 'Uploaded video session expired. Re-upload the video and try again.',
@@ -603,15 +681,22 @@ app.post('/api/buffer/posts', requireAuth, async (req, res) => {
 });
 
 app.patch('/api/buffer/posts/:id', requireAuth, async (req, res) => {
-  if (req.authUser!.activeOrgId) {
-    const member = await getUserOrgMembership(req.authUser!.id, req.authUser!.activeOrgId);
-    if (member && member.role === 'viewer') {
-      return res.status(403).json({
-        success: false,
-        errorCode: 'FORBIDDEN',
-        error: 'Viewer role cannot edit posts in this organization.',
-      });
-    }
+  const activeOrg = await resolveActiveOrganization(req.authUser!);
+  if (!hasMinOrgRole(activeOrg.role, 'editor')) {
+    return res.status(403).json({
+      success: false,
+      errorCode: 'FORBIDDEN',
+      error: 'Viewer role cannot edit posts in this organization.',
+    });
+  }
+  const bufferPostId = String(req.params.id || '');
+  const owningOrgs = await findPostOrgsByBufferPostId(bufferPostId);
+  if (owningOrgs.length > 0 && !owningOrgs.includes(activeOrg.id)) {
+    return res.status(403).json({
+      success: false,
+      errorCode: 'FORBIDDEN',
+      error: 'This post belongs to a different organization.',
+    });
   }
   const { bufferToken: token } = await getUserCredentials(req.authUser!.id);
   if (!token) {
@@ -619,7 +704,7 @@ app.patch('/api/buffer/posts/:id', requireAuth, async (req, res) => {
   }
 
   try {
-    const result = await updateBufferGraphQLPost(token, String(req.params.id || ''), {
+    const result = await updateBufferGraphQLPost(token, bufferPostId, {
       text: req.body?.text,
       dueAt: req.body?.dueAt,
     });
@@ -633,15 +718,22 @@ app.patch('/api/buffer/posts/:id', requireAuth, async (req, res) => {
 });
 
 app.delete('/api/buffer/posts/:id', requireAuth, async (req, res) => {
-  if (req.authUser!.activeOrgId) {
-    const member = await getUserOrgMembership(req.authUser!.id, req.authUser!.activeOrgId);
-    if (member && member.role === 'viewer') {
-      return res.status(403).json({
-        success: false,
-        errorCode: 'FORBIDDEN',
-        error: 'Viewer role cannot delete posts in this organization.',
-      });
-    }
+  const activeOrg = await resolveActiveOrganization(req.authUser!);
+  if (!hasMinOrgRole(activeOrg.role, 'editor')) {
+    return res.status(403).json({
+      success: false,
+      errorCode: 'FORBIDDEN',
+      error: 'Viewer role cannot delete posts in this organization.',
+    });
+  }
+  const bufferPostId = String(req.params.id || '');
+  const owningOrgs = await findPostOrgsByBufferPostId(bufferPostId);
+  if (owningOrgs.length > 0 && !owningOrgs.includes(activeOrg.id)) {
+    return res.status(403).json({
+      success: false,
+      errorCode: 'FORBIDDEN',
+      error: 'This post belongs to a different organization.',
+    });
   }
   const { bufferToken: token } = await getUserCredentials(req.authUser!.id);
   if (!token) {
@@ -649,7 +741,7 @@ app.delete('/api/buffer/posts/:id', requireAuth, async (req, res) => {
   }
 
   try {
-    const result = await deleteBufferGraphQLPost(token, String(req.params.id || ''));
+    const result = await deleteBufferGraphQLPost(token, bufferPostId);
     return res.json(result);
   } catch (err: any) {
     return res.status(err?.statusCode || 400).json({
@@ -700,6 +792,20 @@ app.post('/api/videos/upload', requireAuth, (req, res) => {
         });
       }
 
+      const activeOrg = await resolveActiveOrganization(req.authUser!);
+      if (!hasMinOrgRole(activeOrg.role, 'editor')) {
+        try {
+          fs.unlinkSync(req.file.path);
+        } catch {
+          // ignore
+        }
+        return res.status(403).json({
+          success: false,
+          errorCode: 'FORBIDDEN',
+          error: 'Viewer role cannot upload videos in this organization.',
+        });
+      }
+
       const normalizedMime =
         normalizeVideoMimeType(req.file.mimetype, req.file.originalname) || 'video/mp4';
       const uploadId = crypto.randomBytes(10).toString('hex');
@@ -709,6 +815,7 @@ app.post('/api/videos/upload', requireAuth, (req, res) => {
       mediaRegistry.set(uploadId, {
         uploadId,
         ownerUserId: req.authUser!.id,
+        organizationId: activeOrg.id,
         mediaToken,
         filePath: req.file.path,
         originalName: req.file.originalname,
@@ -793,6 +900,7 @@ app.post('/api/gemini/analyze-video', requireAuth, (req, res) => {
         });
       }
 
+      const activeOrg = await resolveActiveOrganization(req.authUser!);
       const uploadId = crypto.randomBytes(10).toString('hex');
       const mediaToken = crypto.randomBytes(18).toString('hex');
       const contentHash = await computeFileSha256(req.file.path);
@@ -800,6 +908,7 @@ app.post('/api/gemini/analyze-video', requireAuth, (req, res) => {
       mediaRegistry.set(uploadId, {
         uploadId,
         ownerUserId: req.authUser!.id,
+        organizationId: activeOrg.id,
         mediaToken,
         filePath: req.file.path,
         originalName: req.file.originalname,
@@ -879,8 +988,13 @@ app.post('/api/gemini/analyze-video', requireAuth, (req, res) => {
       });
     }
 
+    const activeOrg = await resolveActiveOrganization(req.authUser!);
     const mediaRec = uploadId ? mediaRegistry.get(String(uploadId)) : undefined;
-    if (!mediaRec || mediaRec.ownerUserId !== req.authUser!.id) {
+    if (
+      !mediaRec ||
+      mediaRec.ownerUserId !== req.authUser!.id ||
+      mediaRec.organizationId !== activeOrg.id
+    ) {
       return res.status(404).json({
         success: false,
         errorCode: 'VIDEO_EXPIRED',
@@ -932,6 +1046,10 @@ app.get('/api/health', (_req, res) => {
   res.json({
     status: 'ok',
     model: PREFERRED_GEMINI_VIDEO_MODEL,
+    textAiConfigured: Boolean(
+      (process.env.CLOUDFLARE_ACCOUNT_ID || '').trim() &&
+        (process.env.CLOUDFLARE_API_TOKEN || '').trim()
+    ),
   });
 });
 

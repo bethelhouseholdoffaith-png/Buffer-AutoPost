@@ -1,7 +1,11 @@
 import {
+  AdminAiProviderStatus,
   AdminAuditLog,
   AdminStats,
   AdminUserSummary,
+  AiTextTask,
+  CloudflareConnectionTestResult,
+  PublicAiStatus,
   AppearanceSettings,
   AuthSnapshot,
   AuthUser,
@@ -529,11 +533,11 @@ export async function updateCloudPost(
   return { success: Boolean(data.success), post: data.post, error: data.error };
 }
 
-export async function deleteCloudPost(postId: string): Promise<{ success: boolean }> {
+export async function deleteCloudPost(postId: string): Promise<{ success: boolean; error?: string }> {
   const data = await apiFetch(`/api/posts/${encodeURIComponent(postId)}`, {
     method: 'DELETE',
   });
-  return { success: Boolean(data.success) };
+  return { success: Boolean(data.success), error: data.error };
 }
 
 // ==========================================
@@ -907,6 +911,73 @@ export async function adminDeleteUser(
 ): Promise<{ success: boolean; error?: string }> {
   return await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
     method: 'DELETE',
+  });
+}
+
+// ==========================================
+// Centralized AI Text Generation (Cloudflare)
+// Video analysis stays on /api/gemini/analyze-video
+// ==========================================
+
+export async function fetchAiStatus(): Promise<{
+  success: boolean;
+  error?: string;
+} & Partial<PublicAiStatus>> {
+  return await apiFetch('/api/ai/status');
+}
+
+export async function generateAiTextApi(payload: {
+  task: AiTextTask;
+  input: string;
+  platform?: string;
+  tone?: string;
+  instructions?: string;
+}): Promise<{
+  success: boolean;
+  text?: string;
+  variations?: string[];
+  provider?: 'cloudflare';
+  model?: string;
+  latencyMs?: number;
+  errorCode?: string;
+  error?: string;
+}> {
+  return await apiFetch('/api/ai/generate-text', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchAdminAiStatus(): Promise<{
+  success: boolean;
+  error?: string;
+  status?: number;
+} & Partial<AdminAiProviderStatus>> {
+  return await apiFetch('/api/admin/ai/status');
+}
+
+export async function testAdminCloudflareAi(model?: string): Promise<{
+  success: boolean;
+  testResult?: CloudflareConnectionTestResult;
+  textProvider?: AdminAiProviderStatus['textProvider'];
+  error?: string;
+}> {
+  return await apiFetch('/api/admin/ai/cloudflare/test', {
+    method: 'POST',
+    body: JSON.stringify(model ? { model } : {}),
+  });
+}
+
+export async function updateAdminAiModel(payload: {
+  textModel?: string;
+  resetToEnv?: boolean;
+}): Promise<{
+  success: boolean;
+  error?: string;
+} & Partial<AdminAiProviderStatus>> {
+  return await apiFetch('/api/admin/ai/config', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
   });
 }
 

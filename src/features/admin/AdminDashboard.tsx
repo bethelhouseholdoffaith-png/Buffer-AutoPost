@@ -40,6 +40,7 @@ import {
   LiquidGlassSegmentedControl,
 } from '../../components/LiquidGlassPrimitives';
 import { WebsiteBuilder } from './WebsiteBuilder';
+import { AdminAiProvidersPanel } from './AdminAiProvidersPanel';
 
 interface AdminDashboardProps {
   currentUser: AuthUser;
@@ -81,7 +82,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const { appearance, isLight } = useAppearance();
   const glassEnabled = appearance.enableLiquidGlass;
 
-  const [activeTab, setActiveTab] = useState<'users' | 'website' | 'audit'>('users');
+  const [activeTab, setActiveTab] = useState<'users' | 'ai' | 'website' | 'audit'>('users');
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
   const [users, setUsers] = useState<AdminUserSummary[]>([]);
@@ -335,13 +336,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </p>
           </div>
 
-          <LiquidGlassSegmentedControl<'users' | 'website' | 'audit'>
+          <LiquidGlassSegmentedControl<'users' | 'ai' | 'website' | 'audit'>
             value={activeTab}
             onChange={setActiveTab}
             isLight={isLight}
             liquidGlass={glassEnabled}
             options={[
               { id: 'users', label: `Users (${stats?.totalUsers ?? users.length})` },
+              { id: 'ai', label: 'AI Providers' },
               { id: 'website', label: 'Website Builder' },
               { id: 'audit', label: `Audit Log (${auditLogs.length})` },
             ]}
@@ -410,6 +412,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {activeTab === 'website' ? (
           <WebsiteBuilder />
+        ) : activeTab === 'ai' ? (
+          <AdminAiProvidersPanel
+            isLight={isLight}
+            glassEnabled={glassEnabled}
+            onNotice={(msg) => {
+              setErrorBanner(null);
+              setActionNotice(msg);
+            }}
+            onError={(msg) => {
+              setActionNotice(null);
+              setErrorBanner(msg);
+            }}
+          />
         ) : activeTab === 'users' ? (
           <LiquidGlassSurface
             material="solid"

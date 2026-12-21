@@ -16,22 +16,23 @@ import {
   createPasswordResetToken,
   createSession,
   createUser,
-  deleteUserScheduledPost,
+  deleteOrgScheduledPost,
   deleteUserWallpaper,
+  getOrgChannels,
+  getOrgScheduledPostById,
+  getOrgScheduledPosts,
   getUserByEmail,
   getUserById,
-  getUserChannels,
   getUserCredentials,
   getUserPreferences,
-  getUserScheduledPosts,
   getUserWallpaper,
   getUserWithPasswordById,
   initDatabase,
   listUserSessions,
   markWelcomeSeen,
   recordAuditLog,
-  removeUserChannel,
-  replaceUserChannels,
+  removeOrgChannel,
+  replaceOrgChannels,
   resolveSession,
   revokeAllUserSessions,
   revokeSessionById,
@@ -42,10 +43,15 @@ import {
   updateUserPassword,
   updateUserProfile,
   getDb,
-  upsertUserScheduledPost,
+  upsertOrgScheduledPost,
   type DbUser,
 } from './db.js';
-import { ensurePersonalOrganization, getUserOrgMembership } from './organizationRoutes.js';
+import {
+  ensurePersonalOrganization,
+  getUserOrgMembership,
+  hasMinOrgRole,
+  resolveActiveOrganization,
+} from './organizationRoutes.js';
 
 const WALLPAPER_MAX_BYTES = 1024 * 1024; // Strict 1 MB Turso BLOB comfort cap
 
@@ -201,7 +207,7 @@ async function listOrganizationsForSnapshot(userId: string) {
             FROM organization_members m
             JOIN organizations o ON o.id = m.organization_id
             WHERE m.user_id = ?
-            ORDER BY o.created_at ASC`,
+            ORDER BY m.joined_at ASC`,
       args: [userId],
     });
     return res.rows.map((r) => ({
@@ -223,21 +229,19 @@ async function listOrganizationsForSnapshot(userId: string) {
 }
 
 async function buildAccountSnapshot(user: DbUser) {
+  const activeOrg = await resolveActiveOrganization(user);
   const [preferences, creds, channels, scheduledPosts, organizations] = await Promise.all([
     getUserPreferences(user.id),
     getUserCredentials(user.id),
-    getUserChannels(user.id),
-    getUserScheduledPosts(user.id),
+    getOrgChannels(activeOrg.id),
+    getOrgScheduledPosts(activeOrg.id),
     listOrganizationsForSnapshot(user.id),
   ]);
-
-  const activeOrg =
-    organizations.find((o) => o.id === user.activeOrgId) || organizations[0] || null;
 
   return {
     user: {
       ...user,
-      activeOrgId: activeOrg?.id || user.activeOrgId || null,
+      activeOrgId: activeOrg.id,
     },
     preferences,
     keyStatus: {
@@ -247,8 +251,8 @@ async function buildAccountSnapshot(user: DbUser) {
     channels,
     scheduledPosts,
     organizations,
-    activeOrgId: activeOrg?.id || null,
-    activeOrgRole: activeOrg?.role || null,
+    activeOrgId: activeOrg.id,
+    activeOrgRole: activeOrg.role,
   };
 }
 
@@ -835,11 +839,67 @@ export function registerAuthRoutes(app: Express) {
     }
   });
 
+  // Reject cross-org parameter spoofing; otherwise resolve verified active org membership
+  async function resolveScopedOrg(
+    req: Request,
+    res: Response,
+    minRole: 'viewer' | 'editor' | 'admin' | 'owner' = 'viewer'
+  ): Promise<{ id: string; name: string; role: 'owner' | 'admin' | 'editor' | 'viewer' } | null> {
+    const requestedOrgId =
+      typeof req.query?.organizationId === 'string' && req.query.organizationId.trim()
+        ? req.query.organizationId.trim()
+        : typeof req.body?.organizationId === 'string' && req.body.organizationId.trim()
+        ? req.body.organizationId.trim()
+        : typeof req.body?.organization_id === 'string' && req.body.organization_id.trim()
+        ? req.body.organization_id.trim()
+        : null;
+
+    let org: { id: string; name: string; role: 'owner' | 'admin' | 'editor' | 'viewer' };
+    if (requestedOrgId) {
+      const mem = await getUserOrgMembership(req.authUser!.id, requestedOrgId);
+      if (!mem) {
+        res.status(403).json({
+          success: false,
+          errorCode: 'FORBIDDEN',
+          error: 'You do not belong to the specified organization.',
+        });
+        return null;
+      }
+      org = { id: requestedOrgId, name: '', role: mem.role };
+    } else {
+      org = await resolveActiveOrganization(req.authUser!);
+    }
+
+    if (!hasMinOrgRole(org.role, minRole)) {
+      res.status(403).json({
+        success: false,
+        errorCode: 'FORBIDDEN',
+        error: `Insufficient permissions. Requires ${minRole} role or higher in this organization.`,
+      });
+      return null;
+    }
+    return org;
+  }
+
+  app.get('/api/account/channels', requireAuth, async (req, res) => {
+    try {
+      const org = await resolveScopedOrg(req, res, 'viewer');
+      if (!org) return;
+      const channels = await getOrgChannels(org.id);
+      return res.json({ success: true, organizationId: org.id, channels });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Failed to load channels.' });
+    }
+  });
+
   app.put('/api/account/channels', requireAuth, async (req, res) => {
     try {
+      const org = await resolveScopedOrg(req, res, 'admin');
+      if (!org) return;
       const channels = Array.isArray(req.body?.channels) ? req.body.channels : [];
-      await replaceUserChannels(req.authUser!.id, channels);
-      return res.json({ success: true, channels });
+      await replaceOrgChannels(org.id, req.authUser!.id, channels);
+      const saved = await getOrgChannels(org.id);
+      return res.json({ success: true, organizationId: org.id, channels: saved });
     } catch {
       return res.status(500).json({ success: false, error: 'Failed to save channels.' });
     }
@@ -847,37 +907,50 @@ export function registerAuthRoutes(app: Express) {
 
   app.delete('/api/account/channels/:id', requireAuth, async (req, res) => {
     try {
-      await removeUserChannel(req.authUser!.id, String(req.params.id || ''));
-      const channels = await getUserChannels(req.authUser!.id);
-      return res.json({ success: true, channels });
+      const org = await resolveScopedOrg(req, res, 'admin');
+      if (!org) return;
+      const removed = await removeOrgChannel(org.id, String(req.params.id || ''));
+      if (!removed) {
+        return res.status(404).json({
+          success: false,
+          error: 'Channel not found in this organization.',
+        });
+      }
+      const channels = await getOrgChannels(org.id);
+      return res.json({ success: true, organizationId: org.id, channels });
     } catch {
       return res.status(500).json({ success: false, error: 'Failed to remove channel.' });
     }
   });
 
   app.get('/api/posts', requireAuth, async (req, res) => {
-    const posts = await getUserScheduledPosts(req.authUser!.id);
-    return res.json({ success: true, posts });
+    try {
+      const org = await resolveScopedOrg(req, res, 'viewer');
+      if (!org) return;
+      const posts = await getOrgScheduledPosts(org.id);
+      return res.json({ success: true, organizationId: org.id, posts });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Failed to load scheduled posts.' });
+    }
   });
 
   app.post('/api/posts', requireAuth, async (req, res) => {
     try {
-      if (req.authUser!.activeOrgId) {
-        const membership = await getUserOrgMembership(req.authUser!.id, req.authUser!.activeOrgId);
-        if (membership && membership.role === 'viewer') {
-          return res.status(403).json({
-            success: false,
-            errorCode: 'FORBIDDEN',
-            error: 'Viewer role cannot create scheduled posts in this organization.',
-          });
-        }
-      }
+      const org = await resolveScopedOrg(req, res, 'editor');
+      if (!org) return;
       const post = req.body;
       if (!post?.id || !post?.title || !post?.dateKey) {
         return res.status(400).json({ success: false, error: 'Missing required post fields.' });
       }
-      const saved = await upsertUserScheduledPost(req.authUser!.id, post);
-      return res.status(201).json({ success: true, post: saved });
+      const postId = String(post.id);
+      const existing = await getOrgScheduledPostById(org.id, postId);
+      const saved = await upsertOrgScheduledPost(org.id, req.authUser!.id, {
+        ...post,
+        id: postId,
+        organizationId: org.id,
+        createdByUserId: existing?.createdByUserId ?? req.authUser!.id,
+      });
+      return res.status(existing ? 200 : 201).json({ success: true, post: saved });
     } catch {
       return res.status(500).json({ success: false, error: 'Failed to save scheduled post.' });
     }
@@ -885,25 +958,19 @@ export function registerAuthRoutes(app: Express) {
 
   app.patch('/api/posts/:id', requireAuth, async (req, res) => {
     try {
-      if (req.authUser!.activeOrgId) {
-        const membership = await getUserOrgMembership(req.authUser!.id, req.authUser!.activeOrgId);
-        if (membership && membership.role === 'viewer') {
-          return res.status(403).json({
-            success: false,
-            errorCode: 'FORBIDDEN',
-            error: 'Viewer role cannot edit posts in this organization.',
-          });
-        }
-      }
+      const org = await resolveScopedOrg(req, res, 'editor');
+      if (!org) return;
       const postId = String(req.params.id || '');
-      const existing = (await getUserScheduledPosts(req.authUser!.id)).find((p) => p.id === postId);
+      const existing = await getOrgScheduledPostById(org.id, postId);
       if (!existing) {
         return res.status(404).json({ success: false, error: 'Scheduled post not found.' });
       }
-      const updated = await upsertUserScheduledPost(req.authUser!.id, {
+      const updated = await upsertOrgScheduledPost(org.id, req.authUser!.id, {
         ...existing,
         ...req.body,
         id: existing.id,
+        organizationId: org.id,
+        createdByUserId: existing.createdByUserId,
       });
       return res.json({ success: true, post: updated });
     } catch {
@@ -912,17 +979,16 @@ export function registerAuthRoutes(app: Express) {
   });
 
   app.delete('/api/posts/:id', requireAuth, async (req, res) => {
-    if (req.authUser!.activeOrgId) {
-      const membership = await getUserOrgMembership(req.authUser!.id, req.authUser!.activeOrgId);
-      if (membership && membership.role === 'viewer') {
-        return res.status(403).json({
-          success: false,
-          errorCode: 'FORBIDDEN',
-          error: 'Viewer role cannot delete posts in this organization.',
-        });
+    try {
+      const org = await resolveScopedOrg(req, res, 'editor');
+      if (!org) return;
+      const deleted = await deleteOrgScheduledPost(org.id, String(req.params.id || ''));
+      if (!deleted) {
+        return res.status(404).json({ success: false, error: 'Scheduled post not found.' });
       }
+      return res.json({ success: true });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Failed to delete post.' });
     }
-    await deleteUserScheduledPost(req.authUser!.id, String(req.params.id || ''));
-    return res.json({ success: true });
   });
 }

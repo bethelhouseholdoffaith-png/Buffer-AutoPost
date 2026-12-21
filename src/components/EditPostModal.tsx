@@ -4,12 +4,14 @@ import {
   Clock,
   Save,
   Lock,
+  Sparkles,
 } from 'lucide-react';
 import { ScheduledPostItem } from './CalendarGrid';
 import { LiquidGlassButton } from './LiquidGlassButton';
 import { LiquidGlassDialog } from './LiquidGlassPrimitives';
 import { PlatformIcon } from './PlatformIcon';
 import { useAppearance } from '../context/AppearanceContext';
+import { generateAiTextApi } from '../services/studioApi';
 
 interface EditPostModalProps {
   post: ScheduledPostItem | null;
@@ -40,6 +42,8 @@ export const EditPostModal: React.FC<EditPostModalProps> = ({
   const [dateKey, setDateKey] = useState('');
   const [time, setTime] = useState('9:00 AM');
   const [isSaving, setIsSaving] = useState(false);
+  const [isRewriting, setIsRewriting] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
 
   useEffect(() => {
     if (post) {
@@ -47,8 +51,32 @@ export const EditPostModal: React.FC<EditPostModalProps> = ({
       setDateKey(post.dateKey);
       setTime(post.time.replace(/^0(\d:)/, '$1'));
       setIsSaving(false);
+      setIsRewriting(false);
+      setAiError(null);
     }
   }, [post]);
+
+  const handleRewriteWithAi = async () => {
+    if (!post || !title.trim() || isRewriting) return;
+    setIsRewriting(true);
+    setAiError(null);
+    try {
+      const res = await generateAiTextApi({
+        task: 'rewrite',
+        input: title.trim(),
+        platform: post.service,
+      });
+      if (!res.success || !res.text) {
+        setAiError(res.error || 'Could not rewrite caption right now.');
+        return;
+      }
+      setTitle(res.text);
+    } catch {
+      setAiError('Could not reach AI text service.');
+    } finally {
+      setIsRewriting(false);
+    }
+  };
 
   const isReadOnlyHistory = Boolean(post?.isImported || post?.status === 'published');
 
@@ -164,19 +192,39 @@ export const EditPostModal: React.FC<EditPostModalProps> = ({
         post && (
           <form onSubmit={handleSubmit} className="p-6 space-y-4">
             <div className="space-y-1.5">
-              <label
-                htmlFor="edit-post-title"
-                className="block text-[12px] font-medium text-[var(--text-secondary)]"
-              >
-                Post Title / Caption
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="edit-post-title"
+                  className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                >
+                  Post Title / Caption
+                </label>
+                <button
+                  type="button"
+                  disabled={isRewriting || !title.trim()}
+                  onClick={handleRewriteWithAi}
+                  className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45 cursor-pointer transition"
+                  title="Rewrite caption text using server-side Cloudflare Workers AI"
+                >
+                  <Sparkles className={`w-3.5 h-3.5 ${isRewriting ? 'animate-pulse' : ''}`} />
+                  <span>{isRewriting ? 'Rewriting…' : 'Rewrite with AI'}</span>
+                </button>
+              </div>
               <textarea
                 id="edit-post-title"
                 rows={4}
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  if (aiError) setAiError(null);
+                }}
                 className="w-full px-3.5 py-2.5 text-[13.5px] rounded-[12px] border border-[var(--control-border)] bg-[var(--control-bg)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-border)] focus:ring-2 focus:ring-[var(--accent-soft)] transition resize-none"
               />
+              {aiError && (
+                <p role="alert" className="text-[11.5px] text-[var(--semantic-red)]">
+                  {aiError}
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-3">

@@ -272,6 +272,63 @@ export interface AdminAuditLog {
   createdAt: number;
 }
 
+export type AiTextTask = 'rewrite' | 'caption' | 'variations' | 'custom';
+
+export interface PublicAiStatus {
+  textProvider: {
+    provider: 'cloudflare';
+    available: boolean;
+    model: string;
+    requiresUserKey: false;
+  };
+  videoProvider: {
+    provider: 'gemini';
+    preferredModel: string;
+    requiresUserKey: true;
+  };
+}
+
+export interface SupportedCloudflareModel {
+  id: string;
+  label: string;
+  description: string;
+}
+
+export interface CloudflareConnectionTestResult {
+  success: boolean;
+  model: string;
+  latencyMs: number;
+  checkedAt: number;
+  error?: string;
+  errorCode?: string;
+}
+
+export interface AdminAiProviderStatus {
+  textProvider: {
+    provider: 'cloudflare';
+    capability: 'text-generation';
+    cloudflare: {
+      configured: boolean;
+      hasAccountId: boolean;
+      hasApiToken: boolean;
+      missingEnvVars: string[];
+      activeModel: string;
+      modelSource: 'admin' | 'env' | 'default';
+      envModel: string | null;
+      defaultModel: string;
+      supportedModels: SupportedCloudflareModel[];
+    };
+    lastTest: CloudflareConnectionTestResult | null;
+  };
+  videoProvider: {
+    provider: 'gemini';
+    capability: 'video-understanding';
+    preferredModel: string;
+    keyStorage: 'per-user-encrypted';
+    note: string;
+  };
+}
+
 export interface PlatformPostOptions {
   youtube?: {
     playlist?: string;
