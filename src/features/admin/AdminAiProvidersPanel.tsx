@@ -9,7 +9,7 @@ import {
   Sparkles,
   Video,
 } from 'lucide-react';
-import type { AdminAiProviderStatus } from '../../types';
+import type { AdminAiProviderStatus, ConcreteAiTitleProvider } from '../../types';
 import {
   fetchAdminAiStatus,
   testAdminCloudflareAi,
@@ -17,7 +17,7 @@ import {
 } from '../../services/studioApi';
 import { LiquidGlassSurface } from '../../components/LiquidGlassSurface';
 import { LiquidGlassButton } from '../../components/LiquidGlassButton';
-import { LiquidGlassInput } from '../../components/LiquidGlassPrimitives';
+import { LiquidGlassInput, LiquidGlassSegmentedControl } from '../../components/LiquidGlassPrimitives';
 
 interface AdminAiProvidersPanelProps {
   isLight: boolean;
@@ -37,6 +37,8 @@ export const AdminAiProvidersPanel: React.FC<AdminAiProvidersPanelProps> = ({
   const [isTesting, setIsTesting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [selectedModel, setSelectedModel] = useState('');
+  const [defaultTitleProvider, setDefaultTitleProvider] =
+    useState<ConcreteAiTitleProvider>('cloudflare');
 
   const loadStatus = useCallback(async () => {
     setIsLoading(true);
@@ -49,8 +51,12 @@ export const AdminAiProvidersPanel: React.FC<AdminAiProvidersPanelProps> = ({
     setStatusData({
       textProvider: res.textProvider,
       videoProvider: res.videoProvider,
+      defaultTitleProvider: res.defaultTitleProvider,
     });
     setSelectedModel(res.textProvider.cloudflare.activeModel);
+    if (res.defaultTitleProvider) {
+      setDefaultTitleProvider(res.defaultTitleProvider);
+    }
   }, [onError]);
 
   useEffect(() => {
@@ -119,9 +125,25 @@ export const AdminAiProvidersPanel: React.FC<AdminAiProvidersPanelProps> = ({
       videoProvider: res.videoProvider,
     });
     setSelectedModel(res.textProvider.cloudflare.activeModel);
+    setNoticeTextModelHelper(res.textProvider.cloudflare.activeModel, res.textProvider.cloudflare.modelSource);
+  };
+
+  function setNoticeTextModelHelper(activeModel: string, modelSource: string) {
     onNotice(
-      `Reset text model to ${res.textProvider.cloudflare.modelSource === 'env' ? 'environment variable' : 'built-in default'} (${res.textProvider.cloudflare.activeModel}).`
+      `Reset text model to ${modelSource === 'env' ? 'environment variable' : 'built-in default'} (${activeModel}).`
     );
+  }
+
+  const handleDefaultTitleProviderChange = async (provider: ConcreteAiTitleProvider) => {
+    setDefaultTitleProvider(provider);
+    setIsSaving(true);
+    const res = await updateAdminAiModel({ defaultTitleProvider: provider });
+    setIsSaving(false);
+    if (!res.success) {
+      onError(res.error || 'Could not update default AI Title Studio provider.');
+      return;
+    }
+    onNotice(`Updated global default Title Studio AI provider to ${provider}.`);
   };
 
   if (isLoading && !statusData) {
@@ -368,6 +390,26 @@ export const AdminAiProvidersPanel: React.FC<AdminAiProvidersPanelProps> = ({
             {video?.note ||
               'Uploaded videos stay on the Gemini Files API workflow and are never routed to text-only Cloudflare models.'}
           </p>
+        </div>
+
+        <div className="space-y-2.5 pt-3 border-t border-[var(--divider-subtle)]">
+          <p className="text-[12px] font-medium text-[var(--text-secondary)]">
+            Global Default AI Title Studio Provider (Auto fallback when user has no preference)
+          </p>
+          <div className="overflow-x-auto no-scrollbar">
+            <LiquidGlassSegmentedControl<ConcreteAiTitleProvider>
+              value={defaultTitleProvider}
+              onChange={handleDefaultTitleProviderChange}
+              isLight={isLight}
+              liquidGlass={glassEnabled}
+              options={[
+                { id: 'cloudflare', label: 'Cloudflare' },
+                { id: 'gemini', label: 'Gemini' },
+                { id: 'openai', label: 'ChatGPT' },
+                { id: 'deepseek', label: 'DeepSeek' },
+              ]}
+            />
+          </div>
         </div>
 
         <div className="pt-4 border-t border-[var(--divider-subtle)] text-[12px] text-[var(--text-tertiary)]">

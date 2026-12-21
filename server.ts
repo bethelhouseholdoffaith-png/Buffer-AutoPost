@@ -42,12 +42,15 @@ import {
   initDatabase,
   replaceOrgChannels,
   setUserBufferToken,
+  setUserDeepseekKey,
   setUserGeminiKey,
+  setUserOpenaiKey,
   updateUserOnboarding,
 } from './server/db.js';
 import { attachAuthContext, registerAuthRoutes, requireAuth } from './server/authRoutes.js';
 import { registerAdminRoutes } from './server/adminRoutes.js';
 import { registerAiRoutes } from './server/aiRoutes.js';
+import { testTitleProviderConnection } from './server/aiProvider.js';
 import { initWebsiteSchema, registerWebsiteRoutes } from './server/websiteRoutes.js';
 import {
   hasMinOrgRole,
@@ -227,6 +230,8 @@ app.get('/api/keys/status', requireAuth, async (req, res) => {
   return res.json({
     hasBufferKey: Boolean(creds.bufferToken),
     hasGeminiKey: Boolean(creds.geminiKey),
+    hasOpenaiKey: Boolean(creds.openaiKey),
+    hasDeepseekKey: Boolean(creds.deepseekKey),
   });
 });
 
@@ -310,6 +315,48 @@ app.post('/api/keys/gemini', requireAuth, async (req, res) => {
   }
 });
 
+app.post('/api/keys/openai', requireAuth, async (req, res) => {
+  const rawKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+  if (!rawKey) {
+    return res.status(400).json({
+      success: false,
+      error: 'Please enter your OpenAI API key.',
+    });
+  }
+
+  const test = await testTitleProviderConnection({ provider: 'openai', apiKey: rawKey });
+  if (!test.success) {
+    return res.status(401).json({
+      success: false,
+      error: redactSecrets(test.error || 'Could not verify your OpenAI API key.', [rawKey]),
+    });
+  }
+
+  await setUserOpenaiKey(req.authUser!.id, rawKey);
+  return res.json({ success: true, model: test.model });
+});
+
+app.post('/api/keys/deepseek', requireAuth, async (req, res) => {
+  const rawKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+  if (!rawKey) {
+    return res.status(400).json({
+      success: false,
+      error: 'Please enter your DeepSeek API key.',
+    });
+  }
+
+  const test = await testTitleProviderConnection({ provider: 'deepseek', apiKey: rawKey });
+  if (!test.success) {
+    return res.status(401).json({
+      success: false,
+      error: redactSecrets(test.error || 'Could not verify your DeepSeek API key.', [rawKey]),
+    });
+  }
+
+  await setUserDeepseekKey(req.authUser!.id, rawKey);
+  return res.json({ success: true, model: test.model });
+});
+
 app.post('/api/keys/clear', requireAuth, async (req, res) => {
   const target = req.body?.target || 'all';
   const prevCreds = await getUserCredentials(req.authUser!.id);
@@ -327,12 +374,20 @@ app.post('/api/keys/clear', requireAuth, async (req, res) => {
     await setUserGeminiKey(req.authUser!.id, null);
     clearKeyCookie(req, res, GEMINI_COOKIE_NAME);
   }
+  if (target === 'openai' || target === 'all') {
+    await setUserOpenaiKey(req.authUser!.id, null);
+  }
+  if (target === 'deepseek' || target === 'all') {
+    await setUserDeepseekKey(req.authUser!.id, null);
+  }
 
   const nextCreds = await getUserCredentials(req.authUser!.id);
   return res.json({
     success: true,
     hasBufferKey: Boolean(nextCreds.bufferToken),
     hasGeminiKey: Boolean(nextCreds.geminiKey),
+    hasOpenaiKey: Boolean(nextCreds.openaiKey),
+    hasDeepseekKey: Boolean(nextCreds.deepseekKey),
   });
 });
 

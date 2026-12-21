@@ -5,11 +5,14 @@ import {
   Save,
   Lock,
   Sparkles,
+  Wand2,
 } from 'lucide-react';
+import { KeyStatus } from '../types';
 import { ScheduledPostItem } from './CalendarGrid';
 import { LiquidGlassButton } from './LiquidGlassButton';
 import { LiquidGlassDialog } from './LiquidGlassPrimitives';
 import { PlatformIcon } from './PlatformIcon';
+import { AiTitleStudioModal } from './AiTitleStudioModal';
 import { useAppearance } from '../context/AppearanceContext';
 import { generateAiTextApi } from '../services/studioApi';
 
@@ -17,6 +20,8 @@ interface EditPostModalProps {
   post: ScheduledPostItem | null;
   theme?: 'black' | 'charcoal' | 'light';
   liquidGlass?: boolean;
+  keyStatus?: KeyStatus;
+  onOpenAiProviderSettings?: () => void;
   onClose: () => void;
   onSave: (updated: ScheduledPostItem) => Promise<void> | void;
 }
@@ -31,6 +36,8 @@ export const EditPostModal: React.FC<EditPostModalProps> = ({
   post,
   theme = 'black',
   liquidGlass = true,
+  keyStatus,
+  onOpenAiProviderSettings,
   onClose,
   onSave,
 }) => {
@@ -44,6 +51,7 @@ export const EditPostModal: React.FC<EditPostModalProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [isRewriting, setIsRewriting] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [isTitleStudioOpen, setIsTitleStudioOpen] = useState(false);
 
   useEffect(() => {
     if (post) {
@@ -53,6 +61,7 @@ export const EditPostModal: React.FC<EditPostModalProps> = ({
       setIsSaving(false);
       setIsRewriting(false);
       setAiError(null);
+      setIsTitleStudioOpen(false);
     }
   }, [post]);
 
@@ -98,6 +107,7 @@ export const EditPostModal: React.FC<EditPostModalProps> = ({
   };
 
   return (
+    <>
     <LiquidGlassDialog
       isOpen={Boolean(post)}
       onClose={() => {
@@ -199,16 +209,27 @@ export const EditPostModal: React.FC<EditPostModalProps> = ({
                 >
                   Post Title / Caption
                 </label>
-                <button
-                  type="button"
-                  disabled={isRewriting || !title.trim()}
-                  onClick={handleRewriteWithAi}
-                  className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45 cursor-pointer transition"
-                  title="Rewrite caption text using server-side Cloudflare Workers AI"
-                >
-                  <Sparkles className={`w-3.5 h-3.5 ${isRewriting ? 'animate-pulse' : ''}`} />
-                  <span>{isRewriting ? 'Rewriting…' : 'Rewrite with AI'}</span>
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setIsTitleStudioOpen(true)}
+                    className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:opacity-80 cursor-pointer transition"
+                    title="Open multi-provider AI Title Studio"
+                  >
+                    <Wand2 className="w-3.5 h-3.5" />
+                    <span>AI Title Studio</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isRewriting || !title.trim()}
+                    onClick={handleRewriteWithAi}
+                    className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45 cursor-pointer transition"
+                    title="Rewrite caption text using server-side Cloudflare Workers AI"
+                  >
+                    <Sparkles className={`w-3.5 h-3.5 ${isRewriting ? 'animate-pulse' : ''}`} />
+                    <span>{isRewriting ? 'Rewriting…' : 'Rewrite with AI'}</span>
+                  </button>
+                </div>
               </div>
               <textarea
                 id="edit-post-title"
@@ -297,5 +318,29 @@ export const EditPostModal: React.FC<EditPostModalProps> = ({
         )
       )}
     </LiquidGlassDialog>
+
+    <AiTitleStudioModal
+      isOpen={isTitleStudioOpen}
+      onClose={() => setIsTitleStudioOpen(false)}
+      onSelectTitle={(selectedTitle) => {
+        setTitle(selectedTitle);
+        setAiError(null);
+      }}
+      keyStatus={keyStatus || { hasBufferKey: false, hasGeminiKey: false }}
+      defaultTopic={title}
+      defaultExistingTitle={title}
+      defaultChannelName={post?.channelName}
+      defaultPlatform={post?.service}
+      onOpenAiProviderSettings={
+        onOpenAiProviderSettings
+          ? () => {
+              setIsTitleStudioOpen(false);
+              onClose();
+              onOpenAiProviderSettings();
+            }
+          : undefined
+      }
+    />
+    </>
   );
 };

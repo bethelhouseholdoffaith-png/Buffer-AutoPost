@@ -15,16 +15,22 @@ import {
   RefreshCw,
   Image as ImageIcon,
   RotateCcw,
+  ArrowLeft,
+  Sparkles,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 import {
-  AppearancePresetId,
+  AiTitleProviderId,
   AppearanceSettings,
   AuthUser,
   BufferChannel,
   BufferRateLimitInfo,
-  BuiltinWallpaperId,
+  ConcreteAiTitleProvider,
   KeyStatus,
+  PublicAiStatus,
   SessionInfo,
+  TypographyScale,
   WallpaperFit,
 } from '../types';
 import { LiquidGlassSurface } from './LiquidGlassSurface';
@@ -44,14 +50,23 @@ import {
   DEFAULT_APPEARANCE_SETTINGS,
   applyAppearancePreset,
   getBuiltinWallpaperPath,
+  getContrastRatio,
+  normalizePresetId,
+  pickReadableForeground,
   toStudioTheme,
 } from '../styles/appearanceTheme';
 import {
   changeAccountPassword,
+  connectDeepseekKey,
+  connectGeminiKey,
+  connectOpenaiKey,
+  fetchAiStatus,
   getRuntimeInfo,
   listActiveSessions,
   removeSavedChannel,
   revokeActiveSession,
+  saveAiProviderPreference,
+  testAiProviderApi,
   testAndSaveBackendUrl,
   updateAccountProfile,
 } from '../services/studioApi';
@@ -64,32 +79,94 @@ export interface AppSettings {
   liquidGlass: boolean;
 }
 
+export type SettingsModalSection =
+  | 'themes'
+  | 'ai-providers'
+  | 'integrations'
+  | 'account'
+  | 'studio';
+
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  initialSection?: SettingsModalSection;
   currentUser: AuthUser;
   onUserUpdated: (user: AuthUser) => void;
   onLogout: () => Promise<void>;
   settings: AppSettings;
   onSaveSettings: (settings: AppSettings) => void;
   keyStatus: KeyStatus;
+  onKeyStatusUpdated?: (next: KeyStatus) => void;
   channels: BufferChannel[];
   onChannelsUpdated: (channels: BufferChannel[]) => void;
   rateLimit?: BufferRateLimitInfo;
   onOpenKeyOnboarding: (step: 1 | 2) => void;
-  onClearIntegrationKey: (target: 'buffer' | 'gemini') => Promise<void>;
+  onClearIntegrationKey: (target: 'buffer' | 'gemini' | 'openai' | 'deepseek') => Promise<void>;
   onRuntimeChanged?: () => void;
 }
+
+const ACCENT_SWATCHES = [
+  '#E5E7EB',
+  '#FFFFFF',
+  '#18181B',
+  '#52525B',
+  '#0A84FF',
+  '#10B981',
+];
+
+const PROVIDER_CARDS: Array<{
+  id: ConcreteAiTitleProvider;
+  label: string;
+  badge: string;
+  description: string;
+  defaultModel: string;
+  placeholder: string;
+}> = [
+  {
+    id: 'cloudflare',
+    label: 'Cloudflare Workers AI',
+    badge: 'Server Default',
+    description: 'Included server-side Llama text engine for SEO titles and caption rewrites.',
+    defaultModel: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+    placeholder: '',
+  },
+  {
+    id: 'gemini',
+    label: 'Google Gemini',
+    badge: 'Video + SEO',
+    description: 'Used for uploaded video frame inspection and YouTube SEO title synthesis.',
+    defaultModel: 'gemini-2.5-flash',
+    placeholder: 'AIza…',
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI (ChatGPT)',
+    badge: 'BYOK',
+    description: 'Uses GPT-4o Mini with your encrypted OpenAI API key for title generation.',
+    defaultModel: 'gpt-4o-mini',
+    placeholder: 'sk-…',
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    badge: 'BYOK',
+    description: 'Uses DeepSeek Chat with your encrypted API key for title generation.',
+    defaultModel: 'deepseek-chat',
+    placeholder: 'sk-…',
+  },
+];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   onClose,
+  initialSection,
   currentUser,
   onUserUpdated,
   onLogout,
   settings,
   onSaveSettings,
   keyStatus,
+  onKeyStatusUpdated,
   channels,
   onChannelsUpdated,
   rateLimit = {},
@@ -106,9 +183,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     isWallpaperSyncing,
   } = useAppearance();
 
-  const [activeTab, setActiveTab] = useState<'account' | 'integrations' | 'appearance' | 'studio'>(
-    'appearance'
-  );
+  const [activeTab, setActiveTab] = useState<SettingsModalSection>(initialSection || 'themes');
+  const [themeSubpage, setThemeSubpage] = useState<'overview' | 'custom'>('overview');
 
   // Studio Profile
   const [appName, setAppName] = useState(settings.appName || 'AutoBuffer');
@@ -145,18 +221,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [loadingSessions, setLoadingSessions] = useState(false);
 
   // Integrations & Backend URL
-  const [clearingTarget, setClearingTarget] = useState<'buffer' | 'gemini' | null>(null);
+  const [clearingTarget, setClearingTarget] = useState<
+    'buffer' | 'gemini' | 'openai' | 'deepseek' | null
+  >(null);
   const [removingChannelId, setRemovingChannelId] = useState<string | null>(null);
   const [backendUrlInput, setBackendUrlInput] = useState('');
   const [backendStatusMsg, setBackendStatusMsg] = useState<string | null>(null);
   const [isTestingBackend, setIsTestingBackend] = useState(false);
 
+  // Multi-provider AI state
+  const [aiStatus, setAiStatus] = useState<Partial<PublicAiStatus> | null>(null);
+  const [preferredProvider, setPreferredProvider] = useState<AiTitleProviderId>('auto');
+  const [savingPreference, setSavingPreference] = useState(false);
+  const [providerInputs, setProviderInputs] = useState<Record<'gemini' | 'openai' | 'deepseek', string>>({
+    gemini: '',
+    openai: '',
+    deepseek: '',
+  });
+  const [editingProviderKey, setEditingProviderKey] = useState<'gemini' | 'openai' | 'deepseek' | null>(null);
+  const [providerBusy, setProviderBusy] = useState<ConcreteAiTitleProvider | null>(null);
+  const [providerFeedback, setProviderFeedback] = useState<
+    Partial<Record<ConcreteAiTitleProvider, { ok: boolean; message: string }>>
+  >({});
+
   useEffect(() => {
     if (isOpen) {
+      setActiveTab(initialSection || 'themes');
+      setThemeSubpage('overview');
+
       setAppName(settings.appName || 'AutoBuffer');
       setAppSubtitle(settings.appSubtitle || 'Video Schedule Studio');
       setAvatarUrl(settings.avatarUrl || '');
-      setDraftAppearance(savedAppearance);
+      setDraftAppearance({
+        ...savedAppearance,
+        preset: normalizePresetId(savedAppearance.preset),
+      });
       setWallpaperNotice(null);
       setWallpaperError(null);
 
@@ -175,18 +274,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setBackendUrlInput(getRuntimeInfo().backendUrl);
       setBackendStatusMsg(null);
 
+      setEditingProviderKey(null);
+      setProviderInputs({ gemini: '', openai: '', deepseek: '' });
+      setProviderFeedback({});
+
       setLoadingSessions(true);
       listActiveSessions()
         .then((res) => {
           if (res.success) setSessions(res.sessions);
         })
         .finally(() => setLoadingSessions(false));
+
+      fetchAiStatus().then((res) => {
+        if (res.success) {
+          setAiStatus(res);
+          setPreferredProvider(res.userPreferredTitleProvider || 'auto');
+        }
+      });
     } else {
       setPreviewAppearance(null);
     }
-  }, [isOpen, settings, currentUser, savedAppearance, setPreviewAppearance]);
+  }, [isOpen, initialSection, settings, currentUser, savedAppearance, setPreviewAppearance]);
 
-  // Keep global CSS tokens synced live whenever user drags any slider or changes mode/wallpaper
   useEffect(() => {
     if (isOpen) {
       setPreviewAppearance(draftAppearance);
@@ -198,12 +307,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const isLight = draftAppearance.appearanceMode === 'light';
   const glassEnabled = draftAppearance.enableLiquidGlass;
   const emailChanged = email.trim().toLowerCase() !== currentUser.email.toLowerCase();
+  const normalizedPreset = normalizePresetId(draftAppearance.preset);
+
+  const surfaceRefColor =
+    draftAppearance.customSurfaceColor ||
+    (draftAppearance.appearanceMode === 'light'
+      ? '#FFFFFF'
+      : draftAppearance.appearanceMode === 'black'
+      ? '#0D0E11'
+      : '#16181D');
+  const accentColor = draftAppearance.accentColor || (isLight ? '#18181B' : '#E5E7EB');
+  const accentContrast = getContrastRatio(accentColor, surfaceRefColor);
+  const contrastReadable = accentContrast >= 4.5;
 
   const updateGlassSlider = (
-    key: keyof Omit<
-      AppearanceSettings,
-      'preset' | 'enableLiquidGlass' | 'appearanceMode' | 'reduceMotion' | 'wallpaper'
-    >,
+    key: 'glassIntensity' | 'blur' | 'transparency' | 'borderIntensity' | 'cornerRoundness' | 'animationIntensity' | 'shadowIntensity',
     val: number
   ) => {
     setDraftAppearance((prev) => ({
@@ -253,7 +371,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     e.target.value = '';
     if (!file) return;
     setWallpaperError(null);
-    setWallpaperNotice('Resizing & encrypting wallpaper into your cloud studio...');
+    setWallpaperNotice('Resizing and saving wallpaper to your cloud studio…');
     setUploadingWallpaper(true);
     const res = await uploadWallpaperFile(file);
     setUploadingWallpaper(false);
@@ -266,7 +384,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ...prev,
       wallpaper: res.appearance!.wallpaper,
     }));
-    setWallpaperNotice('Custom wallpaper saved to Turso & cached locally for offline use.');
+    setWallpaperNotice('Custom wallpaper saved to Turso and cached locally.');
   };
 
   const handleRestoreBuiltinWallpaper = async () => {
@@ -275,7 +393,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const res = await removeCustomWallpaper();
     setUploadingWallpaper(false);
     if (!res.success) {
-      setWallpaperError(res.error || 'Could not delete custom wallpaper.');
+      setWallpaperError(res.error || 'Could not remove custom wallpaper.');
       return;
     }
     setDraftAppearance((prev) => ({
@@ -288,7 +406,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         customSizeBytes: null,
       },
     }));
-    setWallpaperNotice('Restored built-in photographic wallpaper.');
+    setWallpaperNotice('Restored built-in wallpaper.');
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -368,10 +486,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const handleClear = async (target: 'buffer' | 'gemini') => {
+  const handleClear = async (target: 'buffer' | 'gemini' | 'openai' | 'deepseek') => {
     setClearingTarget(target);
     await onClearIntegrationKey(target);
     setClearingTarget(null);
+    if (target !== 'buffer') {
+      setProviderFeedback((prev) => ({
+        ...prev,
+        [target]: { ok: true, message: 'API key removed from encrypted vault.' },
+      }));
+    }
   };
 
   const handleRemoveChannel = async (channelId: string) => {
@@ -383,11 +507,104 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const handlePreferenceChange = async (nextPref: AiTitleProviderId) => {
+    setPreferredProvider(nextPref);
+    setSavingPreference(true);
+    await saveAiProviderPreference(nextPref);
+    setSavingPreference(false);
+  };
+
+  const handleConnectTitleProvider = async (provider: 'gemini' | 'openai' | 'deepseek') => {
+    const rawKey = providerInputs[provider].trim();
+    if (!rawKey) {
+      setProviderFeedback((prev) => ({
+        ...prev,
+        [provider]: { ok: false, message: 'Enter an API key first.' },
+      }));
+      return;
+    }
+
+    setProviderBusy(provider);
+    setProviderFeedback((prev) => ({ ...prev, [provider]: undefined }));
+
+    const res =
+      provider === 'gemini'
+        ? await connectGeminiKey(rawKey)
+        : provider === 'openai'
+        ? await connectOpenaiKey(rawKey)
+        : await connectDeepseekKey(rawKey);
+
+    setProviderBusy(null);
+
+    if (!res.success) {
+      setProviderFeedback((prev) => ({
+        ...prev,
+        [provider]: { ok: false, message: res.error || 'Could not validate API key.' },
+      }));
+      return;
+    }
+
+    const updatedStatus: KeyStatus = {
+      ...keyStatus,
+      hasGeminiKey: provider === 'gemini' ? true : keyStatus.hasGeminiKey,
+      hasOpenaiKey: provider === 'openai' ? true : keyStatus.hasOpenaiKey,
+      hasDeepseekKey: provider === 'deepseek' ? true : keyStatus.hasDeepseekKey,
+    };
+    onKeyStatusUpdated?.(updatedStatus);
+    setProviderInputs((prev) => ({ ...prev, [provider]: '' }));
+    setEditingProviderKey(null);
+    setProviderFeedback((prev) => ({
+      ...prev,
+      [provider]: {
+        ok: true,
+        message: `Verified and encrypted (${res.model || 'active'}).`,
+      },
+    }));
+  };
+
+  const handleTestProvider = async (provider: ConcreteAiTitleProvider) => {
+    setProviderBusy(provider);
+    const pendingKey =
+      provider !== 'cloudflare' && editingProviderKey === provider
+        ? providerInputs[provider].trim()
+        : undefined;
+    const res = await testAiProviderApi({
+      provider,
+      apiKey: pendingKey || undefined,
+    });
+    setProviderBusy(null);
+
+    if (res.success) {
+      setProviderFeedback((prev) => ({
+        ...prev,
+        [provider]: {
+          ok: true,
+          message: `Connected (${res.model || 'verified'}${res.latencyMs ? `, ${res.latencyMs} ms` : ''}).`,
+        },
+      }));
+    } else {
+      setProviderFeedback((prev) => ({
+        ...prev,
+        [provider]: {
+          ok: false,
+          message: res.error || 'Connection test failed.',
+        },
+      }));
+    }
+  };
+
+  const isProviderConnected = (id: ConcreteAiTitleProvider): boolean => {
+    if (id === 'cloudflare') return Boolean(aiStatus?.titleProviders?.cloudflare?.available ?? true);
+    if (id === 'gemini') return Boolean(keyStatus.hasGeminiKey);
+    if (id === 'openai') return Boolean(keyStatus.hasOpenaiKey);
+    return Boolean(keyStatus.hasDeepseekKey);
+  };
+
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Account & Appearance Settings"
+      aria-label="Workspace Settings"
       className="fixed inset-0 z-50 overflow-y-auto bg-black/55 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 select-none"
     >
       <div className="w-full max-w-2xl">
@@ -401,7 +618,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* Header */}
           <div className="px-6 py-4 border-b border-[var(--divider-subtle)] flex items-center justify-between gap-4">
             <div className="flex items-center gap-2.5">
-              <Sliders className="w-4 h-4 text-[var(--accent)]" strokeWidth={1.8} />
+              <Sliders className="w-4 h-4 text-[var(--text-secondary)]" strokeWidth={1.8} />
               <h2 className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
                 Settings
               </h2>
@@ -418,15 +635,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* Section Tabs */}
           <div className="px-6 py-2.5 border-b border-[var(--divider-subtle)] overflow-x-auto no-scrollbar">
-            <LiquidGlassSegmentedControl<'appearance' | 'account' | 'integrations' | 'studio'>
+            <LiquidGlassSegmentedControl<SettingsModalSection>
               value={activeTab}
-              onChange={setActiveTab}
+              onChange={(tab) => {
+                setActiveTab(tab);
+                if (tab !== 'themes') setThemeSubpage('overview');
+              }}
               isLight={isLight}
               liquidGlass={glassEnabled}
               options={[
-                { id: 'appearance', label: 'Appearance' },
-                { id: 'account', label: 'Account' },
+                { id: 'themes', label: 'Themes' },
+                { id: 'ai-providers', label: 'AI Providers' },
                 { id: 'integrations', label: 'Integrations' },
+                { id: 'account', label: 'Account' },
                 { id: 'studio', label: 'Studio' },
               ]}
             />
@@ -434,126 +655,501 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* Body */}
           <div className="p-6 space-y-6 max-h-[68vh] overflow-y-auto">
-            {activeTab === 'appearance' && (
+            {/* TAB 1: THEMES & CUSTOM SUBPAGE */}
+            {activeTab === 'themes' && themeSubpage === 'overview' && (
               <div className="space-y-6">
-                {/* Live Material Preview */}
-                <div className="grid grid-cols-3 gap-2.5">
-                  <LiquidGlassSurface
-                    material="liquid"
-                    enabled={glassEnabled}
-                    isLight={isLight}
-                    className="p-3 text-center"
-                    style={{ borderRadius: '14px' }}
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
+                    <Palette className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                    <span>Studio Theme</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <LiquidGlassButton
+                      variant="ghost"
+                      size="sm"
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
+                      icon={<RotateCcw className="w-3.5 h-3.5" />}
+                      onClick={() => setDraftAppearance(DEFAULT_APPEARANCE_SETTINGS)}
+                    >
+                      Reset to Frosted
+                    </LiquidGlassButton>
+                    <LiquidGlassButton
+                      variant="secondary"
+                      size="sm"
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
+                      onClick={() => {
+                        setDraftAppearance((prev) => ({ ...prev, preset: 'custom' }));
+                        setThemeSubpage('custom');
+                      }}
+                    >
+                      Customize
+                    </LiquidGlassButton>
+                  </div>
+                </div>
+
+                {/* 4 Clean Theme Cards: Frosted, Monochrome, Midnight, Custom */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {APPEARANCE_PRESETS.map((preset) => {
+                    const active = normalizedPreset === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() =>
+                          setDraftAppearance((prev) => applyAppearancePreset(prev, preset.id))
+                        }
+                        className={`p-4 rounded-[14px] border text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                            : 'border-[var(--divider-subtle)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[13.5px] font-semibold">{preset.label}</span>
+                          {active && <Check className="w-3.5 h-3.5 text-[var(--text-primary)] shrink-0" />}
+                        </div>
+                        <p className="text-[11.5px] text-[var(--text-secondary)] mt-1 leading-snug">
+                          {preset.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftAppearance((prev) => ({ ...prev, preset: 'custom' }));
+                      setThemeSubpage('custom');
+                    }}
+                    className={`p-4 rounded-[14px] border text-left transition-colors cursor-pointer ${
+                      normalizedPreset === 'custom'
+                        ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                        : 'border-[var(--divider-subtle)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] text-[var(--text-primary)]'
+                    }`}
                   >
-                    <p className="text-[11.5px] font-medium text-[var(--text-primary)]">Liquid</p>
-                    <p className="text-[10.5px] text-[var(--text-tertiary)] mt-0.5">Navigation</p>
-                  </LiquidGlassSurface>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13.5px] font-semibold">Custom</span>
+                      {normalizedPreset === 'custom' ? (
+                        <Check className="w-3.5 h-3.5 text-[var(--text-primary)] shrink-0" />
+                      ) : (
+                        <Sliders className="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
+                      )}
+                    </div>
+                    <p className="text-[11.5px] text-[var(--text-secondary)] mt-1 leading-snug">
+                      Fine-tune polarity, custom background and accent colors, typography scale, glass blur, and wallpaper.
+                    </p>
+                  </button>
+                </div>
+
+                {/* Live Surface Preview */}
+                <div className="grid grid-cols-2 gap-3">
                   <LiquidGlassSurface
                     material="frosted"
                     enabled={glassEnabled}
                     isLight={isLight}
-                    className="p-3 text-center"
+                    className="p-3.5"
                     style={{ borderRadius: '14px' }}
                   >
-                    <p className="text-[11.5px] font-medium text-[var(--text-primary)]">Frosted</p>
-                    <p className="text-[10.5px] text-[var(--text-tertiary)] mt-0.5">Cards</p>
+                    <p className="text-[12px] font-medium text-[var(--text-primary)]">Frosted Panel</p>
+                    <p className="text-[11px] text-[var(--text-tertiary)] mt-0.5">
+                      Navigation & dialogs
+                    </p>
                   </LiquidGlassSurface>
                   <LiquidGlassSurface
                     material="solid"
                     enabled={glassEnabled}
                     isLight={isLight}
-                    className="p-3 text-center"
+                    className="p-3.5"
                     style={{ borderRadius: '14px' }}
                   >
-                    <p className="text-[11.5px] font-medium text-[var(--text-primary)]">Solid</p>
-                    <p className="text-[10.5px] text-[var(--text-tertiary)] mt-0.5">Tables</p>
+                    <p className="text-[12px] font-medium text-[var(--text-primary)]">Solid Card</p>
+                    <p className="text-[11px] text-[var(--text-tertiary)] mt-0.5">
+                      Tables & primary workspace
+                    </p>
                   </LiquidGlassSurface>
                 </div>
 
-                {/* Theme Presets */}
-                <div className="space-y-2.5">
+                {/* Quick Wallpaper Gallery */}
+                <div className="space-y-2.5 pt-2 border-t border-[var(--divider-subtle)]">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
-                      <Palette className="w-3.5 h-3.5 text-[var(--accent)]" />
-                      <span>Appearance Preset</span>
+                    <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      <ImageIcon className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                      <span>Background Wallpaper</span>
                     </div>
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <LiquidGlassButton
-                        variant="ghost"
-                        size="sm"
-                        isLight={isLight}
-                        liquidGlass={glassEnabled}
-                        onClick={() =>
-                          setDraftAppearance((prev) => applyAppearancePreset(prev, 'apple-settings'))
-                        }
-                      >
-                        Reset to Apple Settings
-                      </LiquidGlassButton>
-                      <LiquidGlassButton
-                        variant="ghost"
-                        size="sm"
-                        isLight={isLight}
-                        liquidGlass={glassEnabled}
-                        icon={<RotateCcw className="w-3.5 h-3.5" />}
-                        onClick={() => setDraftAppearance(DEFAULT_APPEARANCE_SETTINGS)}
-                      >
-                        Reset All
-                      </LiquidGlassButton>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraftAppearance((prev) => ({ ...prev, preset: 'custom' }));
+                        setThemeSubpage('custom');
+                      }}
+                      className="text-[11.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      Upload & Framing →
+                    </button>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {APPEARANCE_PRESETS.map((preset) => {
-                      const active = draftAppearance.preset === preset.id;
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {BUILTIN_WALLPAPERS.map((wp) => {
+                      const active =
+                        draftAppearance.wallpaper.sourceType === 'builtin' &&
+                        draftAppearance.wallpaper.builtinId === wp.id;
                       return (
                         <button
-                          key={preset.id}
+                          key={wp.id}
                           type="button"
                           onClick={() =>
-                            setDraftAppearance((prev) => applyAppearancePreset(prev, preset.id))
+                            setDraftAppearance((prev) => ({
+                              ...prev,
+                              wallpaper: {
+                                ...prev.wallpaper,
+                                sourceType: 'builtin',
+                                builtinId: wp.id,
+                              },
+                            }))
                           }
-                          className={`p-3.5 rounded-[14px] border text-left transition-colors cursor-pointer relative ${
+                          className={`relative rounded-[12px] overflow-hidden border aspect-[16/10] cursor-pointer transition ${
                             active
-                              ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                              : 'border-[var(--divider-subtle)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] text-[var(--text-primary)]'
+                              ? 'ring-2 ring-[var(--accent)] border-transparent'
+                              : 'border-[var(--divider-subtle)] opacity-85 hover:opacity-100'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[13px] font-semibold">{preset.label}</span>
-                            {active && <Check className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />}
+                          <img
+                            src={getBuiltinWallpaperPath(wp.id)}
+                            alt={wp.label}
+                            className="w-full h-full object-cover"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent flex items-end p-2">
+                            <span className="text-[10px] font-semibold text-white truncate">
+                              {wp.label}
+                            </span>
                           </div>
-                          <p className="text-[11.5px] text-[var(--text-secondary)] mt-1 leading-snug">
-                            {preset.description}
-                          </p>
-                          {preset.note && (
-                            <p className="text-[10.5px] text-[var(--text-tertiary)] mt-1.5 leading-snug border-t border-[var(--divider-subtle)] pt-1.5">
-                              {preset.note}
-                            </p>
-                          )}
                         </button>
                       );
                     })}
                   </div>
+                </div>
+              </div>
+            )}
 
-                  {/* Custom Saved Presets */}
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
+            {/* CUSTOM THEME SUBPAGE */}
+            {activeTab === 'themes' && themeSubpage === 'custom' && (
+              <div className="space-y-6">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setThemeSubpage('overview')}
+                    className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Back to Themes</span>
+                  </button>
+
+                  <LiquidGlassButton
+                    variant="ghost"
+                    size="sm"
+                    isLight={isLight}
+                    liquidGlass={glassEnabled}
+                    icon={<RotateCcw className="w-3.5 h-3.5" />}
+                    onClick={() => setDraftAppearance(DEFAULT_APPEARANCE_SETTINGS)}
+                  >
+                    Reset to Defaults
+                  </LiquidGlassButton>
+                </div>
+
+                {/* Live Mini Preview */}
+                <div className="grid grid-cols-2 gap-3">
+                  <LiquidGlassSurface
+                    material="frosted"
+                    enabled={glassEnabled}
+                    isLight={isLight}
+                    className="p-3.5 flex items-center justify-between gap-2"
+                    style={{ borderRadius: `${draftAppearance.cornerRoundness}px` }}
+                  >
+                    <div>
+                      <p className="text-[12px] font-semibold text-[var(--text-primary)]">Frosted Preview</p>
+                      <p className="text-[11px] text-[var(--text-tertiary)]">
+                        {draftAppearance.blur}px blur
+                      </p>
+                    </div>
+                    <span
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0"
+                      style={{
+                        backgroundColor: accentColor,
+                        color: pickReadableForeground(accentColor),
+                      }}
+                    >
+                      Accent
+                    </span>
+                  </LiquidGlassSurface>
+
+                  <LiquidGlassSurface
+                    material="solid"
+                    enabled={glassEnabled}
+                    isLight={isLight}
+                    className="p-3.5"
+                    style={{ borderRadius: `${draftAppearance.cornerRoundness}px` }}
+                  >
+                    <p className="text-[12px] font-semibold text-[var(--text-primary)]">Contrast Check</p>
+                    <p
+                      className={`text-[11px] mt-0.5 tabular-nums ${
+                        contrastReadable ? 'text-[var(--semantic-green)]' : 'text-[var(--semantic-amber)]'
+                      }`}
+                    >
+                      {accentContrast.toFixed(1)}:1 ratio{' '}
+                      {contrastReadable ? '(WCAG AA pass)' : '(auto-adjusted on dark surfaces)'}
+                    </p>
+                  </LiquidGlassSurface>
+                </div>
+
+                {/* Polarity & Typography Scale */}
+                <div className="space-y-3 pt-3 border-t border-[var(--divider-subtle)]">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      Color Polarity
+                    </span>
+                    <LiquidGlassSegmentedControl<'dark' | 'black' | 'light'>
+                      value={draftAppearance.appearanceMode}
+                      onChange={(mode) =>
+                        setDraftAppearance((prev) => ({
+                          ...prev,
+                          preset: 'custom',
+                          appearanceMode: mode,
+                        }))
+                      }
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
+                      options={[
+                        { id: 'dark', label: 'Dark' },
+                        { id: 'black', label: 'Black' },
+                        { id: 'light', label: 'Light' },
+                      ]}
+                    />
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      Typography Scale
+                    </span>
+                    <LiquidGlassSegmentedControl<TypographyScale>
+                      value={draftAppearance.typographyScale || 'default'}
+                      onChange={(scale) =>
+                        setDraftAppearance((prev) => ({
+                          ...prev,
+                          preset: 'custom',
+                          typographyScale: scale,
+                        }))
+                      }
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
+                      options={[
+                        { id: 'compact', label: 'Compact' },
+                        { id: 'default', label: 'Default' },
+                        { id: 'comfortable', label: 'Comfortable' },
+                      ]}
+                    />
+                  </div>
+                </div>
+
+                {/* Custom Accent & Surfaces */}
+                <div className="space-y-3 pt-3 border-t border-[var(--divider-subtle)]">
+                  <span className="text-[12.5px] font-semibold text-[var(--text-primary)] block">
+                    Accent & Surface Palette
+                  </span>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-[10px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] text-[11.5px] cursor-pointer">
+                      <input
+                        type="color"
+                        value={accentColor}
+                        onChange={(e) =>
+                          setDraftAppearance((prev) => ({
+                            ...prev,
+                            preset: 'custom',
+                            accentColor: e.target.value,
+                          }))
+                        }
+                        className="w-5 h-5 rounded border-0 bg-transparent cursor-pointer"
+                      />
+                      <span className="font-mono text-[11px] uppercase">{accentColor}</span>
+                    </label>
+
+                    {ACCENT_SWATCHES.map((swatch) => (
+                      <button
+                        key={swatch}
+                        type="button"
+                        aria-label={`Use accent ${swatch}`}
+                        onClick={() =>
+                          setDraftAppearance((prev) => ({
+                            ...prev,
+                            preset: 'custom',
+                            accentColor: swatch,
+                          }))
+                        }
+                        className={`w-7 h-7 rounded-full border transition cursor-pointer ${
+                          accentColor.toLowerCase() === swatch.toLowerCase()
+                            ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-black/20 border-transparent'
+                            : 'border-[var(--divider-subtle)]'
+                        }`}
+                        style={{ backgroundColor: swatch }}
+                      />
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                    {[
+                      { key: 'customBgColor' as const, label: 'Background', fallback: '#0D0E11' },
+                      { key: 'customSurfaceColor' as const, label: 'Surface', fallback: '#16181D' },
+                      { key: 'customBorderColor' as const, label: 'Border', fallback: '#2A2D35' },
+                    ].map((item) => {
+                      const val = draftAppearance[item.key] || item.fallback;
+                      return (
+                        <label
+                          key={item.key}
+                          className="p-2.5 rounded-[12px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] flex items-center justify-between gap-2 cursor-pointer"
+                        >
+                          <div>
+                            <span className="text-[11px] text-[var(--text-tertiary)] block">
+                              {item.label}
+                            </span>
+                            <span className="text-[11.5px] font-mono text-[var(--text-primary)] uppercase">
+                              {val}
+                            </span>
+                          </div>
+                          <input
+                            type="color"
+                            value={val}
+                            onChange={(e) =>
+                              setDraftAppearance((prev) => ({
+                                ...prev,
+                                preset: 'custom',
+                                [item.key]: e.target.value,
+                              }))
+                            }
+                            className="w-6 h-6 rounded border-0 bg-transparent cursor-pointer"
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Translucent Surface & Motion Toggles */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-[var(--divider-subtle)]">
+                  <div className="p-3.5 rounded-[14px] border border-[var(--divider-subtle)] bg-[var(--control-bg)]">
+                    <LiquidGlassToggle
+                      label="Frosted Surfaces"
+                      description="Subtle backdrop blur on floating bars & dialogs"
+                      checked={draftAppearance.enableLiquidGlass}
+                      isLight={isLight}
+                      onChange={(checked) =>
+                        setDraftAppearance((prev) => ({
+                          ...prev,
+                          preset: 'custom',
+                          enableLiquidGlass: checked,
+                        }))
+                      }
+                    />
+                  </div>
+                  <div className="p-3.5 rounded-[14px] border border-[var(--divider-subtle)] bg-[var(--control-bg)]">
+                    <LiquidGlassToggle
+                      label="Reduce Motion"
+                      description="Minimize transitions for maximum speed"
+                      checked={draftAppearance.reduceMotion}
+                      isLight={isLight}
+                      onChange={(checked) =>
+                        setDraftAppearance((prev) => ({
+                          ...prev,
+                          reduceMotion: checked,
+                        }))
+                      }
+                    />
+                  </div>
+                </div>
+
+                {/* Sliders */}
+                <div className="space-y-3 pt-3 border-t border-[var(--divider-subtle)]">
+                  <span className="text-[12.5px] font-semibold text-[var(--text-primary)] block">
+                    Surface Optics & Geometry
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <LiquidGlassSlider
+                      label="Blur Radius"
+                      value={draftAppearance.blur}
+                      min={0}
+                      max={24}
+                      unit="px"
+                      isLight={isLight}
+                      onChange={(v) => updateGlassSlider('blur', v)}
+                    />
+                    <LiquidGlassSlider
+                      label="Transparency"
+                      value={draftAppearance.transparency}
+                      min={0}
+                      max={85}
+                      isLight={isLight}
+                      onChange={(v) => updateGlassSlider('transparency', v)}
+                    />
+                    <LiquidGlassSlider
+                      label="Border Opacity"
+                      value={draftAppearance.borderIntensity}
+                      min={0}
+                      max={100}
+                      isLight={isLight}
+                      onChange={(v) => updateGlassSlider('borderIntensity', v)}
+                    />
+                    <LiquidGlassSlider
+                      label="Corner Roundness"
+                      value={draftAppearance.cornerRoundness}
+                      min={8}
+                      max={24}
+                      unit="px"
+                      isLight={isLight}
+                      onChange={(v) => updateGlassSlider('cornerRoundness', v)}
+                    />
+                    <LiquidGlassSlider
+                      label="Shadow Depth"
+                      value={draftAppearance.shadowIntensity ?? 32}
+                      min={0}
+                      max={100}
+                      isLight={isLight}
+                      onChange={(v) => updateGlassSlider('shadowIntensity', v)}
+                    />
+                    <LiquidGlassSlider
+                      label="Animation Intensity"
+                      value={draftAppearance.animationIntensity}
+                      min={0}
+                      max={100}
+                      isLight={isLight}
+                      onChange={(v) => updateGlassSlider('animationIntensity', v)}
+                    />
+                  </div>
+                </div>
+
+                {/* Saved Custom Looks */}
+                <div className="space-y-2 pt-3 border-t border-[var(--divider-subtle)]">
+                  <span className="text-[12px] font-semibold text-[var(--text-secondary)] block">
+                    Saved Custom Themes
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
                     {(draftAppearance.savedPresets || []).map((sp) => (
                       <div
                         key={sp.id}
-                        className="inline-flex items-center gap-1 rounded-xl border border-[var(--divider-subtle)] bg-[var(--control-bg)] px-2.5 py-1 text-[11.5px]"
+                        className="inline-flex items-center gap-1 rounded-[10px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] px-2.5 py-1 text-[11.5px]"
                       >
                         <button
                           type="button"
                           onClick={() =>
                             setDraftAppearance((prev) => ({
                               ...prev,
-                              ...(sp.settings as any),
+                              ...(sp.settings as Partial<AppearanceSettings>),
                               preset: 'custom',
                               savedPresets: prev.savedPresets,
                               wallpaper: prev.wallpaper,
                             }))
                           }
-                          className="font-medium text-[var(--text-primary)] hover:text-[var(--accent)] cursor-pointer"
+                          className="font-medium text-[var(--text-primary)] hover:opacity-80 cursor-pointer"
                         >
                           {sp.name}
                         </button>
@@ -577,7 +1173,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClick={() => {
                         const existing = draftAppearance.savedPresets || [];
                         if (existing.length >= 8) return;
-                        const label = `My Look ${existing.length + 1}`;
+                        const label = `Custom ${existing.length + 1}`;
                         const { savedPresets: _sp, wallpaper: _wp, ...snapshot } = draftAppearance;
                         setDraftAppearance((prev) => ({
                           ...prev,
@@ -592,242 +1188,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           ],
                         }));
                       }}
-                      className="rounded-xl border border-dashed border-[var(--divider-subtle)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
+                      className="rounded-[10px] border border-dashed border-[var(--divider-subtle)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--control-bg)] cursor-pointer"
                     >
-                      + Save Current Preset
+                      + Save Custom Look
                     </button>
-                  </div>
-
-                  {draftAppearance.preset === 'custom' && (
-                    <span className="inline-block text-[11px] font-medium text-[var(--accent)]">
-                      Custom tuning active
-                    </span>
-                  )}
-                </div>
-
-                {/* Mode & Toggles */}
-                <div className="space-y-3 pt-3 border-t border-white/10">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <span className="text-xs font-bold">Color Polarity</span>
-                    <LiquidGlassSegmentedControl<'dark' | 'light' | 'black'>
-                      value={draftAppearance.appearanceMode}
-                      onChange={(mode) =>
-                        setDraftAppearance((prev) => ({
-                          ...prev,
-                          preset: 'custom',
-                          appearanceMode: mode,
-                        }))
-                      }
-                      isLight={isLight}
-                      liquidGlass={glassEnabled}
-                      options={[
-                        { id: 'dark', label: 'Dark Glass' },
-                        { id: 'black', label: 'Pure Black' },
-                        { id: 'light', label: 'Light Glass' },
-                      ]}
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                    <div
-                      className={`p-3.5 rounded-2xl border ${
-                        isLight ? 'bg-white/55 border-white/75' : 'bg-white/[0.05] border-white/12'
-                      }`}
-                    >
-                      <LiquidGlassToggle
-                        label="Liquid Glass Effects"
-                        description="Optical backdrop blur & specular rims"
-                        checked={draftAppearance.enableLiquidGlass}
-                        isLight={isLight}
-                        onChange={(checked) =>
-                          setDraftAppearance((prev) => ({
-                            ...prev,
-                            preset: 'custom',
-                            enableLiquidGlass: checked,
-                          }))
-                        }
-                      />
-                    </div>
-                    <div
-                      className={`p-3.5 rounded-2xl border ${
-                        isLight ? 'bg-white/55 border-white/75' : 'bg-white/[0.05] border-white/12'
-                      }`}
-                    >
-                      <LiquidGlassToggle
-                        label="Reduce Motion"
-                        description="Minimize animations & particle motion"
-                        checked={draftAppearance.reduceMotion}
-                        isLight={isLight}
-                        onChange={(checked) =>
-                          setDraftAppearance((prev) => ({
-                            ...prev,
-                            reduceMotion: checked,
-                          }))
-                        }
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* 8 Interactive Liquid Glass Sliders */}
-                <div className="space-y-3 pt-3 border-t border-white/10">
-                  <span className="text-xs font-extrabold block">
-                    Glass Optics & Geometry (Live Preview)
-                  </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <LiquidGlassSlider
-                      label="Glass Intensity"
-                      value={draftAppearance.glassIntensity}
-                      min={0}
-                      max={100}
-                      isLight={isLight}
-                      onChange={(v) => updateGlassSlider('glassIntensity', v)}
-                    />
-                    <LiquidGlassSlider
-                      label="Optical Blur"
-                      value={draftAppearance.blur}
-                      min={0}
-                      max={50}
-                      unit="px"
-                      isLight={isLight}
-                      onChange={(v) => updateGlassSlider('blur', v)}
-                    />
-                    <LiquidGlassSlider
-                      label="Transparency"
-                      value={draftAppearance.transparency}
-                      min={0}
-                      max={100}
-                      isLight={isLight}
-                      onChange={(v) => updateGlassSlider('transparency', v)}
-                    />
-                    <LiquidGlassSlider
-                      label="Backdrop Saturation"
-                      value={draftAppearance.saturation}
-                      min={80}
-                      max={240}
-                      isLight={isLight}
-                      onChange={(v) => updateGlassSlider('saturation', v)}
-                    />
-                    <LiquidGlassSlider
-                      label="Refraction Intensity"
-                      value={draftAppearance.refractionIntensity}
-                      min={0}
-                      max={100}
-                      isLight={isLight}
-                      onChange={(v) => updateGlassSlider('refractionIntensity', v)}
-                    />
-                    <LiquidGlassSlider
-                      label="Specular Border Intensity"
-                      value={draftAppearance.borderIntensity}
-                      min={0}
-                      max={100}
-                      isLight={isLight}
-                      onChange={(v) => updateGlassSlider('borderIntensity', v)}
-                    />
-                    <LiquidGlassSlider
-                      label="Corner Roundness"
-                      value={draftAppearance.cornerRoundness}
-                      min={10}
-                      max={32}
-                      unit="px"
-                      isLight={isLight}
-                      onChange={(v) => updateGlassSlider('cornerRoundness', v)}
-                    />
-                    <LiquidGlassSlider
-                      label="Animation Intensity"
-                      value={draftAppearance.animationIntensity}
-                      min={0}
-                      max={100}
-                      isLight={isLight}
-                      onChange={(v) => updateGlassSlider('animationIntensity', v)}
-                    />
-                    <LiquidGlassSlider
-                      label="Shadow Intensity"
-                      value={draftAppearance.shadowIntensity ?? 72}
-                      min={0}
-                      max={100}
-                      isLight={isLight}
-                      onChange={(v) => updateGlassSlider('shadowIntensity', v)}
-                    />
-                    <LiquidGlassSlider
-                      label="Highlight Intensity"
-                      value={draftAppearance.highlightIntensity ?? 76}
-                      min={0}
-                      max={100}
-                      isLight={isLight}
-                      onChange={(v) => updateGlassSlider('highlightIntensity', v)}
-                    />
-                    <LiquidGlassSlider
-                      label="Animation Speed"
-                      value={draftAppearance.animationSpeed ?? 100}
-                      min={50}
-                      max={200}
-                      unit="%"
-                      isLight={isLight}
-                      onChange={(v) => updateGlassSlider('animationSpeed', v)}
-                    />
-                  </div>
-
-                  {/* Per-Tier Material Controls */}
-                  <div className="pt-3 border-t border-white/10 space-y-2.5">
-                    <span className="text-[11.5px] font-semibold text-[var(--text-secondary)] block">
-                      Material Tiers
-                    </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      {(['liquid', 'frosted', 'translucent'] as const).map((tierKey) => {
-                        const label =
-                          tierKey === 'liquid'
-                            ? 'Navigation & Bars'
-                            : tierKey === 'frosted'
-                            ? 'Cards & Panels'
-                            : 'Sidebars & Drawers';
-                        const currentVal = draftAppearance.materialTiers?.[tierKey] || tierKey;
-                        return (
-                          <label key={tierKey} className="space-y-1 block">
-                            <span className="text-[11px] text-[var(--text-tertiary)]">{label}</span>
-                            <select
-                              value={currentVal}
-                              onChange={(e) => {
-                                const val = e.target.value as 'liquid' | 'frosted' | 'translucent' | 'solid';
-                                setDraftAppearance((prev) => ({
-                                  ...prev,
-                                  preset: 'custom',
-                                  materialTiers: {
-                                    liquid: prev.materialTiers?.liquid || 'liquid',
-                                    frosted: prev.materialTiers?.frosted || 'frosted',
-                                    translucent: prev.materialTiers?.translucent || 'translucent',
-                                    [tierKey]: val,
-                                  },
-                                }));
-                              }}
-                              className="w-full rounded-xl bg-[var(--control-bg)] border border-[var(--divider-subtle)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
-                            >
-                              <option value="liquid">Liquid Glass</option>
-                              <option value="frosted">Frosted Glass</option>
-                              <option value="translucent">Translucent</option>
-                              <option value="solid">Solid Matte</option>
-                            </select>
-                          </label>
-                        );
-                      })}
-                    </div>
                   </div>
                 </div>
 
                 {/* Wallpaper Studio (Turso BLOB + IndexedDB Offline Cache) */}
-                <div className="space-y-4 pt-3 border-t border-white/10">
+                <div className="space-y-4 pt-3 border-t border-[var(--divider-subtle)]">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-extrabold">
-                      <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
+                    <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      <ImageIcon className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                       <span>Wallpaper Studio</span>
                       {isWallpaperSyncing && (
                         <RefreshCw className="w-3 h-3 animate-spin opacity-70" />
                       )}
                     </div>
                     <div className="flex items-center gap-2">
-                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border border-white/25 bg-white/15 hover:bg-white/25 cursor-pointer transition">
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-[12px] font-medium border border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] cursor-pointer transition">
                         <Upload className="w-3.5 h-3.5" />
-                        <span>{uploadingWallpaper ? 'Uploading...' : 'Upload Custom'}</span>
+                        <span>{uploadingWallpaper ? 'Uploading…' : 'Upload Custom'}</span>
                         <input
                           type="file"
                           accept="image/png,image/jpeg,image/webp"
@@ -852,30 +1233,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   </div>
 
-                  <p className="text-[11px] opacity-70">
-                    Custom PNG, JPEG, or WebP wallpapers are compressed to ≤1 MB / 1920px, stored permanently in Turso under your account, and cached in IndexedDB for instant offline access.
+                  <p className="text-[11px] text-[var(--text-tertiary)]">
+                    PNG, JPEG, or WebP up to 1 MB / 1920px, synced to your Turso account and cached in IndexedDB for offline access.
                   </p>
 
                   {wallpaperNotice && (
-                    <div
-                      className={`text-xs px-3 py-2 rounded-xl border border-emerald-500/35 bg-emerald-500/12 ${
-                        isLight ? 'text-emerald-800' : 'text-emerald-300'
-                      }`}
-                    >
+                    <div className="text-[12px] px-3 py-2 rounded-[10px] bg-[var(--semantic-green-soft)] text-[var(--semantic-green)]">
                       {wallpaperNotice}
                     </div>
                   )}
                   {wallpaperError && (
-                    <div
-                      className={`text-xs px-3 py-2 rounded-xl border border-rose-500/35 bg-rose-500/12 ${
-                        isLight ? 'text-rose-800' : 'text-rose-200'
-                      }`}
-                    >
+                    <div className="text-[12px] px-3 py-2 rounded-[10px] bg-[var(--semantic-red-soft)] text-[var(--semantic-red)]">
                       {wallpaperError}
                     </div>
                   )}
 
-                  {/* Built-in Photographic Gallery */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     {BUILTIN_WALLPAPERS.map((wp) => {
                       const active =
@@ -895,15 +1267,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               },
                             }))
                           }
-                          className={`relative rounded-[14px] overflow-hidden border aspect-[16/10] cursor-pointer transition ${
+                          className={`relative rounded-[12px] overflow-hidden border aspect-[16/10] cursor-pointer transition ${
                             active
                               ? 'ring-2 ring-[var(--accent)] border-transparent'
                               : 'border-[var(--divider-subtle)] opacity-85 hover:opacity-100'
                           }`}
                         >
-                          <img src={getBuiltinWallpaperPath(wp.id)} alt={wp.label} className="w-full h-full object-cover" />
+                          <img
+                            src={getBuiltinWallpaperPath(wp.id)}
+                            alt={wp.label}
+                            className="w-full h-full object-cover"
+                          />
                           <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent flex items-end p-2">
-                            <span className="text-[10px] font-bold text-white truncate">
+                            <span className="text-[10px] font-semibold text-white truncate">
                               {wp.label}
                             </span>
                           </div>
@@ -912,10 +1288,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     })}
                   </div>
 
-                  {/* Framing & Scrim Controls */}
                   <div className="space-y-3 pt-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold">Wallpaper Fit</span>
+                      <span className="text-[11.5px] font-medium text-[var(--text-secondary)]">
+                        Wallpaper Fit
+                      </span>
                       <LiquidGlassSegmentedControl<WallpaperFit>
                         value={draftAppearance.wallpaper.fit}
                         onChange={(fit) => updateWallpaperProp('fit', fit)}
@@ -963,7 +1340,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onChange={(v) => updateWallpaperProp('brightness', v)}
                       />
                       <LiquidGlassSlider
-                        label="Wallpaper Dimming"
+                        label="Dimming Scrim"
                         value={draftAppearance.wallpaper.overlayDarkness}
                         min={10}
                         max={85}
@@ -977,214 +1354,216 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             )}
 
-            {activeTab === 'account' && (
-              <>
-                <form onSubmit={handleSaveProfile} className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-xs font-bold opacity-80">
-                      <User className="w-3.5 h-3.5" />
-                      <span>Profile & Email</span>
+            {/* TAB 2: AI PROVIDERS */}
+            {activeTab === 'ai-providers' && (
+              <div className="space-y-5">
+                <div className="p-4 rounded-[14px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-[var(--text-primary)]" />
+                      <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                        Preferred Default Title Studio AI
+                      </span>
                     </div>
-                    <span className="text-[11px] opacity-65">
-                      {currentUser.role === 'admin' ? 'Administrator' : 'Member Account'}
-                    </span>
+                    {savingPreference && (
+                      <span className="text-[11px] text-[var(--text-tertiary)]">Saving…</span>
+                    )}
                   </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <label className="block text-[11px] font-medium opacity-75">
-                        Display Name
-                      </label>
-                      <LiquidGlassInput
-                        type="text"
-                        required
-                        minLength={2}
-                        isLight={isLight}
-                        liquidGlass={glassEnabled}
-                        value={displayName}
-                        onChange={(e) => setDisplayName(e.target.value)}
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="block text-[11px] font-medium opacity-75">
-                        Email Address
-                      </label>
-                      <LiquidGlassInput
-                        type="email"
-                        required
-                        isLight={isLight}
-                        liquidGlass={glassEnabled}
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  {emailChanged && (
-                    <div className="space-y-1">
-                      <label className="block text-[11px] font-medium opacity-75">
-                        Current Password (required to update email)
-                      </label>
-                      <LiquidGlassInput
-                        type="password"
-                        required
-                        isLight={isLight}
-                        liquidGlass={glassEnabled}
-                        value={emailConfirmPassword}
-                        onChange={(e) => setEmailConfirmPassword(e.target.value)}
-                        placeholder="Enter current password"
-                      />
-                    </div>
-                  )}
-
-                  {profileErr && <p className="text-xs text-rose-400">{profileErr}</p>}
-                  {profileMsg && <p className="text-xs text-emerald-400">{profileMsg}</p>}
-
-                  <div className="flex justify-end">
-                    <LiquidGlassButton
-                      type="submit"
-                      size="sm"
-                      variant="primary"
+                  <p className="text-[11.5px] text-[var(--text-secondary)]">
+                    Choose the default provider pre-selected when opening AI Title Studio. You can always pick another engine per video.
+                  </p>
+                  <div className="overflow-x-auto no-scrollbar pt-1">
+                    <LiquidGlassSegmentedControl<AiTitleProviderId>
+                      value={preferredProvider}
+                      onChange={handlePreferenceChange}
                       isLight={isLight}
                       liquidGlass={glassEnabled}
-                      disabled={savingProfile}
-                    >
-                      {savingProfile ? 'Saving...' : 'Save Profile'}
-                    </LiquidGlassButton>
-                  </div>
-                </form>
-
-                {/* Password Change */}
-                <form
-                  onSubmit={handleChangePassword}
-                  className="space-y-3 pt-4 border-t border-white/10"
-                >
-                  <div className="flex items-center gap-2 text-xs font-bold opacity-80">
-                    <Lock className="w-3.5 h-3.5" />
-                    <span>Change Password</span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <LiquidGlassInput
-                      type="password"
-                      required
-                      isLight={isLight}
-                      liquidGlass={glassEnabled}
-                      value={currentPassword}
-                      onChange={(e) => setCurrentPassword(e.target.value)}
-                      placeholder="Current password"
+                      options={[
+                        { id: 'auto', label: 'Auto' },
+                        { id: 'cloudflare', label: 'Cloudflare' },
+                        { id: 'gemini', label: 'Gemini' },
+                        { id: 'openai', label: 'ChatGPT' },
+                        { id: 'deepseek', label: 'DeepSeek' },
+                      ]}
                     />
-                    <LiquidGlassInput
-                      type="password"
-                      required
-                      minLength={8}
-                      isLight={isLight}
-                      liquidGlass={glassEnabled}
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="New (min 8 chars)"
-                    />
-                    <LiquidGlassInput
-                      type="password"
-                      required
-                      minLength={8}
-                      isLight={isLight}
-                      liquidGlass={glassEnabled}
-                      value={confirmNewPassword}
-                      onChange={(e) => setConfirmNewPassword(e.target.value)}
-                      placeholder="Confirm new"
-                    />
-                  </div>
-
-                  {passwordErr && <p className="text-xs text-rose-400">{passwordErr}</p>}
-                  {passwordMsg && <p className="text-xs text-emerald-400">{passwordMsg}</p>}
-
-                  <div className="flex justify-end">
-                    <LiquidGlassButton
-                      type="submit"
-                      size="sm"
-                      variant="secondary"
-                      isLight={isLight}
-                      liquidGlass={glassEnabled}
-                      disabled={savingPassword}
-                    >
-                      {savingPassword ? 'Updating...' : 'Update Password'}
-                    </LiquidGlassButton>
-                  </div>
-                </form>
-
-                {/* Active Sessions */}
-                <div className="space-y-3 pt-4 border-t border-white/10">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-xs font-bold opacity-80">
-                      <MonitorSmartphone className="w-3.5 h-3.5" />
-                      <span>Active Sessions ({sessions.length})</span>
-                    </div>
-                    {loadingSessions && <RefreshCw className="w-3.5 h-3.5 animate-spin opacity-60" />}
-                  </div>
-
-                  <div className="space-y-2">
-                    {sessions.map((s) => (
-                      <div
-                        key={s.id}
-                        className={`px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-3 text-xs ${
-                          isLight ? 'border-white/75 bg-white/55' : 'border-white/12 bg-white/[0.05]'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <p className="font-semibold truncate">
-                            {s.isCurrent ? 'This Browser Session' : 'Signed-In Device'}
-                          </p>
-                          <p className="text-[11px] opacity-65 truncate tabular-nums">
-                            {s.ipAddress} · Last active{' '}
-                            {new Date(s.lastActiveAt).toLocaleDateString()}
-                          </p>
-                        </div>
-                        <LiquidGlassButton
-                          size="sm"
-                          variant="danger"
-                          isLight={isLight}
-                          liquidGlass={glassEnabled}
-                          onClick={() => handleRevokeSession(s)}
-                        >
-                          {s.isCurrent ? 'Sign Out' : 'Revoke'}
-                        </LiquidGlassButton>
-                      </div>
-                    ))}
                   </div>
                 </div>
-              </>
+
+                <div className="space-y-3">
+                  {PROVIDER_CARDS.map((card) => {
+                    const connected = isProviderConnected(card.id);
+                    const feedback = providerFeedback[card.id];
+                    const busy = providerBusy === card.id;
+                    const isEditingKey = card.id !== 'cloudflare' && editingProviderKey === card.id;
+                    const modelLabel =
+                      aiStatus?.titleProviders?.[card.id]?.model || card.defaultModel;
+
+                    return (
+                      <div
+                        key={card.id}
+                        className="p-4 rounded-[14px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] space-y-3"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                                {card.label}
+                              </span>
+                              <span className="text-[11px] font-medium text-[var(--text-tertiary)]">
+                                {card.badge}
+                              </span>
+                              <span
+                                className={`text-[11px] font-medium ${
+                                  connected
+                                    ? 'text-[var(--semantic-green)]'
+                                    : 'text-[var(--text-tertiary)]'
+                                }`}
+                              >
+                                {connected ? '· Connected' : '· Not Connected'}
+                              </span>
+                            </div>
+                            <p className="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
+                              {card.description}
+                            </p>
+                            <p className="text-[11px] font-mono text-[var(--text-tertiary)] mt-1">
+                              Model: {modelLabel}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <LiquidGlassButton
+                              size="sm"
+                              variant="secondary"
+                              isLight={isLight}
+                              liquidGlass={glassEnabled}
+                              disabled={busy}
+                              onClick={() => handleTestProvider(card.id)}
+                            >
+                              {busy ? 'Testing…' : 'Test Connection'}
+                            </LiquidGlassButton>
+
+                            {card.id !== 'cloudflare' && (
+                              <>
+                                <LiquidGlassButton
+                                  size="sm"
+                                  variant="primary"
+                                  isLight={isLight}
+                                  liquidGlass={glassEnabled}
+                                  onClick={() =>
+                                    setEditingProviderKey((prev) =>
+                                      prev === card.id ? null : (card.id as 'gemini' | 'openai' | 'deepseek')
+                                    )
+                                  }
+                                >
+                                  {connected ? 'Update Key' : 'Connect'}
+                                </LiquidGlassButton>
+                                {connected && (
+                                  <LiquidGlassButton
+                                    size="sm"
+                                    variant="danger"
+                                    isLight={isLight}
+                                    liquidGlass={glassEnabled}
+                                    disabled={clearingTarget === card.id}
+                                    onClick={() =>
+                                      handleClear(card.id as 'gemini' | 'openai' | 'deepseek')
+                                    }
+                                    title={`Remove ${card.label} key`}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </LiquidGlassButton>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        {isEditingKey && card.id !== 'cloudflare' && (
+                          <div className="pt-2 border-t border-[var(--divider-subtle)] flex items-center gap-2">
+                            <LiquidGlassInput
+                              type="password"
+                              value={providerInputs[card.id]}
+                              onChange={(e) =>
+                                setProviderInputs((prev) => ({
+                                  ...prev,
+                                  [card.id]: e.target.value,
+                                }))
+                              }
+                              placeholder={`Paste ${card.label} API key (${card.placeholder})`}
+                              isLight={isLight}
+                              liquidGlass={glassEnabled}
+                              containerClassName="flex-1"
+                            />
+                            <LiquidGlassButton
+                              size="sm"
+                              variant="accent"
+                              isLight={isLight}
+                              liquidGlass={glassEnabled}
+                              disabled={busy}
+                              onClick={() =>
+                                handleConnectTitleProvider(
+                                  card.id as 'gemini' | 'openai' | 'deepseek'
+                                )
+                              }
+                            >
+                              {busy ? 'Saving…' : 'Save Key'}
+                            </LiquidGlassButton>
+                          </div>
+                        )}
+
+                        {feedback && (
+                          <div
+                            className={`text-[11.5px] px-3 py-2 rounded-[10px] flex items-center gap-1.5 ${
+                              feedback.ok
+                                ? 'bg-[var(--semantic-green-soft)] text-[var(--semantic-green)]'
+                                : 'bg-[var(--semantic-red-soft)] text-[var(--semantic-red)]'
+                            }`}
+                          >
+                            {feedback.ok ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                            ) : (
+                              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <span>{feedback.message}</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             )}
 
+            {/* TAB 3: INTEGRATIONS */}
             {activeTab === 'integrations' && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-bold opacity-80">
-                    <KeyRound className="w-3.5 h-3.5" />
+                  <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text-primary)]">
+                    <KeyRound className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                     <span>Encrypted Credentials Vault</span>
                   </div>
-                  <span className="text-[11px] opacity-70 flex items-center gap-1">
+                  <span className="text-[11px] text-[var(--text-tertiary)] flex items-center gap-1">
                     <ShieldCheck className="w-3 h-3" />
                     AES-256-GCM on backend
                   </span>
                 </div>
 
                 {/* Buffer Key */}
-                <div
-                  className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
-                    isLight ? 'border-white/75 bg-white/55' : 'border-white/12 bg-white/[0.05]'
-                  }`}
-                >
+                <div className="p-3.5 rounded-[14px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold">
+                    <p className="text-[12.5px] font-semibold text-[var(--text-primary)]">
                       Buffer API ·{' '}
-                      <span className={keyStatus.hasBufferKey ? 'text-emerald-400' : 'opacity-65'}>
+                      <span
+                        className={
+                          keyStatus.hasBufferKey
+                            ? 'text-[var(--semantic-green)]'
+                            : 'text-[var(--text-tertiary)]'
+                        }
+                      >
                         {keyStatus.hasBufferKey ? 'Connected' : 'Not connected'}
                       </span>
                     </p>
                     {typeof rateLimit.remaining15m === 'number' && (
-                      <p className="text-[11px] opacity-70 tabular-nums mt-0.5">
+                      <p className="text-[11px] text-[var(--text-tertiary)] tabular-nums mt-0.5">
                         Live window remaining: {rateLimit.remaining15m}
                         {rateLimit.limit15m ? ` / ${rateLimit.limit15m}` : ''}
                       </p>
@@ -1220,20 +1599,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
-                {/* Gemini Key */}
-                <div
-                  className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
-                    isLight ? 'border-white/75 bg-white/55' : 'border-white/12 bg-white/[0.05]'
-                  }`}
-                >
+                {/* Gemini Video Key */}
+                <div className="p-3.5 rounded-[14px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold">
+                    <p className="text-[12.5px] font-semibold text-[var(--text-primary)]">
                       Gemini API ·{' '}
-                      <span className={keyStatus.hasGeminiKey ? 'text-emerald-400' : 'opacity-65'}>
+                      <span
+                        className={
+                          keyStatus.hasGeminiKey
+                            ? 'text-[var(--semantic-green)]'
+                            : 'text-[var(--text-tertiary)]'
+                        }
+                      >
                         {keyStatus.hasGeminiKey ? 'Connected' : 'Not connected'}
                       </span>
                     </p>
-                    <p className="text-[11px] opacity-70 mt-0.5">
+                    <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
                       Encrypted per-user on backend for video inspection and title generation.
                     </p>
                   </div>
@@ -1269,9 +1650,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 {/* Connected Channels List */}
                 <div className="space-y-2 pt-2">
-                  <p className="text-xs font-bold opacity-80">Saved Channels ({channels.length})</p>
+                  <p className="text-[12px] font-semibold text-[var(--text-secondary)]">
+                    Saved Channels ({channels.length})
+                  </p>
                   {channels.length === 0 ? (
-                    <p className="text-xs opacity-65">
+                    <p className="text-[12px] text-[var(--text-tertiary)]">
                       No channels synced yet. Connect Buffer above to sync your channels.
                     </p>
                   ) : (
@@ -1279,15 +1662,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {channels.map((ch) => (
                         <div
                           key={ch.id}
-                          className={`px-3 py-2 rounded-2xl border flex items-center justify-between gap-3 ${
-                            isLight ? 'border-white/75 bg-white/55' : 'border-white/12 bg-white/[0.05]'
-                          }`}
+                          className="px-3 py-2 rounded-[12px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] flex items-center justify-between gap-3"
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <PlatformIcon service={ch.service} size={16} />
                             <div className="min-w-0">
-                              <p className="text-xs font-semibold truncate">{ch.name}</p>
-                              <p className="text-[10px] opacity-65 truncate">
+                              <p className="text-[12.5px] font-semibold text-[var(--text-primary)] truncate">
+                                {ch.name}
+                              </p>
+                              <p className="text-[10.5px] text-[var(--text-tertiary)] truncate">
                                 {ch.handle || ch.service}
                               </p>
                             </div>
@@ -1296,7 +1679,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             type="button"
                             disabled={removingChannelId === ch.id}
                             onClick={() => handleRemoveChannel(ch.id)}
-                            className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15 cursor-pointer shrink-0"
+                            className="p-1.5 rounded-[8px] text-[var(--semantic-red)] hover:bg-[var(--semantic-red-soft)] cursor-pointer shrink-0"
                             title="Remove channel from studio"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1308,12 +1691,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 {/* Backend Server URL */}
-                <div
-                  className={`p-3.5 rounded-2xl border space-y-2 ${
-                    isLight ? 'border-white/75 bg-white/55' : 'border-white/12 bg-white/[0.05]'
-                  }`}
-                >
-                  <p className="text-xs font-semibold">Studio Backend Server URL</p>
+                <div className="p-3.5 rounded-[14px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] space-y-2">
+                  <p className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                    Studio Backend Server URL
+                  </p>
                   <div className="flex gap-2">
                     <LiquidGlassInput
                       type="url"
@@ -1345,35 +1726,219 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         if (res.success) onRuntimeChanged?.();
                       }}
                     >
-                      {isTestingBackend ? 'Testing...' : 'Apply'}
+                      {isTestingBackend ? 'Testing…' : 'Apply'}
                     </LiquidGlassButton>
                   </div>
-                  {backendStatusMsg && <p className="text-[11px] opacity-75">{backendStatusMsg}</p>}
+                  {backendStatusMsg && (
+                    <p className="text-[11px] text-[var(--text-secondary)]">{backendStatusMsg}</p>
+                  )}
                 </div>
               </div>
             )}
 
+            {/* TAB 4: ACCOUNT */}
+            {activeTab === 'account' && (
+              <>
+                <form onSubmit={handleSaveProfile} className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      <User className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                      <span>Profile & Email</span>
+                    </div>
+                    <span className="text-[11px] text-[var(--text-tertiary)]">
+                      {currentUser.role === 'admin' ? 'Administrator' : 'Member Account'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
+                        Display Name
+                      </label>
+                      <LiquidGlassInput
+                        type="text"
+                        required
+                        minLength={2}
+                        isLight={isLight}
+                        liquidGlass={glassEnabled}
+                        value={displayName}
+                        onChange={(e) => setDisplayName(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
+                        Email Address
+                      </label>
+                      <LiquidGlassInput
+                        type="email"
+                        required
+                        isLight={isLight}
+                        liquidGlass={glassEnabled}
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {emailChanged && (
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
+                        Current Password (required to update email)
+                      </label>
+                      <LiquidGlassInput
+                        type="password"
+                        required
+                        isLight={isLight}
+                        liquidGlass={glassEnabled}
+                        value={emailConfirmPassword}
+                        onChange={(e) => setEmailConfirmPassword(e.target.value)}
+                        placeholder="Enter current password"
+                      />
+                    </div>
+                  )}
+
+                  {profileErr && <p className="text-xs text-[var(--semantic-red)]">{profileErr}</p>}
+                  {profileMsg && <p className="text-xs text-[var(--semantic-green)]">{profileMsg}</p>}
+
+                  <div className="flex justify-end">
+                    <LiquidGlassButton
+                      type="submit"
+                      size="sm"
+                      variant="primary"
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
+                      disabled={savingProfile}
+                    >
+                      {savingProfile ? 'Saving…' : 'Save Profile'}
+                    </LiquidGlassButton>
+                  </div>
+                </form>
+
+                {/* Password Change */}
+                <form
+                  onSubmit={handleChangePassword}
+                  className="space-y-3 pt-4 border-t border-[var(--divider-subtle)]"
+                >
+                  <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text-primary)]">
+                    <Lock className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                    <span>Change Password</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <LiquidGlassInput
+                      type="password"
+                      required
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      placeholder="Current password"
+                    />
+                    <LiquidGlassInput
+                      type="password"
+                      required
+                      minLength={8}
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="New (min 8 chars)"
+                    />
+                    <LiquidGlassInput
+                      type="password"
+                      required
+                      minLength={8}
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
+                      value={confirmNewPassword}
+                      onChange={(e) => setConfirmNewPassword(e.target.value)}
+                      placeholder="Confirm new"
+                    />
+                  </div>
+
+                  {passwordErr && <p className="text-xs text-[var(--semantic-red)]">{passwordErr}</p>}
+                  {passwordMsg && <p className="text-xs text-[var(--semantic-green)]">{passwordMsg}</p>}
+
+                  <div className="flex justify-end">
+                    <LiquidGlassButton
+                      type="submit"
+                      size="sm"
+                      variant="secondary"
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
+                      disabled={savingPassword}
+                    >
+                      {savingPassword ? 'Updating…' : 'Update Password'}
+                    </LiquidGlassButton>
+                  </div>
+                </form>
+
+                {/* Active Sessions */}
+                <div className="space-y-3 pt-4 border-t border-[var(--divider-subtle)]">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      <MonitorSmartphone className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                      <span>Active Sessions ({sessions.length})</span>
+                    </div>
+                    {loadingSessions && <RefreshCw className="w-3.5 h-3.5 animate-spin opacity-60" />}
+                  </div>
+
+                  <div className="space-y-2">
+                    {sessions.map((s) => (
+                      <div
+                        key={s.id}
+                        className="px-3.5 py-2.5 rounded-[12px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[var(--text-primary)] truncate">
+                            {s.isCurrent ? 'This Browser Session' : 'Signed-In Device'}
+                          </p>
+                          <p className="text-[11px] text-[var(--text-tertiary)] truncate tabular-nums">
+                            {s.ipAddress} · Last active{' '}
+                            {new Date(s.lastActiveAt).toLocaleDateString()}
+                          </p>
+                        </div>
+                        <LiquidGlassButton
+                          size="sm"
+                          variant="danger"
+                          isLight={isLight}
+                          liquidGlass={glassEnabled}
+                          onClick={() => handleRevokeSession(s)}
+                        >
+                          {s.isCurrent ? 'Sign Out' : 'Revoke'}
+                        </LiquidGlassButton>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* TAB 5: STUDIO */}
             {activeTab === 'studio' && (
               <div className="space-y-4">
-                <h3 className="text-xs font-extrabold opacity-80">Studio Identity</h3>
+                <h3 className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                  Studio Identity
+                </h3>
 
                 <div className="flex items-center gap-4">
                   <div
-                    className={`w-12 h-12 rounded-2xl font-black flex items-center justify-center text-lg overflow-hidden shrink-0 border ${
+                    className={`w-12 h-12 rounded-[14px] font-bold flex items-center justify-center text-lg overflow-hidden shrink-0 border ${
                       isLight
-                        ? 'bg-slate-900 text-white border-black/10'
-                        : 'bg-white text-slate-950 border-white/20'
+                        ? 'bg-zinc-900 text-white border-black/10'
+                        : 'bg-white text-zinc-950 border-white/20'
                     }`}
                   >
                     {avatarUrl ? (
                       <img src={avatarUrl} alt="Avatar" className="w-full h-full object-cover" />
                     ) : (
-                      <span>{appName.charAt(0) || 'B'}</span>
+                      <span>{appName.charAt(0) || 'A'}</span>
                     )}
                   </div>
 
                   <div className="flex items-center gap-2 flex-wrap">
-                    <label className="px-3 py-1.5 rounded-xl border border-white/25 bg-white/10 hover:bg-white/20 text-xs font-semibold transition cursor-pointer flex items-center gap-1.5">
+                    <label className="px-3 py-1.5 rounded-[10px] border border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] text-xs font-semibold transition cursor-pointer flex items-center gap-1.5">
                       <Upload className="w-3.5 h-3.5" />
                       <span>Upload Avatar</span>
                       <input
@@ -1388,7 +1953,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setAvatarUrl('')}
-                        className="text-xs opacity-75 hover:underline px-2 py-1 cursor-pointer"
+                        className="text-xs text-[var(--text-secondary)] hover:underline px-2 py-1 cursor-pointer"
                       >
                         Reset
                       </button>
@@ -1398,7 +1963,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <div className="space-y-1">
-                    <label className="block text-[11px] font-medium opacity-75">
+                    <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
                       Studio Name
                     </label>
                     <LiquidGlassInput
@@ -1411,7 +1976,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   <div className="space-y-1">
-                    <label className="block text-[11px] font-medium opacity-75">
+                    <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
                       Subtitle
                     </label>
                     <LiquidGlassInput
@@ -1428,11 +1993,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           {/* Footer */}
-          <div
-            className={`px-6 py-4 border-t flex items-center justify-between gap-3 ${
-              isLight ? 'border-slate-900/10' : 'border-white/10'
-            }`}
-          >
+          <div className="px-6 py-4 border-t border-[var(--divider-subtle)] flex items-center justify-between gap-3">
             <LiquidGlassButton
               variant="danger"
               size="sm"
@@ -1448,7 +2009,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </LiquidGlassButton>
 
             <div className="flex items-center gap-3 flex-wrap">
-              <div className="hidden sm:flex items-center gap-3 text-[11.5px] opacity-70 mr-1">
+              <div className="hidden sm:flex items-center gap-3 text-[11.5px] text-[var(--text-tertiary)] mr-1">
                 <a
                   href="/privacy"
                   onClick={(e) => {
@@ -1456,7 +2017,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     handleCloseDiscardPreview();
                     navigateToPath('/privacy');
                   }}
-                  className="hover:underline hover:opacity-100"
+                  className="hover:underline hover:text-[var(--text-primary)]"
                 >
                   Privacy
                 </a>
@@ -1467,7 +2028,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     handleCloseDiscardPreview();
                     navigateToPath('/terms');
                   }}
-                  className="hover:underline hover:opacity-100"
+                  className="hover:underline hover:text-[var(--text-primary)]"
                 >
                   Terms
                 </a>
@@ -1482,7 +2043,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Close
               </LiquidGlassButton>
 
-              {activeTab === 'appearance' && (
+              {activeTab === 'themes' && (
                 <LiquidGlassButton
                   variant="accent"
                   size="md"
@@ -1491,7 +2052,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   disabled={savingAppearance}
                   onClick={handleSaveAppearance}
                 >
-                  {savingAppearance ? 'Saving…' : 'Save Appearance'}
+                  {savingAppearance ? 'Saving…' : 'Save Theme'}
                 </LiquidGlassButton>
               )}
 

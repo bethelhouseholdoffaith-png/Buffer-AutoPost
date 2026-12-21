@@ -70,7 +70,7 @@ function getSectionSurfaceClass(bg: WebsiteSectionBackground = 'transparent', th
     case 'dark':
       return 'bg-[#080c14]/75 backdrop-blur-xl border border-white/[0.08] shadow-[0_20px_50px_rgba(0,0,0,0.42)]';
     case 'accent':
-      return 'bg-gradient-to-br from-[#0A84FF]/22 via-[#152038]/65 to-[#5E5CE6]/20 backdrop-blur-2xl border border-[#72b8ff]/25 shadow-[0_28px_70px_rgba(10,132,255,0.2)]';
+      return 'bg-[#14161D]/90 backdrop-blur-md border border-white/[0.14] shadow-[0_14px_36px_rgba(0,0,0,0.34)]';
     case 'wallpaper':
       return 'bg-white/[0.04] backdrop-blur-md border border-white/[0.10]';
     default:
@@ -455,7 +455,7 @@ export const SectionRenderer: React.FC<SectionRendererProps> = ({
                     return (
                       <div
                         key={item.id}
-                        className="frosted-glass rounded-2xl p-6 border border-white/[0.13] hover:border-white/[0.25] hover:-translate-y-0.5 transition-all duration-200 flex flex-col gap-3 shadow-[0_14px_38px_rgba(0,0,0,0.28)]"
+                        className="frosted-glass rounded-2xl p-6 border border-white/[0.12] hover:border-white/[0.22] transition-colors duration-150 flex flex-col gap-3"
                       >
                         <div className="flex items-center justify-between">
                           <div

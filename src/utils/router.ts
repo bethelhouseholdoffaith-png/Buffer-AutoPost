@@ -7,7 +7,6 @@ export type DashboardTab =
   | 'analytics'
   | 'calendar'
   | 'channels'
-  | 'ai'
   | 'settings'
   | 'admin';
 
@@ -87,7 +86,7 @@ export function parseRoute(pathname: string): AppRoute {
     return { kind: 'dashboard', tab: 'channels' };
   }
   if (clean === '/dashboard/ai-studio' || clean === '/dashboard/ai') {
-    return { kind: 'dashboard', tab: 'ai' };
+    return { kind: 'dashboard', tab: 'home' };
   }
   if (clean === '/dashboard/settings') {
     return { kind: 'dashboard', tab: 'settings' };
@@ -122,8 +121,6 @@ export function routeToPath(route: AppRoute): string {
           return '/dashboard/calendar';
         case 'channels':
           return '/dashboard/social-accounts';
-        case 'ai':
-          return '/dashboard/ai-studio';
         case 'settings':
           return '/dashboard/settings';
         case 'admin':

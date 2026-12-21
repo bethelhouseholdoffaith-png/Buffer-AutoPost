@@ -10,7 +10,10 @@ import React, {
 import { AppearanceSettings, BuiltinWallpaperId } from '../types';
 import {
   DEFAULT_APPEARANCE_SETTINGS,
+  ensureReadableAccentColor,
   getBuiltinWallpaperPath,
+  normalizePresetId,
+  pickReadableForeground,
   toStudioTheme,
 } from '../styles/appearanceTheme';
 import {
@@ -60,183 +63,193 @@ export function useAppearance(): AppearanceContextValue {
   return ctx;
 }
 
+function hexToRgba(hex: string, alpha: number): string {
+  const cleaned = hex.replace('#', '');
+  const full =
+    cleaned.length === 3
+      ? cleaned
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : cleaned;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) {
+    return `rgba(229, 231, 235, ${alpha.toFixed(3)})`;
+  }
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
+}
+
 function applyAppearanceToCssTokens(cfg: AppearanceSettings): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
+  const normalizedPreset = normalizePresetId(cfg.preset);
   const isLight = cfg.appearanceMode === 'light';
-  const isBlack = cfg.appearanceMode === 'black';
-  const glassEnabled = cfg.enableLiquidGlass;
+  const isBlack = cfg.appearanceMode === 'black' || normalizedPreset === 'monochrome';
+  const isCustom = normalizedPreset === 'custom';
+  const glassEnabled = cfg.enableLiquidGlass && normalizedPreset !== 'monochrome';
 
   root.classList.toggle('dark', !isLight);
   root.classList.toggle('light-appearance', isLight);
   root.classList.toggle('reduce-motion', cfg.reduceMotion);
 
-  const blurPx = glassEnabled
-    ? Math.max(8, Math.round(cfg.blur * 0.9 + (cfg.glassIntensity / 100) * 6))
-    : 0;
-  const frostedBlurPx = glassEnabled ? Math.max(16, Math.round(blurPx * 1.1)) : 0;
-  const translucentBlurPx = glassEnabled ? Math.max(14, Math.round(blurPx * 1.05)) : 0;
-  const satPct = glassEnabled ? Math.round(cfg.saturation) : 100;
-  const frostedSatPct = glassEnabled ? Math.max(145, Math.round(satPct * 0.96)) : 100;
+  const blurPx = glassEnabled ? Math.max(8, Math.min(24, Math.round(cfg.blur || 14))) : 0;
+  const frostedBlurPx = glassEnabled ? Math.max(10, Math.min(26, Math.round(blurPx * 1.1))) : 0;
+  const translucentBlurPx = glassEnabled ? Math.max(10, Math.min(24, blurPx)) : 0;
+  const satPct = glassEnabled ? Math.max(100, Math.min(150, Math.round(cfg.saturation || 120))) : 100;
 
-  // Higher transparency reveals more photographic wallpaper while maintaining crisp legibility
-  const t = Math.max(0, Math.min(1, cfg.transparency / 100));
-  const liquidAlpha = isLight ? 0.62 - t * 0.34 : 0.22 - t * 0.13;
-  const liquidElevatedAlpha = isLight ? 0.74 - t * 0.3 : 0.3 - t * 0.15;
-  const frostedAlpha = isLight ? 0.78 - t * 0.32 : isBlack ? 0.62 - t * 0.32 : 0.56 - t * 0.29;
-  const translucentAlpha = isLight ? 0.7 - t * 0.32 : isBlack ? 0.54 - t * 0.3 : 0.48 - t * 0.27;
+  const t = Math.max(0, Math.min(1, (cfg.transparency ?? 42) / 100));
+  const borderStrength = Math.max(0, Math.min(1, (cfg.borderIntensity ?? 44) / 100));
+  const radiusPx = Math.max(6, Math.min(24, cfg.cornerRoundness ?? 14));
+  const motionScale = cfg.reduceMotion ? 0 : Math.max(0.25, Math.min(1.25, (cfg.animationIntensity ?? 60) / 100));
+  const speedScale = Math.max(0.6, Math.min(1.6, (cfg.animationSpeed ?? 100) / 100));
+  const shadowStrength = Math.max(0, Math.min(1, (cfg.shadowIntensity ?? 32) / 100));
+  const highlightStrength = Math.max(0, Math.min(1, (cfg.highlightIntensity ?? 18) / 100));
+  const scrimOpacity = Math.max(0.1, Math.min(0.88, (cfg.wallpaper?.overlayDarkness ?? 52) / 100));
 
-  const borderStrength = Math.max(0, Math.min(1, cfg.borderIntensity / 100));
-  const topEdge = isLight ? 0.76 + borderStrength * 0.22 : 0.2 + borderStrength * 0.24;
-  const bottomEdge = isLight ? 0.08 + borderStrength * 0.08 : 0.06 + borderStrength * 0.08;
-  const baseBorder = isLight ? 0.32 + borderStrength * 0.28 : 0.1 + borderStrength * 0.12;
+  const fontScale =
+    cfg.typographyScale === 'compact' ? '0.94' : cfg.typographyScale === 'comfortable' ? '1.06' : '1';
+  root.style.setProperty('--font-scale', fontScale);
 
-  const radiusPx = Math.max(8, Math.min(30, cfg.cornerRoundness));
-  const motionScale = cfg.reduceMotion ? 0 : Math.max(0.2, cfg.animationIntensity / 100);
-  const speedScale = Math.max(0.5, Math.min(2.0, (cfg.animationSpeed ?? 100) / 100));
-  const shadowStrength = Math.max(0, Math.min(1, (cfg.shadowIntensity ?? 72) / 100));
-  const highlightStrength = Math.max(0, Math.min(1, (cfg.highlightIntensity ?? 76) / 100));
-  const scrimOpacity = Math.max(0.04, Math.min(0.85, cfg.wallpaper.overlayDarkness / 100));
-  const refractionAmt = glassEnabled ? (cfg.refractionIntensity / 100) * 0.3 : 0;
+  const baseSurfaceForContrast = isCustom && cfg.customSurfaceColor
+    ? cfg.customSurfaceColor
+    : isLight
+    ? '#FFFFFF'
+    : isBlack
+    ? '#0B0C0E'
+    : '#14161B';
+
+  const safeAccent = ensureReadableAccentColor(
+    isCustom ? cfg.accentColor : isLight ? '#18181B' : '#F4F4F5',
+    baseSurfaceForContrast,
+    isLight
+  );
+  const accentFg = pickReadableForeground(safeAccent);
+
+  root.style.setProperty('--accent', safeAccent);
+  root.style.setProperty('--accent-foreground', accentFg);
+  root.style.setProperty('--accent-soft', hexToRgba(safeAccent, isLight ? 0.1 : 0.14));
+  root.style.setProperty('--accent-border', hexToRgba(safeAccent, isLight ? 0.24 : 0.3));
 
   if (!glassEnabled) {
     if (isLight) {
-      root.style.setProperty('--bg-wallpaper', '#f2f3f5');
-      root.style.setProperty('--glass-tint', '#ffffff');
-      root.style.setProperty('--glass-tint-elevated', '#f7f8fa');
-      root.style.setProperty('--frosted-bg', '#ffffff');
-      root.style.setProperty('--translucent-bg', '#f5f6f8');
-      root.style.setProperty('--solid-bg', '#ffffff');
-      root.style.setProperty('--solid-bg-elevated', '#f5f6f8');
-      root.style.setProperty('--glass-border', 'rgba(15, 23, 42, 0.1)');
-      root.style.setProperty('--glass-border-top', 'rgba(15, 23, 42, 0.1)');
-      root.style.setProperty('--glass-border-bottom', 'rgba(15, 23, 42, 0.1)');
-      root.style.setProperty('--frosted-border', 'rgba(15, 23, 42, 0.09)');
-      root.style.setProperty('--frosted-border-top', 'rgba(15, 23, 42, 0.09)');
-      root.style.setProperty('--translucent-border', 'rgba(15, 23, 42, 0.09)');
-      root.style.setProperty('--glass-shadow', '0 8px 24px rgba(15, 23, 42, 0.08)');
-      root.style.setProperty('--frosted-shadow', '0 2px 12px rgba(15, 23, 42, 0.05)');
-      root.style.setProperty('--translucent-shadow', '0 4px 16px rgba(15, 23, 42, 0.06)');
-    } else if (isBlack) {
-      root.style.setProperty('--bg-wallpaper', '#000000');
-      root.style.setProperty('--glass-tint', '#111214');
-      root.style.setProperty('--glass-tint-elevated', '#16171a');
-      root.style.setProperty('--frosted-bg', '#0e0f12');
-      root.style.setProperty('--translucent-bg', '#0a0b0d');
-      root.style.setProperty('--solid-bg', '#0b0c0e');
-      root.style.setProperty('--solid-bg-elevated', '#131418');
-      root.style.setProperty('--glass-border', 'rgba(255, 255, 255, 0.11)');
-      root.style.setProperty('--glass-border-top', 'rgba(255, 255, 255, 0.16)');
-      root.style.setProperty('--glass-border-bottom', 'rgba(255, 255, 255, 0.08)');
-      root.style.setProperty('--frosted-border', 'rgba(255, 255, 255, 0.09)');
-      root.style.setProperty('--frosted-border-top', 'rgba(255, 255, 255, 0.14)');
-      root.style.setProperty('--translucent-border', 'rgba(255, 255, 255, 0.09)');
-      root.style.setProperty('--glass-shadow', '0 14px 36px rgba(0, 0, 0, 0.58)');
-      root.style.setProperty('--frosted-shadow', '0 8px 24px rgba(0, 0, 0, 0.48)');
-      root.style.setProperty('--translucent-shadow', '0 10px 28px rgba(0, 0, 0, 0.52)');
+      const bg = isCustom && cfg.customBgColor ? cfg.customBgColor : '#F4F4F5';
+      const surface = isCustom && cfg.customSurfaceColor ? cfg.customSurfaceColor : '#FFFFFF';
+      const border = isCustom && cfg.customBorderColor ? hexToRgba(cfg.customBorderColor, 0.25) : 'rgba(24, 24, 27, 0.1)';
+      root.style.setProperty('--bg-wallpaper', bg);
+      root.style.setProperty('--glass-tint', surface);
+      root.style.setProperty('--glass-tint-elevated', '#FAFAFA');
+      root.style.setProperty('--frosted-bg', surface);
+      root.style.setProperty('--translucent-bg', '#FAFAFA');
+      root.style.setProperty('--solid-bg', surface);
+      root.style.setProperty('--solid-bg-elevated', '#F4F4F5');
+      root.style.setProperty('--glass-border', border);
+      root.style.setProperty('--glass-border-top', border);
+      root.style.setProperty('--glass-border-bottom', border);
+      root.style.setProperty('--frosted-border', border);
+      root.style.setProperty('--frosted-border-top', border);
+      root.style.setProperty('--translucent-border', border);
+      root.style.setProperty('--glass-shadow', '0 4px 16px rgba(0, 0, 0, 0.06)');
+      root.style.setProperty('--frosted-shadow', '0 2px 10px rgba(0, 0, 0, 0.04)');
+      root.style.setProperty('--translucent-shadow', '0 2px 12px rgba(0, 0, 0, 0.05)');
     } else {
-      root.style.setProperty('--bg-wallpaper', '#11151d');
-      root.style.setProperty('--glass-tint', '#1a202b');
-      root.style.setProperty('--glass-tint-elevated', '#202735');
-      root.style.setProperty('--frosted-bg', '#161c26');
-      root.style.setProperty('--translucent-bg', '#131822');
-      root.style.setProperty('--solid-bg', '#141a24');
-      root.style.setProperty('--solid-bg-elevated', '#1b2230');
-      root.style.setProperty('--glass-border', 'rgba(255, 255, 255, 0.11)');
-      root.style.setProperty('--glass-border-top', 'rgba(255, 255, 255, 0.16)');
-      root.style.setProperty('--glass-border-bottom', 'rgba(255, 255, 255, 0.08)');
-      root.style.setProperty('--frosted-border', 'rgba(255, 255, 255, 0.1)');
-      root.style.setProperty('--frosted-border-top', 'rgba(255, 255, 255, 0.14)');
-      root.style.setProperty('--translucent-border', 'rgba(255, 255, 255, 0.1)');
-      root.style.setProperty('--glass-shadow', '0 12px 32px rgba(0, 0, 0, 0.4)');
-      root.style.setProperty('--frosted-shadow', '0 6px 20px rgba(0, 0, 0, 0.28)');
-      root.style.setProperty('--translucent-shadow', '0 8px 24px rgba(0, 0, 0, 0.34)');
+      const bg = isCustom && cfg.customBgColor ? cfg.customBgColor : isBlack ? '#000000' : '#0B0C0F';
+      const surface = isCustom && cfg.customSurfaceColor ? cfg.customSurfaceColor : isBlack ? '#0D0E11' : '#14161B';
+      const elevated = isBlack ? '#14161A' : '#1A1D24';
+      const border =
+        isCustom && cfg.customBorderColor
+          ? hexToRgba(cfg.customBorderColor, 0.85)
+          : `rgba(255, 255, 255, ${(0.08 + borderStrength * 0.08).toFixed(3)})`;
+      root.style.setProperty('--bg-wallpaper', bg);
+      root.style.setProperty('--glass-tint', surface);
+      root.style.setProperty('--glass-tint-elevated', elevated);
+      root.style.setProperty('--frosted-bg', surface);
+      root.style.setProperty('--translucent-bg', surface);
+      root.style.setProperty('--solid-bg', surface);
+      root.style.setProperty('--solid-bg-elevated', elevated);
+      root.style.setProperty('--glass-border', border);
+      root.style.setProperty('--glass-border-top', border);
+      root.style.setProperty('--glass-border-bottom', border);
+      root.style.setProperty('--frosted-border', border);
+      root.style.setProperty('--frosted-border-top', border);
+      root.style.setProperty('--translucent-border', border);
+      root.style.setProperty('--glass-shadow', '0 8px 24px rgba(0, 0, 0, 0.42)');
+      root.style.setProperty('--frosted-shadow', '0 4px 16px rgba(0, 0, 0, 0.32)');
+      root.style.setProperty('--translucent-shadow', '0 6px 18px rgba(0, 0, 0, 0.36)');
     }
   } else if (isLight) {
-    root.style.setProperty('--bg-wallpaper', '#e9eff7');
-    root.style.setProperty('--glass-tint', `rgba(255, 255, 255, ${Math.max(0.28, liquidAlpha).toFixed(3)})`);
-    root.style.setProperty('--glass-tint-elevated', `rgba(255, 255, 255, ${Math.max(0.4, liquidElevatedAlpha).toFixed(3)})`);
-    root.style.setProperty('--frosted-bg', `rgba(255, 255, 255, ${Math.max(0.44, frostedAlpha).toFixed(3)})`);
-    root.style.setProperty('--translucent-bg', `rgba(248, 251, 255, ${Math.max(0.38, translucentAlpha).toFixed(3)})`);
-    root.style.setProperty('--solid-bg', '#ffffff');
-    root.style.setProperty('--solid-bg-elevated', '#f5f6f8');
-    root.style.setProperty('--glass-border', `rgba(255, 255, 255, ${Math.min(0.92, 0.55 + borderStrength * 0.35).toFixed(3)})`);
-    root.style.setProperty('--glass-border-top', `rgba(255, 255, 255, ${topEdge.toFixed(3)})`);
-    root.style.setProperty('--glass-border-bottom', `rgba(15, 23, 42, ${bottomEdge.toFixed(3)})`);
-    root.style.setProperty('--frosted-border', `rgba(255, 255, 255, ${(0.52 + borderStrength * 0.3).toFixed(3)})`);
-    root.style.setProperty('--frosted-border-top', `rgba(255, 255, 255, ${(0.82 + borderStrength * 0.16).toFixed(3)})`);
-    root.style.setProperty('--translucent-border', `rgba(255, 255, 255, ${(0.48 + borderStrength * 0.28).toFixed(3)})`);
-    root.style.setProperty(
-      '--glass-shadow',
-      '0 20px 52px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.96), inset 0 -1px 0 rgba(15, 23, 42, 0.05)'
-    );
-    root.style.setProperty(
-      '--frosted-shadow',
-      '0 14px 36px rgba(15, 23, 42, 0.11), 0 2px 8px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.92)'
-    );
-    root.style.setProperty(
-      '--translucent-shadow',
-      '0 16px 42px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9)'
-    );
+    const bg = isCustom && cfg.customBgColor ? cfg.customBgColor : '#ECEEF2';
+    const cardAlpha = Math.max(0.68, 0.92 - t * 0.28);
+    const tintAlpha = Math.max(0.62, 0.88 - t * 0.3);
+    const borderAlpha = Math.min(0.22, 0.08 + borderStrength * 0.14);
+    const border = isCustom && cfg.customBorderColor ? hexToRgba(cfg.customBorderColor, 0.28) : `rgba(15, 23, 42, ${borderAlpha.toFixed(3)})`;
+    root.style.setProperty('--bg-wallpaper', bg);
+    root.style.setProperty('--glass-tint', `rgba(255, 255, 255, ${tintAlpha.toFixed(3)})`);
+    root.style.setProperty('--glass-tint-elevated', `rgba(255, 255, 255, ${Math.min(0.95, tintAlpha + 0.08).toFixed(3)})`);
+    root.style.setProperty('--frosted-bg', `rgba(255, 255, 255, ${cardAlpha.toFixed(3)})`);
+    root.style.setProperty('--translucent-bg', `rgba(249, 250, 251, ${cardAlpha.toFixed(3)})`);
+    root.style.setProperty('--solid-bg', '#FFFFFF');
+    root.style.setProperty('--solid-bg-elevated', '#F4F4F5');
+    root.style.setProperty('--glass-border', border);
+    root.style.setProperty('--glass-border-top', 'rgba(255, 255, 255, 0.82)');
+    root.style.setProperty('--glass-border-bottom', border);
+    root.style.setProperty('--frosted-border', border);
+    root.style.setProperty('--frosted-border-top', 'rgba(255, 255, 255, 0.78)');
+    root.style.setProperty('--translucent-border', border);
+    root.style.setProperty('--glass-shadow', `0 10px 28px rgba(15, 23, 42, ${(0.05 + shadowStrength * 0.08).toFixed(3)})`);
+    root.style.setProperty('--frosted-shadow', `0 6px 20px rgba(15, 23, 42, ${(0.04 + shadowStrength * 0.06).toFixed(3)})`);
+    root.style.setProperty('--translucent-shadow', `0 8px 22px rgba(15, 23, 42, ${(0.04 + shadowStrength * 0.07).toFixed(3)})`);
   } else {
-    const frostedRgb = isBlack ? '12, 14, 20' : '15, 22, 36';
-    const translucentRgb = isBlack ? '10, 12, 18' : '12, 18, 30';
-    root.style.setProperty('--bg-wallpaper', isBlack ? '#000000' : '#0b1220');
-    root.style.setProperty('--glass-tint', `rgba(255, 255, 255, ${Math.max(0.06, liquidAlpha * 0.9).toFixed(3)})`);
-    root.style.setProperty('--glass-tint-elevated', `rgba(255, 255, 255, ${Math.max(0.11, liquidElevatedAlpha * 0.85).toFixed(3)})`);
-    root.style.setProperty('--frosted-bg', `rgba(${frostedRgb}, ${Math.max(0.24, frostedAlpha).toFixed(3)})`);
-    root.style.setProperty('--translucent-bg', `rgba(${translucentRgb}, ${Math.max(0.18, translucentAlpha).toFixed(3)})`);
-    root.style.setProperty('--solid-bg', isBlack ? '#0b0c0f' : '#141c2b');
-    root.style.setProperty('--solid-bg-elevated', isBlack ? '#13151a' : '#1c2638');
-    root.style.setProperty('--glass-border', `rgba(255, 255, 255, ${baseBorder.toFixed(3)})`);
-    root.style.setProperty('--glass-border-top', `rgba(255, 255, 255, ${topEdge.toFixed(3)})`);
-    root.style.setProperty('--glass-border-bottom', `rgba(255, 255, 255, ${bottomEdge.toFixed(3)})`);
-    root.style.setProperty('--frosted-border', `rgba(255, 255, 255, ${(0.1 + borderStrength * 0.1).toFixed(3)})`);
-    root.style.setProperty('--frosted-border-top', `rgba(255, 255, 255, ${(0.22 + borderStrength * 0.18).toFixed(3)})`);
-    root.style.setProperty('--translucent-border', `rgba(255, 255, 255, ${(0.09 + borderStrength * 0.1).toFixed(3)})`);
+    const surfaceHex = isCustom && cfg.customSurfaceColor ? cfg.customSurfaceColor : '#14161B';
+    const bgHex = isCustom && cfg.customBgColor ? cfg.customBgColor : '#0C0D10';
+    const frostedAlpha = Math.max(0.58, 0.86 - t * 0.34);
+    const translucentAlpha = Math.max(0.54, 0.82 - t * 0.34);
+    const borderAlpha = 0.07 + borderStrength * 0.11;
+    const border = isCustom && cfg.customBorderColor ? hexToRgba(cfg.customBorderColor, 0.65) : `rgba(255, 255, 255, ${borderAlpha.toFixed(3)})`;
+    const topHighlight = `rgba(255, 255, 255, ${(0.08 + highlightStrength * 0.14).toFixed(3)})`;
+
+    root.style.setProperty('--bg-wallpaper', bgHex);
+    root.style.setProperty('--glass-tint', hexToRgba(surfaceHex, Math.max(0.52, translucentAlpha - 0.06)));
+    root.style.setProperty('--glass-tint-elevated', hexToRgba(surfaceHex, Math.min(0.92, frostedAlpha + 0.06)));
+    root.style.setProperty('--frosted-bg', hexToRgba(surfaceHex, frostedAlpha));
+    root.style.setProperty('--translucent-bg', hexToRgba(surfaceHex, translucentAlpha));
+    root.style.setProperty('--solid-bg', surfaceHex);
+    root.style.setProperty('--solid-bg-elevated', '#1B1E25');
+    root.style.setProperty('--glass-border', border);
+    root.style.setProperty('--glass-border-top', topHighlight);
+    root.style.setProperty('--glass-border-bottom', 'rgba(255, 255, 255, 0.05)');
+    root.style.setProperty('--frosted-border', border);
+    root.style.setProperty('--frosted-border-top', topHighlight);
+    root.style.setProperty('--translucent-border', border);
     root.style.setProperty(
       '--glass-shadow',
-      '0 24px 60px rgba(0, 0, 0, 0.44), 0 4px 14px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(255, 255, 255, 0.05)'
+      `0 12px 32px rgba(0, 0, 0, ${(0.22 + shadowStrength * 0.3).toFixed(3)})`
     );
     root.style.setProperty(
       '--frosted-shadow',
-      '0 18px 46px rgba(0, 0, 0, 0.36), 0 4px 12px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 -1px 0 rgba(0, 0, 0, 0.18)'
+      `0 8px 24px rgba(0, 0, 0, ${(0.18 + shadowStrength * 0.24).toFixed(3)})`
     );
     root.style.setProperty(
       '--translucent-shadow',
-      '0 22px 54px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.22)'
+      `0 10px 26px rgba(0, 0, 0, ${(0.2 + shadowStrength * 0.26).toFixed(3)})`
     );
   }
 
   root.style.setProperty('--glass-blur', `${blurPx}px`);
   root.style.setProperty('--glass-saturation', `${satPct}%`);
   root.style.setProperty('--frosted-blur', `${frostedBlurPx}px`);
-  root.style.setProperty('--frosted-sat', `${frostedSatPct}%`);
+  root.style.setProperty('--frosted-sat', `${satPct}%`);
   root.style.setProperty('--translucent-blur', `${translucentBlurPx}px`);
-  root.style.setProperty('--translucent-sat', `${Math.max(125, satPct - 15)}%`);
+  root.style.setProperty('--translucent-sat', `${satPct}%`);
   root.style.setProperty('--glass-radius', `${radiusPx}px`);
   root.style.setProperty('--motion-scale', String(motionScale));
   root.style.setProperty('--motion-speed', String(speedScale));
   root.style.setProperty('--shadow-strength', shadowStrength.toFixed(2));
   root.style.setProperty('--highlight-strength', highlightStrength.toFixed(2));
   root.style.setProperty('--scrim-opacity', scrimOpacity.toFixed(3));
-  root.style.setProperty('--glass-refraction', refractionAmt.toFixed(3));
-  root.style.setProperty(
-    '--refraction-opacity',
-    glassEnabled ? (cfg.refractionIntensity / 100).toFixed(2) : '0'
-  );
-  if (glassEnabled && !isLight) {
-    const shA = (0.18 + shadowStrength * 0.36).toFixed(3);
-    const hiA = (0.08 + highlightStrength * 0.28).toFixed(3);
-    root.style.setProperty(
-      '--glass-shadow',
-      `0 24px 60px rgba(0, 0, 0, ${shA}), 0 4px 14px rgba(0, 0, 0, ${(shadowStrength * 0.34).toFixed(3)}), inset 0 1px 0 rgba(255, 255, 255, ${hiA}), inset 0 -1px 0 rgba(255, 255, 255, 0.05)`
-    );
-    root.style.setProperty(
-      '--frosted-shadow',
-      `0 18px 46px rgba(0, 0, 0, ${(0.14 + shadowStrength * 0.3).toFixed(3)}), 0 4px 12px rgba(0, 0, 0, ${(shadowStrength * 0.26).toFixed(3)}), inset 0 1px 0 rgba(255, 255, 255, ${(0.06 + highlightStrength * 0.22).toFixed(3)}), inset 0 -1px 0 rgba(0, 0, 0, 0.16)`
-    );
-  }
+  root.style.setProperty('--glass-refraction', '0');
+  root.style.setProperty('--refraction-opacity', '0');
 }
 
 interface AppearanceProviderProps {
@@ -250,18 +263,27 @@ export const AppearanceProvider: React.FC<AppearanceProviderProps> = ({
   initialAppearance,
   children,
 }) => {
-  const [savedAppearance, setSavedAppearanceState] = useState<AppearanceSettings>(
-    initialAppearance || DEFAULT_APPEARANCE_SETTINGS
+  const [savedAppearance, setSavedAppearanceState] = useState<AppearanceSettings>(() =>
+    initialAppearance
+      ? {
+          ...DEFAULT_APPEARANCE_SETTINGS,
+          ...initialAppearance,
+          preset: normalizePresetId(initialAppearance.preset),
+        }
+      : DEFAULT_APPEARANCE_SETTINGS
   );
   const [previewAppearance, setPreviewAppearance] = useState<AppearanceSettings | null>(null);
   const [customWallpaperUrl, setCustomWallpaperUrl] = useState<string | null>(null);
   const [isWallpaperSyncing, setIsWallpaperSyncing] = useState(false);
   const objectUrlRef = useRef<string | null>(null);
 
-  // Sync savedAppearance when authenticated user loads or updates from server
   useEffect(() => {
     if (initialAppearance) {
-      setSavedAppearanceState(initialAppearance);
+      setSavedAppearanceState({
+        ...DEFAULT_APPEARANCE_SETTINGS,
+        ...initialAppearance,
+        preset: normalizePresetId(initialAppearance.preset),
+      });
     } else if (!userId) {
       setSavedAppearanceState(DEFAULT_APPEARANCE_SETTINGS);
     }
@@ -284,7 +306,6 @@ export const AppearanceProvider: React.FC<AppearanceProviderProps> = ({
 
   const effectiveReduceMotion = activeAppearance.reduceMotion || osReduceMotion;
 
-  // Apply live CSS variables on every appearance change (preview or saved)
   useEffect(() => {
     applyAppearanceToCssTokens({
       ...activeAppearance,
@@ -315,7 +336,6 @@ export const AppearanceProvider: React.FC<AppearanceProviderProps> = ({
     };
   }, []);
 
-  // Synchronize custom wallpaper between IndexedDB and Turso backend when user signs in or version changes
   const customVersion = activeAppearance.wallpaper.customVersion;
   const sourceType = activeAppearance.wallpaper.sourceType;
 
@@ -339,7 +359,6 @@ export const AppearanceProvider: React.FC<AppearanceProviderProps> = ({
           return;
         }
 
-        // Cache miss or stale cloud version: download from Turso endpoint using conditional ETag
         const cloud = await fetchCustomWallpaperBlob(cached?.version || null);
         if (cancelled) return;
 
@@ -358,13 +377,11 @@ export const AppearanceProvider: React.FC<AppearanceProviderProps> = ({
             replaceObjectUrl(cloud.blob);
           }
         } else if (cached?.blob) {
-          // Offline or transient network error fallback to last cached wallpaper
           replaceObjectUrl(cached.blob);
         } else {
           replaceObjectUrl(null);
         }
       } catch {
-        // Fallback silently to cached or built-in wallpaper
         try {
           const cached = await getCachedWallpaper(userId);
           if (!cancelled && cached?.blob) {
@@ -385,16 +402,23 @@ export const AppearanceProvider: React.FC<AppearanceProviderProps> = ({
   }, [userId, sourceType, customVersion, replaceObjectUrl]);
 
   const setSavedAppearance = useCallback((next: AppearanceSettings) => {
-    setSavedAppearanceState(next);
+    setSavedAppearanceState({
+      ...next,
+      preset: normalizePresetId(next.preset),
+    });
   }, []);
 
   const commitAppearance = useCallback(async (next: AppearanceSettings) => {
-    setSavedAppearanceState(next);
+    const normalizedNext: AppearanceSettings = {
+      ...next,
+      preset: normalizePresetId(next.preset),
+    };
+    setSavedAppearanceState(normalizedNext);
     setPreviewAppearance(null);
     await saveCloudPreferences({
-      theme: toStudioTheme(next.appearanceMode),
-      liquidGlass: next.enableLiquidGlass,
-      appearance: next,
+      theme: toStudioTheme(normalizedNext.appearanceMode),
+      liquidGlass: normalizedNext.enableLiquidGlass,
+      appearance: normalizedNext,
     });
   }, []);
 
@@ -526,40 +550,8 @@ export const AppearanceProvider: React.FC<AppearanceProviderProps> = ({
     ]
   );
 
-  const refractionScale =
-    activeAppearance.enableLiquidGlass && !activeAppearance.reduceMotion
-      ? Math.max(0, Math.min(7, Math.round((activeAppearance.refractionIntensity / 100) * 6)))
-      : 0;
-
   return (
     <AppearanceContext.Provider value={value}>
-      {/* Single shared SVG filter for progressive Chromium Liquid Glass refraction */}
-      <svg
-        xmlns="http://www.w3.org/2000/svg"
-        width="0"
-        height="0"
-        aria-hidden="true"
-        className="fixed w-0 h-0 pointer-events-none"
-      >
-        <defs>
-          <filter id="glass-refraction" x="0%" y="0%" width="100%" height="100%">
-            <feTurbulence
-              type="fractalNoise"
-              baseFrequency="0.014"
-              numOctaves="2"
-              seed="8"
-              result="noise"
-            />
-            <feDisplacementMap
-              in="SourceGraphic"
-              in2="noise"
-              scale={refractionScale}
-              xChannelSelector="R"
-              yChannelSelector="G"
-            />
-          </filter>
-        </defs>
-      </svg>
       <WallpaperBackdrop />
       <div className="relative z-10 min-h-screen w-full">{children}</div>
     </AppearanceContext.Provider>
@@ -569,9 +561,11 @@ export const AppearanceProvider: React.FC<AppearanceProviderProps> = ({
 export const WallpaperBackdrop: React.FC = () => {
   const { appearance, resolvedWallpaperUrl, isLight } = useAppearance();
   const wp = appearance.wallpaper;
+  const normalizedPreset = normalizePresetId(appearance.preset);
 
-  // Monochrome preset lowers wallpaper prominence cleanly for crisp legibility
-  const showWallpaperPhoto = appearance.enableLiquidGlass || appearance.preset !== 'monochrome';
+  const showWallpaperPhoto =
+    normalizedPreset !== 'monochrome' &&
+    (appearance.enableLiquidGlass || wp.sourceType === 'custom');
   const scaleFactor = Math.max(100, Math.min(200, wp.scale)) / 100;
   const brightnessPct = Math.max(40, Math.min(130, wp.brightness));
   const objectFit = wp.fit === 'contain' ? 'contain' : wp.fit === 'fill' ? 'fill' : 'cover';
@@ -579,7 +573,7 @@ export const WallpaperBackdrop: React.FC = () => {
   return (
     <div
       aria-hidden="true"
-      className="fixed inset-0 z-0 pointer-events-none overflow-hidden select-none transition-colors duration-500"
+      className="fixed inset-0 z-0 pointer-events-none overflow-hidden select-none transition-colors duration-200"
       style={{
         backgroundColor: 'var(--bg-wallpaper)',
       }}
@@ -589,7 +583,7 @@ export const WallpaperBackdrop: React.FC = () => {
           src={resolvedWallpaperUrl}
           alt=""
           draggable={false}
-          className="w-full h-full transition-[filter,transform,object-position] duration-300"
+          className="w-full h-full transition-[filter,transform,object-position] duration-200"
           style={{
             objectFit,
             objectPosition: `${wp.positionX}% ${wp.positionY}%`,
@@ -600,13 +594,12 @@ export const WallpaperBackdrop: React.FC = () => {
         />
       )}
 
-      {/* Subtle atmospheric contrast scrim calibrated to theme polarity */}
       <div
-        className="absolute inset-0 transition-opacity duration-300"
+        className="absolute inset-0 transition-opacity duration-200"
         style={{
           background: isLight
-            ? `linear-gradient(180deg, rgba(240, 245, 252, ${(wp.overlayDarkness / 100) * 0.56}) 0%, rgba(232, 238, 248, ${Math.min(0.75, (wp.overlayDarkness / 100) * 0.72)}) 100%)`
-            : `radial-gradient(circle at 50% 20%, rgba(8, 14, 26, ${(wp.overlayDarkness / 100) * 0.42}) 0%, rgba(6, 10, 18, ${Math.min(0.78, (wp.overlayDarkness / 100) * 0.92)}) 100%)`,
+            ? `rgba(244, 245, 247, ${Math.min(0.85, Math.max(0.25, (wp.overlayDarkness / 100) * 0.72))})`
+            : `rgba(10, 11, 14, ${Math.min(0.88, Math.max(0.32, (wp.overlayDarkness / 100) * 0.92))})`,
         }}
       />
     </div>

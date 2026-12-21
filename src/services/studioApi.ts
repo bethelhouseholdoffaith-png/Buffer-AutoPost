@@ -4,7 +4,11 @@ import {
   AdminStats,
   AdminUserSummary,
   AiTextTask,
+  AiTitleProviderId,
+  AiTitleStudioRequest,
+  AiTitleStudioResponse,
   CloudflareConnectionTestResult,
+  ConcreteAiTitleProvider,
   PublicAiStatus,
   AppearanceSettings,
   AuthSnapshot,
@@ -666,8 +670,38 @@ export async function connectGeminiKey(apiKey: string): Promise<{
   return { success: true, model: data.model };
 }
 
+export async function connectOpenaiKey(apiKey: string): Promise<{
+  success: boolean;
+  model?: string;
+  error?: string;
+}> {
+  const data = await apiFetch<{ model?: string }>('/api/keys/openai', {
+    method: 'POST',
+    body: JSON.stringify({ apiKey: apiKey.trim() }),
+  });
+  if (!data.success) {
+    return { success: false, error: data.error || 'OpenAI key could not be verified.' };
+  }
+  return { success: true, model: data.model };
+}
+
+export async function connectDeepseekKey(apiKey: string): Promise<{
+  success: boolean;
+  model?: string;
+  error?: string;
+}> {
+  const data = await apiFetch<{ model?: string }>('/api/keys/deepseek', {
+    method: 'POST',
+    body: JSON.stringify({ apiKey: apiKey.trim() }),
+  });
+  if (!data.success) {
+    return { success: false, error: data.error || 'DeepSeek key could not be verified.' };
+  }
+  return { success: true, model: data.model };
+}
+
 export async function clearIntegrationKey(
-  target: 'buffer' | 'gemini' | 'all'
+  target: 'buffer' | 'gemini' | 'openai' | 'deepseek' | 'all'
 ): Promise<KeyStatus> {
   const data = await apiFetch<KeyStatus>('/api/keys/clear', {
     method: 'POST',
@@ -676,12 +710,21 @@ export async function clearIntegrationKey(
   return {
     hasBufferKey: Boolean(data.hasBufferKey),
     hasGeminiKey: Boolean(data.hasGeminiKey),
+    hasOpenaiKey: Boolean(data.hasOpenaiKey),
+    hasDeepseekKey: Boolean(data.hasDeepseekKey),
   };
 }
 
 // ==========================================
 // Video Upload & Gemini Files API Analysis
 // ==========================================
+
+export interface VideoUploadProgress {
+  pct: number | null;
+  loaded: number;
+  total: number;
+  computable: boolean;
+}
 
 export interface VideoAnalysisResponse {
   success: boolean;
@@ -696,71 +739,145 @@ export interface VideoAnalysisResponse {
   error?: string;
 }
 
-export function uploadAndAnalyzeVideo(params: {
+export function uploadVideoFile(params: {
   file: File;
-  hasGeminiKey: boolean;
-  onUploadProgress: (pct: number) => void;
-  onPhaseChange: (phase: 'uploading' | 'processing' | 'analyzing' | 'generating') => void;
+  onUploadProgress: (progress: VideoUploadProgress) => void;
   registerXhr?: (xhr: XMLHttpRequest | null) => void;
 }): Promise<VideoAnalysisResponse> {
-  const { file, hasGeminiKey, onUploadProgress, onPhaseChange, registerXhr } = params;
+  const { file, onUploadProgress, registerXhr } = params;
+
+  if (currentRuntimeMode !== 'backend') {
+    return Promise.resolve({
+      success: false,
+      errorCode: 'BACKEND_UNREACHABLE',
+      error:
+        'Studio backend is not reachable. Check your backend connection in Onboarding or Settings before uploading videos.',
+    });
+  }
 
   return new Promise((resolve) => {
     const formData = new FormData();
     formData.append('video', file);
-    const endpoint = hasGeminiKey
-      ? apiUrl('/api/gemini/analyze-video')
-      : apiUrl('/api/videos/upload');
+    const endpoint = apiUrl('/api/videos/upload');
 
     const xhr = new XMLHttpRequest();
     registerXhr?.(xhr);
     xhr.open('POST', endpoint, true);
     xhr.withCredentials = true;
+    xhr.timeout = 180_000;
     xhr.setRequestHeader('X-Requested-With', 'AutoBuffer');
 
-    let t1: number | undefined;
-    let t2: number | undefined;
+    let settled = false;
+    let lastProgressAt = Date.now();
+    const stallTimer = window.setInterval(() => {
+      if (!settled && Date.now() - lastProgressAt > 45_000) {
+        try {
+          xhr.abort();
+        } catch {
+          // ignore
+        }
+        finish({
+          success: false,
+          errorCode: 'UPLOAD_TIMEOUT',
+          error: 'Upload stalled for 45 seconds without progress. Check your network and try again.',
+        });
+      }
+    }, 5000);
+
+    const finish = (result: VideoAnalysisResponse) => {
+      if (settled) return;
+      settled = true;
+      window.clearInterval(stallTimer);
+      registerXhr?.(null);
+      resolve(result);
+    };
 
     xhr.upload.onprogress = (evt) => {
+      lastProgressAt = Date.now();
       if (evt.lengthComputable && evt.total > 0) {
-        const pct = Math.round((evt.loaded / evt.total) * 100);
-        onUploadProgress(pct);
-        if (pct >= 100 && hasGeminiKey) {
-          onPhaseChange('processing');
-        }
-      }
-    };
-
-    xhr.upload.onload = () => {
-      onUploadProgress(100);
-      if (hasGeminiKey) {
-        onPhaseChange('processing');
-        t1 = window.setTimeout(() => onPhaseChange('analyzing'), 2200);
-        t2 = window.setTimeout(() => onPhaseChange('generating'), 6500);
-      }
-    };
-
-    xhr.onload = () => {
-      if (t1) window.clearTimeout(t1);
-      if (t2) window.clearTimeout(t2);
-      registerXhr?.(null);
-      try {
-        const data = JSON.parse(xhr.responseText || '{}');
-        resolve(data);
-      } catch {
-        resolve({
-          success: false,
-          errorCode: 'TRANSIENT_ERROR',
-          error: `Server returned an unexpected response (HTTP ${xhr.status}). Please retry.`,
+        const pct = Math.min(100, Math.max(0, Math.round((evt.loaded / evt.total) * 100)));
+        onUploadProgress({
+          pct,
+          loaded: evt.loaded,
+          total: evt.total,
+          computable: true,
+        });
+      } else {
+        onUploadProgress({
+          pct: null,
+          loaded: evt.loaded || 0,
+          total: file.size || 0,
+          computable: false,
         });
       }
     };
 
+    xhr.upload.onload = () => {
+      lastProgressAt = Date.now();
+      onUploadProgress({
+        pct: 100,
+        loaded: file.size,
+        total: file.size,
+        computable: true,
+      });
+    };
+
+    xhr.onload = () => {
+      let data: any = null;
+      try {
+        data = JSON.parse(xhr.responseText || '{}');
+      } catch {
+        data = null;
+      }
+
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const errCode =
+          data?.errorCode ||
+          (xhr.status === 401
+            ? 'UNAUTHENTICATED'
+            : xhr.status === 413
+            ? 'FILE_TOO_LARGE'
+            : 'TRANSIENT_ERROR');
+        finish({
+          success: false,
+          errorCode: errCode,
+          error:
+            data?.error ||
+            `Upload failed (HTTP ${xhr.status || 0}). Verify your backend connection and retry.`,
+        });
+        return;
+      }
+
+      if (!data || typeof data.success !== 'boolean') {
+        finish({
+          success: false,
+          errorCode: 'TRANSIENT_ERROR',
+          error: 'Upload server returned an invalid response. Please retry.',
+        });
+        return;
+      }
+
+      finish(data);
+    };
+
+    xhr.ontimeout = () => {
+      finish({
+        success: false,
+        errorCode: 'UPLOAD_TIMEOUT',
+        error: 'Video upload timed out. Try a faster connection or a smaller video file.',
+      });
+    };
+
+    xhr.onabort = () => {
+      finish({
+        success: false,
+        errorCode: 'UPLOAD_ABORTED',
+        error: 'Video upload was cancelled.',
+      });
+    };
+
     xhr.onerror = () => {
-      if (t1) window.clearTimeout(t1);
-      if (t2) window.clearTimeout(t2);
-      registerXhr?.(null);
-      resolve({
+      finish({
         success: false,
         errorCode: 'TRANSIENT_ERROR',
         error: 'Network connection interrupted while uploading the video. Please try again.',
@@ -775,21 +892,84 @@ export async function analyzeExistingVideo(params: {
   uploadId: string;
   regenerate: boolean;
   onPhaseChange: (phase: 'processing' | 'analyzing' | 'generating') => void;
+  signal?: AbortSignal;
 }): Promise<VideoAnalysisResponse> {
-  const { uploadId, regenerate, onPhaseChange } = params;
+  const { uploadId, regenerate, onPhaseChange, signal } = params;
 
   onPhaseChange('processing');
-  const t1 = window.setTimeout(() => onPhaseChange('analyzing'), 2000);
+  const controller = new AbortController();
+  const abortTimer = window.setTimeout(() => controller.abort(), 180_000);
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  const t1 = window.setTimeout(() => onPhaseChange('analyzing'), 1800);
   const t2 = window.setTimeout(() => onPhaseChange('generating'), 6000);
   try {
     return await apiFetch<VideoAnalysisResponse>('/api/gemini/analyze-video', {
       method: 'POST',
+      signal: controller.signal,
       body: JSON.stringify({ uploadId, regenerate }),
     });
+  } catch (err: any) {
+    return {
+      success: false,
+      uploadId,
+      errorCode: err?.name === 'AbortError' ? 'UPLOAD_ABORTED' : 'TRANSIENT_ERROR',
+      error:
+        err?.name === 'AbortError'
+          ? 'Video analysis was cancelled or timed out. Your video is still uploaded — click Retry analysis.'
+          : 'Network error communicating with Gemini service. Please retry.',
+    };
   } finally {
+    window.clearTimeout(abortTimer);
     window.clearTimeout(t1);
     window.clearTimeout(t2);
+    if (signal) {
+      signal.removeEventListener('abort', onExternalAbort);
+    }
   }
+}
+
+export async function uploadAndAnalyzeVideo(params: {
+  file: File;
+  hasGeminiKey: boolean;
+  onUploadProgress: (pct: number, info?: VideoUploadProgress) => void;
+  onPhaseChange: (phase: 'uploading' | 'processing' | 'analyzing' | 'generating') => void;
+  registerXhr?: (xhr: XMLHttpRequest | null) => void;
+}): Promise<VideoAnalysisResponse> {
+  const { file, hasGeminiKey, onUploadProgress, onPhaseChange, registerXhr } = params;
+
+  onPhaseChange('uploading');
+  const uploadRes = await uploadVideoFile({
+    file,
+    onUploadProgress: (progress) => {
+      onUploadProgress(progress.pct ?? 0, progress);
+    },
+    registerXhr,
+  });
+
+  if (!uploadRes.success || !uploadRes.uploadId) {
+    return uploadRes;
+  }
+
+  if (!hasGeminiKey) {
+    return uploadRes;
+  }
+
+  const analysisRes = await analyzeExistingVideo({
+    uploadId: uploadRes.uploadId,
+    regenerate: false,
+    onPhaseChange: (phase) => onPhaseChange(phase),
+  });
+
+  return {
+    ...analysisRes,
+    uploadId: uploadRes.uploadId,
+    publicVideoUrl: analysisRes.publicVideoUrl || uploadRes.publicVideoUrl,
+  };
 }
 
 // ==========================================
@@ -932,6 +1112,40 @@ export async function fetchAiStatus(): Promise<{
   return await apiFetch('/api/ai/status');
 }
 
+export async function saveAiProviderPreference(
+  preferredAiTitleProvider: AiTitleProviderId
+): Promise<{ success: boolean; preferredAiTitleProvider?: AiTitleProviderId; error?: string }> {
+  return await apiFetch('/api/ai/preference', {
+    method: 'PUT',
+    body: JSON.stringify({ preferredAiTitleProvider }),
+  });
+}
+
+export async function testAiProviderApi(payload: {
+  provider: ConcreteAiTitleProvider;
+  apiKey?: string;
+}): Promise<{
+  success: boolean;
+  provider?: ConcreteAiTitleProvider;
+  model?: string;
+  latencyMs?: number;
+  error?: string;
+}> {
+  return await apiFetch('/api/ai/test-provider', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function generateSeoTitlesApi(
+  payload: AiTitleStudioRequest
+): Promise<Partial<AiTitleStudioResponse> & { success: boolean; error?: string; errorCode?: string }> {
+  return await apiFetch('/api/ai/generate-titles', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function generateAiTextApi(payload: {
   task: AiTextTask;
   input: string;
@@ -977,6 +1191,7 @@ export async function testAdminCloudflareAi(model?: string): Promise<{
 export async function updateAdminAiModel(payload: {
   textModel?: string;
   resetToEnv?: boolean;
+  defaultTitleProvider?: ConcreteAiTitleProvider;
 }): Promise<{
   success: boolean;
   error?: string;

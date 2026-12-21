@@ -13,14 +13,18 @@ import {
 export type UserRole = 'user' | 'admin';
 export type UserStatus = 'active' | 'suspended';
 export type AppearancePresetId =
+  | 'frosted'
+  | 'monochrome'
+  | 'midnight'
+  | 'custom'
   | 'apple-liquid-glass'
   | 'apple-settings'
-  | 'monochrome'
-  | 'balanced'
-  | 'custom';
+  | 'balanced';
 export type SurfaceMaterialTier = 'liquid' | 'frosted' | 'translucent' | 'solid';
 export type WallpaperFit = 'cover' | 'contain' | 'fill';
 export type BuiltinWallpaperId = 'mountain-twilight' | 'architectural-glass' | 'ocean-aurora' | 'desert-dusk';
+export type TypographyScale = 'compact' | 'default' | 'comfortable';
+export type AiTitleProviderId = 'auto' | 'cloudflare' | 'gemini' | 'openai' | 'deepseek';
 
 export interface SavedAppearancePreset {
   id: string;
@@ -59,6 +63,11 @@ export interface AppearanceConfig {
   shadowIntensity?: number;
   highlightIntensity?: number;
   animationSpeed?: number;
+  accentColor?: string;
+  customBgColor?: string;
+  customSurfaceColor?: string;
+  customBorderColor?: string;
+  typographyScale?: TypographyScale;
   materialTiers?: {
     liquid: SurfaceMaterialTier;
     frosted: SurfaceMaterialTier;
@@ -94,6 +103,7 @@ export interface DbPreferences {
   theme: 'black' | 'charcoal' | 'light';
   liquidGlass: boolean;
   sidebarCollapsed: boolean;
+  preferredAiTitleProvider: AiTitleProviderId;
   appearance: AppearanceConfig;
 }
 
@@ -133,21 +143,23 @@ export interface DbScheduledPost {
 }
 
 export const DEFAULT_APPEARANCE: AppearanceConfig = {
-  preset: 'apple-liquid-glass',
+  preset: 'frosted',
   enableLiquidGlass: true,
   appearanceMode: 'dark',
   reduceMotion: false,
-  glassIntensity: 84,
-  blur: 22,
-  transparency: 76,
-  saturation: 185,
-  refractionIntensity: 62,
-  borderIntensity: 78,
-  cornerRoundness: 22,
-  animationIntensity: 85,
-  shadowIntensity: 72,
-  highlightIntensity: 76,
+  glassIntensity: 48,
+  blur: 14,
+  transparency: 42,
+  saturation: 120,
+  refractionIntensity: 0,
+  borderIntensity: 44,
+  cornerRoundness: 14,
+  animationIntensity: 70,
+  shadowIntensity: 36,
+  highlightIntensity: 24,
   animationSpeed: 100,
+  accentColor: '#18181b',
+  typographyScale: 'default',
   materialTiers: {
     liquid: 'liquid',
     frosted: 'frosted',
@@ -162,7 +174,7 @@ export const DEFAULT_APPEARANCE: AppearanceConfig = {
     positionY: 50,
     scale: 100,
     brightness: 98,
-    overlayDarkness: 24,
+    overlayDarkness: 38,
     customVersion: null,
     customMimeType: null,
     customSizeBytes: null,
@@ -176,6 +188,7 @@ const DEFAULT_PREFS: DbPreferences = {
   theme: 'black',
   liquidGlass: true,
   sidebarCollapsed: false,
+  preferredAiTitleProvider: 'auto',
   appearance: DEFAULT_APPEARANCE,
 };
 
@@ -185,6 +198,26 @@ function clampInt(val: unknown, min: number, max: number, fallback: number): num
   return Math.min(max, Math.max(min, Math.round(n)));
 }
 
+function sanitizeHexColor(val: unknown): string | undefined {
+  if (typeof val !== 'string') return undefined;
+  const trimmed = val.trim();
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed.toLowerCase() : undefined;
+}
+
+export function normalizeAiTitleProvider(raw: unknown): AiTitleProviderId {
+  const val = String(raw || '').trim().toLowerCase();
+  if (
+    val === 'auto' ||
+    val === 'cloudflare' ||
+    val === 'gemini' ||
+    val === 'openai' ||
+    val === 'deepseek'
+  ) {
+    return val;
+  }
+  return 'auto';
+}
+
 export function sanitizeAppearanceConfig(
   raw: any,
   fallback: AppearanceConfig = DEFAULT_APPEARANCE
@@ -192,14 +225,21 @@ export function sanitizeAppearanceConfig(
   const src = raw && typeof raw === 'object' ? raw : {};
   const wpSrc = src.wallpaper && typeof src.wallpaper === 'object' ? src.wallpaper : {};
 
-  const preset: AppearancePresetId =
+  let preset: AppearancePresetId = fallback.preset;
+  if (
+    src.preset === 'frosted' ||
     src.preset === 'monochrome' ||
-    src.preset === 'balanced' ||
+    src.preset === 'midnight' ||
+    src.preset === 'custom'
+  ) {
+    preset = src.preset;
+  } else if (
     src.preset === 'apple-liquid-glass' ||
     src.preset === 'apple-settings' ||
-    src.preset === 'custom'
-      ? src.preset
-      : fallback.preset;
+    src.preset === 'balanced'
+  ) {
+    preset = 'frosted';
+  }
 
   const sanitizeTier = (val: unknown, fb: SurfaceMaterialTier): SurfaceMaterialTier =>
     val === 'liquid' || val === 'frosted' || val === 'translucent' || val === 'solid' ? val : fb;
@@ -227,6 +267,11 @@ export function sanitizeAppearanceConfig(
     src.appearanceMode === 'light' || src.appearanceMode === 'black' || src.appearanceMode === 'dark'
       ? src.appearanceMode
       : fallback.appearanceMode;
+
+  const typographyScale: TypographyScale =
+    src.typographyScale === 'compact' || src.typographyScale === 'comfortable' || src.typographyScale === 'default'
+      ? src.typographyScale
+      : fallback.typographyScale || 'default';
 
   const builtinId: BuiltinWallpaperId =
     wpSrc.builtinId === 'mountain-twilight' ||
@@ -265,9 +310,14 @@ export function sanitizeAppearanceConfig(
     borderIntensity: clampInt(src.borderIntensity, 0, 100, fallback.borderIntensity),
     cornerRoundness: clampInt(src.cornerRoundness, 0, 32, fallback.cornerRoundness),
     animationIntensity: clampInt(src.animationIntensity, 0, 100, fallback.animationIntensity),
-    shadowIntensity: clampInt(src.shadowIntensity, 0, 100, fallback.shadowIntensity ?? 72),
-    highlightIntensity: clampInt(src.highlightIntensity, 0, 100, fallback.highlightIntensity ?? 76),
+    shadowIntensity: clampInt(src.shadowIntensity, 0, 100, fallback.shadowIntensity ?? 36),
+    highlightIntensity: clampInt(src.highlightIntensity, 0, 100, fallback.highlightIntensity ?? 24),
     animationSpeed: clampInt(src.animationSpeed, 50, 200, fallback.animationSpeed ?? 100),
+    accentColor: sanitizeHexColor(src.accentColor) ?? fallback.accentColor,
+    customBgColor: sanitizeHexColor(src.customBgColor) ?? fallback.customBgColor,
+    customSurfaceColor: sanitizeHexColor(src.customSurfaceColor) ?? fallback.customSurfaceColor,
+    customBorderColor: sanitizeHexColor(src.customBorderColor) ?? fallback.customBorderColor,
+    typographyScale,
     materialTiers: {
       liquid: sanitizeTier(tierSrc.liquid, fbTiers.liquid),
       frosted: sanitizeTier(tierSrc.frosted, fbTiers.frosted),
@@ -485,6 +535,9 @@ export async function initDatabase(): Promise<void> {
       `ALTER TABLE scheduled_posts ADD COLUMN is_imported INTEGER NOT NULL DEFAULT 0`,
       `ALTER TABLE scheduled_posts ADD COLUMN imported_at INTEGER`,
       `ALTER TABLE scheduled_posts ADD COLUMN published_at INTEGER`,
+      `ALTER TABLE user_credentials ADD COLUMN openai_key_enc TEXT`,
+      `ALTER TABLE user_credentials ADD COLUMN deepseek_key_enc TEXT`,
+      `ALTER TABLE user_preferences ADD COLUMN preferred_ai_provider TEXT DEFAULT 'auto'`,
     ];
 
     for (const stmt of additiveAlters) {
@@ -1059,19 +1112,25 @@ export async function updateUserPassword(userId: string, newPassword: string): P
 export async function getUserCredentials(userId: string): Promise<{
   bufferToken: string;
   geminiKey: string;
+  openaiKey: string;
+  deepseekKey: string;
 }> {
   await initDatabase();
   await ensureUserDefaults(userId);
   const db = getDb();
   const res = await db.execute({
-    sql: `SELECT buffer_token_enc, gemini_key_enc FROM user_credentials WHERE user_id = ? LIMIT 1`,
+    sql: `SELECT buffer_token_enc, gemini_key_enc, openai_key_enc, deepseek_key_enc FROM user_credentials WHERE user_id = ? LIMIT 1`,
     args: [userId],
   });
-  if (res.rows.length === 0) return { bufferToken: '', geminiKey: '' };
+  if (res.rows.length === 0) {
+    return { bufferToken: '', geminiKey: '', openaiKey: '', deepseekKey: '' };
+  }
   const row = res.rows[0];
   return {
     bufferToken: decryptSecret(row.buffer_token_enc as string | null),
     geminiKey: decryptSecret(row.gemini_key_enc as string | null),
+    openaiKey: decryptSecret(row.openai_key_enc as string | null),
+    deepseekKey: decryptSecret(row.deepseek_key_enc as string | null),
   };
 }
 
@@ -1093,6 +1152,28 @@ export async function setUserGeminiKey(userId: string, apiKey: string | null): P
   const enc = apiKey ? encryptSecret(apiKey) : null;
   await db.execute({
     sql: `UPDATE user_credentials SET gemini_key_enc = ?, updated_at = ? WHERE user_id = ?`,
+    args: [enc, Date.now(), userId],
+  });
+}
+
+export async function setUserOpenaiKey(userId: string, apiKey: string | null): Promise<void> {
+  await initDatabase();
+  await ensureUserDefaults(userId);
+  const db = getDb();
+  const enc = apiKey ? encryptSecret(apiKey) : null;
+  await db.execute({
+    sql: `UPDATE user_credentials SET openai_key_enc = ?, updated_at = ? WHERE user_id = ?`,
+    args: [enc, Date.now(), userId],
+  });
+}
+
+export async function setUserDeepseekKey(userId: string, apiKey: string | null): Promise<void> {
+  await initDatabase();
+  await ensureUserDefaults(userId);
+  const db = getDb();
+  const enc = apiKey ? encryptSecret(apiKey) : null;
+  await db.execute({
+    sql: `UPDATE user_credentials SET deepseek_key_enc = ?, updated_at = ? WHERE user_id = ?`,
     args: [enc, Date.now(), userId],
   });
 }
@@ -1151,6 +1232,7 @@ export async function getUserPreferences(userId: string): Promise<DbPreferences>
     theme,
     liquidGlass: appearance.enableLiquidGlass,
     sidebarCollapsed: Boolean(row.sidebar_collapsed),
+    preferredAiTitleProvider: normalizeAiTitleProvider(row.preferred_ai_provider),
     appearance,
   };
 }
@@ -1191,6 +1273,11 @@ export async function saveUserPreferences(
       ? prefs.theme
       : current.theme;
 
+  const nextPreferredAi =
+    prefs.preferredAiTitleProvider !== undefined
+      ? normalizeAiTitleProvider(prefs.preferredAiTitleProvider)
+      : current.preferredAiTitleProvider;
+
   const next: DbPreferences = {
     appName: (prefs.appName ?? current.appName).trim().slice(0, 80) || DEFAULT_PREFS.appName,
     appSubtitle: (prefs.appSubtitle ?? current.appSubtitle).trim().slice(0, 100) || DEFAULT_PREFS.appSubtitle,
@@ -1201,13 +1288,14 @@ export async function saveUserPreferences(
       prefs.sidebarCollapsed !== undefined
         ? Boolean(prefs.sidebarCollapsed)
         : current.sidebarCollapsed,
+    preferredAiTitleProvider: nextPreferredAi,
     appearance: nextAppearance,
   };
 
   const db = getDb();
   await db.execute({
     sql: `UPDATE user_preferences
-          SET app_name = ?, app_subtitle = ?, avatar_url = ?, theme = ?, liquid_glass = ?, sidebar_collapsed = ?, appearance_json = ?, updated_at = ?
+          SET app_name = ?, app_subtitle = ?, avatar_url = ?, theme = ?, liquid_glass = ?, sidebar_collapsed = ?, preferred_ai_provider = ?, appearance_json = ?, updated_at = ?
           WHERE user_id = ?`,
     args: [
       next.appName,
@@ -1216,6 +1304,7 @@ export async function saveUserPreferences(
       next.theme,
       next.liquidGlass ? 1 : 0,
       next.sidebarCollapsed ? 1 : 0,
+      next.preferredAiTitleProvider,
       JSON.stringify(next.appearance),
       Date.now(),
       userId,

@@ -88,8 +88,8 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
             onClick={() => go('/')}
             className="flex items-center gap-2.5 shrink-0 cursor-pointer group"
           >
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#0A84FF] to-[#5E5CE6] border border-white/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] flex items-center justify-center">
-              <span className="text-white font-bold text-sm tracking-tight">A</span>
+            <div className="w-8 h-8 rounded-xl bg-white text-[#0b0d12] border border-white/30 flex items-center justify-center">
+              <span className="font-bold text-sm tracking-tight">A</span>
             </div>
             <span className="text-[15px] font-semibold tracking-tight text-white group-hover:text-white/90 whitespace-nowrap">
               {settings.brandName}
@@ -129,7 +129,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
               <button
                 type="button"
                 onClick={() => go('/dashboard')}
-                className="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-[13px] font-semibold text-white bg-[#0A84FF] border border-white/25 shadow-[0_8px_24px_rgba(10,132,255,0.34),inset_0_1px_0_rgba(255,255,255,0.35)] hover:brightness-110 active:scale-[0.98] transition-all whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-[13px] font-semibold text-[#0b0d12] bg-white hover:bg-white/90 transition-colors whitespace-nowrap cursor-pointer"
               >
                 <span>{userDisplayName ? 'Open Dashboard' : 'Dashboard'}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -139,14 +139,14 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                 <button
                   type="button"
                   onClick={() => go('/login')}
-                  className="px-3.5 py-2 rounded-xl text-[13px] font-medium text-white/85 hover:text-white hover:bg-white/[0.09] transition-all whitespace-nowrap cursor-pointer"
+                  className="px-3.5 py-2 rounded-xl text-[13px] font-medium text-white/85 hover:text-white hover:bg-white/[0.09] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   Sign In
                 </button>
                 <button
                   type="button"
                   onClick={() => go('/register')}
-                  className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-[13px] font-semibold text-white bg-[#0A84FF] border border-white/25 shadow-[0_8px_24px_rgba(10,132,255,0.34),inset_0_1px_0_rgba(255,255,255,0.35)] hover:brightness-110 active:scale-[0.98] transition-all whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-[13px] font-semibold text-[#0b0d12] bg-white hover:bg-white/90 transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <span>Create Account</span>
                 </button>
@@ -195,7 +195,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                   <button
                     type="button"
                     onClick={() => go('/dashboard')}
-                    className="w-full py-2.5 rounded-xl bg-[#0A84FF] text-white text-sm font-semibold cursor-pointer"
+                    className="w-full py-2.5 rounded-xl bg-white text-[#0b0d12] text-sm font-semibold cursor-pointer"
                   >
                     Open Dashboard
                   </button>
@@ -211,7 +211,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                     <button
                       type="button"
                       onClick={() => go('/register')}
-                      className="w-full py-2.5 rounded-xl bg-[#0A84FF] text-white text-sm font-semibold cursor-pointer"
+                      className="w-full py-2.5 rounded-xl bg-white text-[#0b0d12] text-sm font-semibold cursor-pointer"
                     >
                       Create Account
                     </button>
@@ -229,10 +229,10 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
           <AnimatePresence mode="wait">
             <motion.div
               key={slug}
-              initial={effectiveReduceMotion ? undefined : { opacity: 0, y: 10 }}
-              animate={effectiveReduceMotion ? undefined : { opacity: 1, y: 0 }}
-              exit={effectiveReduceMotion ? undefined : { opacity: 0, y: -8 }}
-              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+              initial={effectiveReduceMotion ? undefined : { opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
+              transition={{ duration: 0.2 }}
             >
               <SectionRenderer
                 sections={page.sections}
@@ -247,10 +247,10 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
 
       {/* Footer */}
       <footer className="px-4 sm:px-6 pb-8 pt-6">
-        <div className="max-w-7xl mx-auto frosted-glass rounded-3xl border border-white/[0.12] px-6 sm:px-8 py-8 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
+        <div className="max-w-7xl mx-auto frosted-glass rounded-2xl border border-white/[0.12] px-6 sm:px-8 py-8 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
           <div className="space-y-2 max-w-md">
             <div className="flex items-center gap-2">
-              <div className="w-6 h-6 rounded-lg bg-gradient-to-br from-[#0A84FF] to-[#5E5CE6] flex items-center justify-center text-xs font-bold text-white">
+              <div className="w-6 h-6 rounded-lg bg-white text-[#0b0d12] flex items-center justify-center text-xs font-bold">
                 A
               </div>
               <span className="text-sm font-semibold text-white">{settings.brandName}</span>

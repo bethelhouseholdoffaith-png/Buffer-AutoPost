@@ -268,6 +268,67 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     return new Intl.NumberFormat().format(val);
   };
 
+  const platformBreakdown = useMemo(() => {
+    const byService = new Map<
+      string,
+      {
+        service: string;
+        channelsCount: number;
+        postsCount: number;
+        impressions: number | null;
+        interactions: number | null;
+      }
+    >();
+
+    for (const ch of channels) {
+      if (selectedChannelId !== 'all' && ch.id !== selectedChannelId) continue;
+      const key = (ch.service || 'other').toLowerCase();
+      const entry = byService.get(key) || {
+        service: key,
+        channelsCount: 0,
+        postsCount: 0,
+        impressions: null,
+        interactions: null,
+      };
+      entry.channelsCount += 1;
+      byService.set(key, entry);
+    }
+
+    for (const p of postsData) {
+      const key = String(p.channelService || 'other').toLowerCase();
+      const entry = byService.get(key) || {
+        service: key,
+        channelsCount: 0,
+        postsCount: 0,
+        impressions: null,
+        interactions: null,
+      };
+      entry.postsCount += 1;
+      const pm = Array.isArray(p.metrics) ? p.metrics : [];
+      const imp = pm.find((m: any) => m.type === 'impressions')?.value;
+      const likes = pm.find((m: any) => m.type === 'likes' || m.type === 'reactions')?.value;
+      const comments = pm.find((m: any) => m.type === 'comments')?.value;
+      const shares = pm.find((m: any) => m.type === 'shares' || m.type === 'reposts')?.value;
+      if (typeof imp === 'number') {
+        entry.impressions = (entry.impressions ?? 0) + imp;
+      }
+      if (
+        typeof likes === 'number' ||
+        typeof comments === 'number' ||
+        typeof shares === 'number'
+      ) {
+        const sum =
+          (typeof likes === 'number' ? likes : 0) +
+          (typeof comments === 'number' ? comments : 0) +
+          (typeof shares === 'number' ? shares : 0);
+        entry.interactions = (entry.interactions ?? 0) + sum;
+      }
+      byService.set(key, entry);
+    }
+
+    return Array.from(byService.values()).sort((a, b) => b.postsCount - a.postsCount);
+  }, [channels, postsData, selectedChannelId]);
+
   const channelOptions = useMemo(
     () => [
       { value: 'all', label: 'All Channels' },
@@ -571,10 +632,84 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 )}
               </div>
 
-              <div className="flex justify-between text-[11px] text-[var(--text-tertiary)] tabular-nums">
+              <div className="flex justify-between items-center text-[11px] text-[var(--text-tertiary)] tabular-nums">
                 <span>{trendData.buckets[0]?.label || rangeLabel}</span>
+                <span>
+                  Peak: {trendData.maxPosts} post{trendData.maxPosts === 1 ? '' : 's'}
+                  {trendData.hasAnyInteractionData ? ` · ${trendData.maxInteractions} interactions` : ''}
+                </span>
                 <span>Today</span>
               </div>
+            </LiquidGlassSurface>
+
+            {/* Platform Breakdown (Real Connected Channels & Verified Buffer Data Only) */}
+            <LiquidGlassSurface
+              material="solid"
+              enabled={liquidGlass}
+              isLight={isLight}
+              className="p-5 sm:p-6 space-y-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-[15px] apple-section-title text-[var(--text-primary)]">
+                    Platform Breakdown
+                  </h3>
+                  <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+                    Posts and verified Buffer totals grouped by social platform
+                  </p>
+                </div>
+                <span className="text-[12px] tabular-nums text-[var(--text-tertiary)]">
+                  {platformBreakdown.length} platform{platformBreakdown.length === 1 ? '' : 's'}
+                </span>
+              </div>
+
+              {platformBreakdown.length === 0 ? (
+                <p className="py-6 text-center text-[13px] text-[var(--text-secondary)]">
+                  Connect social channels in Social Accounts to view platform breakdowns.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-[13px]">
+                    <thead>
+                      <tr className="border-b border-[var(--divider-subtle)] text-[11.5px] font-medium text-[var(--text-tertiary)]">
+                        <th className="pb-2.5 pr-4 font-medium">Platform</th>
+                        <th className="pb-2.5 pr-4 font-medium text-right">Accounts</th>
+                        <th className="pb-2.5 pr-4 font-medium text-right">Tracked Posts</th>
+                        <th className="pb-2.5 pr-4 font-medium text-right">Impressions</th>
+                        <th className="pb-2.5 font-medium text-right">Interactions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--divider-subtle)]">
+                      {platformBreakdown.map((row) => (
+                        <tr key={row.service} className="hover:bg-[var(--control-bg)] transition-colors">
+                          <td className="py-3 pr-4 capitalize font-medium text-[var(--text-primary)]">
+                            <span className="inline-flex items-center gap-2">
+                              <PlatformIcon service={row.service} size={15} />
+                              <span>{row.service}</span>
+                            </span>
+                          </td>
+                          <td className="py-3 pr-4 tabular-nums text-right text-[var(--text-secondary)]">
+                            {row.channelsCount}
+                          </td>
+                          <td className="py-3 pr-4 tabular-nums text-right text-[var(--text-primary)]">
+                            {row.postsCount}
+                          </td>
+                          <td className="py-3 pr-4 tabular-nums text-right text-[var(--text-primary)]">
+                            {typeof row.impressions === 'number'
+                              ? new Intl.NumberFormat().format(row.impressions)
+                              : '—'}
+                          </td>
+                          <td className="py-3 tabular-nums text-right text-[var(--text-primary)]">
+                            {typeof row.interactions === 'number'
+                              ? new Intl.NumberFormat().format(row.interactions)
+                              : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </LiquidGlassSurface>
 
             {/* Lifetime Follower Limitation Note */}

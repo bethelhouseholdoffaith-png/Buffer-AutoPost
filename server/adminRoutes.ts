@@ -13,7 +13,9 @@ import {
 import {
   CloudflareAiError,
   getAdminAiProviderStatus,
+  normalizeConcreteTitleProvider,
   setAdminCloudflareTextModel,
+  setDefaultTitleProvider,
   testCloudflareConnection,
 } from './aiProvider.js';
 import { redactSecrets } from './cookies.js';
@@ -404,6 +406,7 @@ export function registerAdminRoutes(app: Express) {
   app.patch('/api/admin/ai/config', requireAuth, requireAdmin, async (req, res) => {
     try {
       const resetToEnv = Boolean(req.body?.resetToEnv);
+      const hasTextModelField = req.body?.textModel !== undefined || resetToEnv;
       const rawModel =
         resetToEnv
           ? null
@@ -411,21 +414,34 @@ export function registerAdminRoutes(app: Express) {
           ? req.body.textModel
           : '';
 
-      const updated = await setAdminCloudflareTextModel(rawModel, req.authUser!.id);
-      const status = await getAdminAiProviderStatus();
+      if (hasTextModelField) {
+        const updated = await setAdminCloudflareTextModel(rawModel, req.authUser!.id);
+        await recordAuditLog({
+          actorUserId: req.authUser!.id,
+          actorEmail: req.authUser!.email,
+          action: 'admin.ai_model_updated',
+          details: {
+            provider: 'cloudflare',
+            activeModel: updated.activeModel,
+            modelSource: updated.modelSource,
+            resetToEnv,
+          },
+          ipAddress: getClientIp(req),
+        });
+      }
 
-      await recordAuditLog({
-        actorUserId: req.authUser!.id,
-        actorEmail: req.authUser!.email,
-        action: 'admin.ai_model_updated',
-        details: {
-          provider: 'cloudflare',
-          activeModel: updated.activeModel,
-          modelSource: updated.modelSource,
-          resetToEnv,
-        },
-        ipAddress: getClientIp(req),
-      });
+      if (req.body?.defaultTitleProvider !== undefined) {
+        const nextProvider = normalizeConcreteTitleProvider(req.body.defaultTitleProvider);
+        if (!nextProvider) {
+          return res.status(400).json({
+            success: false,
+            error: 'Invalid default title provider. Choose cloudflare, gemini, openai, or deepseek.',
+          });
+        }
+        await setDefaultTitleProvider(nextProvider, req.authUser!.id);
+      }
+
+      const status = await getAdminAiProviderStatus();
 
       return res.json({
         success: true,

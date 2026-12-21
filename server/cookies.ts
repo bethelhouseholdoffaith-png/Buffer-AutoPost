@@ -114,6 +114,7 @@ export function getAllowedCorsOrigins(): Set<string> {
     .split(',')
     .map((o) => o.trim().toLowerCase().replace(/\/$/, ''))
     .filter(Boolean);
+  origins.push('capacitor://localhost', 'https://localhost', 'http://localhost');
   return new Set(origins);
 }
 

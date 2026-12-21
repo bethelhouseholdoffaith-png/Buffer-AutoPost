@@ -8,8 +8,6 @@ import {
   Lock,
   Mail,
   RefreshCw,
-  Server,
-  ShieldCheck,
 } from 'lucide-react';
 import { AuthSnapshot } from '../../types';
 import {
@@ -22,10 +20,7 @@ import {
 import { useAppearance } from '../../context/AppearanceContext';
 import { LiquidGlassSurface } from '../../components/LiquidGlassSurface';
 import { LiquidGlassButton } from '../../components/LiquidGlassButton';
-import {
-  LiquidGlassInput,
-  LiquidGlassSegmentedControl,
-} from '../../components/LiquidGlassPrimitives';
+import { LiquidGlassInput } from '../../components/LiquidGlassPrimitives';
 import { AppleOnboardingWizard } from '../onboarding/AppleOnboardingWizard';
 import { toStudioTheme } from '../../styles/appearanceTheme';
 import { navigateToPath } from '../../utils/router';
@@ -108,8 +103,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
-  // Launch the full-screen 7-step Apple Onboarding Wizard for Create Account or First-Time Admin Bootstrap
-  if (mode === 'register' && backendReachable) {
+  // Launch the dedicated 7-step Onboarding Wizard for Create Account or First-Time Admin Bootstrap
+  if (mode === 'register') {
     return (
       <AppleOnboardingWizard
         needsAdminBootstrap={needsAdminBootstrap}
@@ -118,7 +113,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         onCompleteOnboarding={({ user, appearance: nextApp, keyStatus, channels, importedPosts }) => {
           onAuthenticated({
             authenticated: true,
-            isNewUser: false,
+            isNewUser: true,
             user,
             keyStatus,
             channels,
@@ -161,7 +156,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
     if (!backendReachable) {
       setShowServerPanel(true);
-      setErrorMsg('Connect a Studio backend server URL first to sign in or register.');
+      setErrorMsg('Connect a Studio backend server URL first to sign in.');
       return;
     }
 
@@ -204,76 +199,51 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   return (
-    <div className="min-h-screen w-screen flex flex-col justify-between p-5 sm:p-8 select-none">
-      {/* Top Brand Header */}
+    <div className="min-h-screen w-screen flex flex-col justify-between p-4 sm:p-6 select-none">
+      {/* Subtle Top Link Row */}
       <header className="max-w-5xl w-full mx-auto flex items-center justify-between gap-4 pt-safe">
-        <div className="flex items-center gap-3">
-          <div
-            className={`w-9 h-9 rounded-[11px] font-semibold flex items-center justify-center text-[14px] border ${
-              isLight
-                ? 'bg-[#1d1d1f] text-white border-black/10'
-                : 'bg-white/95 text-[#0b0d12] border-white/30'
-            }`}
+        {onBackToSite ? (
+          <button
+            type="button"
+            onClick={onBackToSite}
+            className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
           >
-            A
-          </div>
-          <div>
-            <span className="text-[14px] font-semibold tracking-[-0.02em] block leading-none text-[var(--text-primary)]">
-              AutoBuffer Studio
-            </span>
-            <span className="text-[11.5px] text-[var(--text-tertiary)] block mt-1">
-              Cloud Video Scheduling Workspace
-            </span>
-          </div>
-        </div>
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to website</span>
+          </button>
+        ) : (
+          <span />
+        )}
 
-        <div className="flex items-center gap-2">
-          {onBackToSite && (
-            <LiquidGlassButton
-              variant="secondary"
-              size="sm"
-              isLight={isLight}
-              liquidGlass={appearance.enableLiquidGlass}
-              icon={<ArrowLeft className="w-3.5 h-3.5" />}
-              onClick={onBackToSite}
-            >
-              Back to Website
-            </LiquidGlassButton>
-          )}
-          <LiquidGlassButton
-            variant="secondary"
-            size="sm"
-            isLight={isLight}
-            liquidGlass={appearance.enableLiquidGlass}
-            icon={<Server className="w-3.5 h-3.5" />}
-            onClick={() => setShowServerPanel((v) => !v)}
-          >
-            {backendReachable ? 'Backend Connected' : 'Connect Backend'}
-          </LiquidGlassButton>
-        </div>
+        <button
+          type="button"
+          onClick={() => setShowServerPanel((v) => !v)}
+          className="text-[12px] font-medium text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+        >
+          {backendReachable ? 'Server' : 'Connect Backend'}
+        </button>
       </header>
 
-      {/* Main Centered Glass Auth Card */}
-      <main className="flex-1 flex items-center justify-center py-8">
-        <div className="w-full max-w-[440px] space-y-4">
+      {/* Vertically & Horizontally Centered Compact Login Panel */}
+      <main className="flex-1 flex items-center justify-center py-6">
+        <div className="w-full max-w-[380px] space-y-4">
           {showServerPanel && (
             <LiquidGlassSurface
               material="frosted"
               enabled={appearance.enableLiquidGlass}
               isLight={isLight}
               elevated
-              className="p-5"
+              className="p-4"
             >
-              <form onSubmit={handleTestBackend} className="space-y-3">
+              <form onSubmit={handleTestBackend} className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-xs font-bold">Studio Backend Server URL</h2>
-                  <span className="text-[11px] opacity-75">
-                    {backendReachable ? 'Online' : 'Required for GitHub Pages'}
+                  <span className="text-[12px] font-semibold text-[var(--text-primary)]">
+                    Studio Backend URL
+                  </span>
+                  <span className="text-[11px] text-[var(--text-tertiary)]">
+                    {backendReachable ? 'Online' : 'Required'}
                   </span>
                 </div>
-                <p className="text-xs opacity-80 leading-relaxed">
-                  Enter your deployed HTTPS AutoBuffer backend URL (for example on Render) so sessions and encrypted API keys sync securely across devices.
-                </p>
                 <div className="flex gap-2">
                   <LiquidGlassInput
                     type="url"
@@ -286,13 +256,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   />
                   <LiquidGlassButton
                     type="submit"
-                    variant="primary"
-                    size="md"
+                    variant="secondary"
+                    size="sm"
                     isLight={isLight}
                     liquidGlass={appearance.enableLiquidGlass}
                     disabled={isTestingBackend}
                   >
-                    {isTestingBackend ? 'Testing...' : 'Connect'}
+                    {isTestingBackend ? 'Testing…' : 'Connect'}
                   </LiquidGlassButton>
                 </div>
               </form>
@@ -306,48 +276,45 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             elevated
             className="p-6 sm:p-7"
           >
-            <div className="space-y-6">
-              {(mode === 'login' || mode === 'register') && (
-                <LiquidGlassSegmentedControl<'login' | 'register'>
-                  className="w-full grid grid-cols-2"
-                  value={mode}
-                  onChange={(next) => switchMode(next)}
-                  isLight={isLight}
-                  liquidGlass={appearance.enableLiquidGlass}
-                  options={[
-                    { id: 'login', label: 'Sign In' },
-                    { id: 'register', label: 'Create Account' },
-                  ]}
-                />
-              )}
-
-              <div className="space-y-1.5">
-                <h1 className="text-[22px] apple-title text-[var(--text-primary)]">
-                  {mode === 'login'
-                    ? 'Sign in to your studio'
-                    : mode === 'forgot'
-                    ? 'Reset your password'
-                    : 'Set a new password'}
-                </h1>
-                <p className="text-[13px] leading-relaxed text-[var(--text-secondary)]">
-                  {mode === 'login'
-                    ? 'Access your scheduled videos, encrypted Buffer & Gemini keys, and connected channels from any device.'
-                    : mode === 'forgot'
-                    ? 'Enter your account email to request a password reset link.'
-                    : 'Enter your new password below. All previous sessions will be signed out.'}
-                </p>
-                {initialInviteCode && mode === 'login' && (
-                  <p className="text-[12px] text-[var(--accent)] bg-[var(--accent)]/10 border border-[var(--accent)]/25 rounded-[10px] px-3 py-2 mt-2">
-                    Sign in to accept your organization invitation automatically.
+            <div className="space-y-5">
+              <div className="flex items-center gap-2.5">
+                <div
+                  className={`w-8 h-8 rounded-[9px] font-semibold flex items-center justify-center text-[13px] border shrink-0 ${
+                    isLight
+                      ? 'bg-[#18181b] text-white border-black/10'
+                      : 'bg-white text-[#0b0d12] border-white/30'
+                  }`}
+                >
+                  A
+                </div>
+                <div>
+                  <h1 className="text-[19px] font-semibold tracking-tight text-[var(--text-primary)] leading-tight">
+                    {mode === 'login'
+                      ? 'Sign In'
+                      : mode === 'forgot'
+                      ? 'Reset Password'
+                      : 'Set New Password'}
+                  </h1>
+                  <p className="text-[12px] text-[var(--text-tertiary)]">
+                    AutoBuffer Studio
                   </p>
-                )}
+                </div>
               </div>
 
-              <form onSubmit={handleSubmit} className="space-y-4">
+              {initialInviteCode && mode === 'login' && (
+                <p className="text-[12px] text-[var(--text-primary)] bg-[var(--control-bg)] border border-[var(--divider-subtle)] rounded-[10px] px-3 py-2">
+                  Sign in to accept your workspace invitation.
+                </p>
+              )}
+
+              <form onSubmit={handleSubmit} className="space-y-3.5">
                 {mode !== 'reset' && (
                   <div className="space-y-1.5">
-                    <label htmlFor="auth-email" className="block text-xs font-semibold opacity-90">
-                      Email Address
+                    <label
+                      htmlFor="auth-email"
+                      className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                    >
+                      Email
                     </label>
                     <LiquidGlassInput
                       id="auth-email"
@@ -366,7 +333,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
                 {mode === 'reset' && (
                   <div className="space-y-1.5">
-                    <label htmlFor="auth-reset-token" className="block text-xs font-semibold opacity-90">
+                    <label
+                      htmlFor="auth-reset-token"
+                      className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                    >
                       Reset Token
                     </label>
                     <LiquidGlassInput
@@ -377,7 +347,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       liquidGlass={appearance.enableLiquidGlass}
                       value={resetToken}
                       onChange={(e) => setResetToken(e.target.value)}
-                      placeholder="Paste your password reset token"
+                      placeholder="Paste reset token"
                       className="font-mono"
                     />
                   </div>
@@ -386,14 +356,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 {mode !== 'forgot' && (
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <label htmlFor="auth-password" className="block text-xs font-semibold opacity-90">
+                      <label
+                        htmlFor="auth-password"
+                        className="block text-[12px] font-medium text-[var(--text-secondary)]"
+                      >
                         {mode === 'reset' ? 'New Password' : 'Password'}
                       </label>
                       {mode === 'login' && (
                         <button
                           type="button"
                           onClick={() => switchMode('forgot')}
-                          className="text-[11px] font-medium opacity-75 hover:opacity-100 hover:underline cursor-pointer"
+                          className="text-[11.5px] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] cursor-pointer"
                         >
                           Forgot password?
                         </button>
@@ -410,13 +383,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       leadingIcon={<Lock className="w-4 h-4" />}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder={mode === 'login' ? 'Enter your password' : 'Minimum 8 characters'}
+                      placeholder={mode === 'login' ? 'Password' : 'Minimum 8 characters'}
                       trailingAction={
                         <button
                           type="button"
                           onClick={() => setShowPassword((s) => !s)}
                           aria-label={showPassword ? 'Hide password' : 'Show password'}
-                          className="p-1 opacity-75 hover:opacity-100 cursor-pointer"
+                          className="p-1 text-[var(--text-tertiary)] hover:text-[var(--text-primary)] cursor-pointer"
                         >
                           {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                         </button>
@@ -429,7 +402,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <div className="space-y-1.5">
                     <label
                       htmlFor="auth-confirm-password"
-                      className="block text-xs font-semibold opacity-90"
+                      className="block text-[12px] font-medium text-[var(--text-secondary)]"
                     >
                       Confirm Password
                     </label>
@@ -452,7 +425,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 {errorMsg && (
                   <div
                     role="alert"
-                    className="text-[12.5px] text-[var(--semantic-red)] bg-[var(--semantic-red-soft)] rounded-[11px] px-3.5 py-2.5"
+                    className="text-[12.5px] text-[var(--semantic-red)] bg-[var(--semantic-red-soft)] rounded-[10px] px-3.5 py-2.5"
                   >
                     {errorMsg}
                   </div>
@@ -461,7 +434,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 {infoMsg && (
                   <div
                     role="status"
-                    className="text-[12.5px] text-[var(--semantic-green)] bg-[var(--semantic-green-soft)] rounded-[11px] px-3.5 py-2.5 flex items-start gap-2"
+                    className="text-[12.5px] text-[var(--semantic-green)] bg-[var(--semantic-green-soft)] rounded-[10px] px-3.5 py-2.5 flex items-start gap-2"
                   >
                     <Check className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>{infoMsg}</span>
@@ -483,7 +456,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   }
                 >
                   {isSubmitting ? (
-                    <span>Please wait...</span>
+                    <span>Signing in…</span>
                   ) : (
                     <>
                       <span>
@@ -491,7 +464,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                           ? 'Sign In'
                           : mode === 'forgot'
                           ? 'Request Reset Link'
-                          : 'Update Password & Sign In'}
+                          : 'Update Password'}
                       </span>
                       <ArrowRight className="w-3.5 h-3.5 ml-1" />
                     </>
@@ -499,69 +472,47 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </LiquidGlassButton>
               </form>
 
-              {/* Footer mode links */}
-              <div
-                className={`pt-3 border-t flex items-center justify-between text-xs opacity-80 ${
-                  isLight ? 'border-slate-900/10' : 'border-white/10'
-                }`}
-              >
-                {(mode === 'forgot' || mode === 'reset') && (
+              {(mode === 'forgot' || mode === 'reset') && (
+                <div className="pt-2 border-t border-[var(--divider-subtle)] text-xs">
                   <button
                     type="button"
                     onClick={() => switchMode('login')}
-                    className="flex items-center gap-1.5 hover:underline cursor-pointer"
+                    className="flex items-center gap-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
                     <span>Back to sign in</span>
                   </button>
-                )}
-
-                {mode === 'login' && (
-                  <button
-                    type="button"
-                    onClick={() => switchMode('reset')}
-                    className="hover:underline cursor-pointer"
-                  >
-                    Have a reset token?
-                  </button>
-                )}
-
-                {mode === 'login' && (
-                  <button
-                    type="button"
-                    onClick={() => switchMode('register')}
-                    className="font-medium hover:underline cursor-pointer text-[var(--accent)]"
-                  >
-                    {needsAdminBootstrap ? 'Start Admin Setup →' : 'Create new workspace →'}
-                  </button>
-                )}
-              </div>
+                </div>
+              )}
             </div>
           </LiquidGlassSurface>
 
-          <p className="text-[11px] opacity-70 flex items-center justify-center gap-1.5 text-center">
-            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-            <span>
-              HttpOnly secure session cookies · API credentials encrypted at rest on backend
-            </span>
-          </p>
+          {/* Discreet Create Account Link Below Login Card */}
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={() => switchMode('register')}
+              className="text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline underline-offset-4 cursor-pointer"
+            >
+              {needsAdminBootstrap ? 'Set up administrator account' : 'Create Account'}
+            </button>
+          </div>
         </div>
       </main>
 
-      <footer className="max-w-5xl w-full mx-auto flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] opacity-65 pb-safe">
-        <span>AutoBuffer Video Studio</span>
-        <span aria-hidden="true">·</span>
+      <footer className="max-w-5xl w-full mx-auto flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-[var(--text-tertiary)] pb-safe">
         <button
           type="button"
           onClick={() => navigateToPath('/privacy')}
-          className="hover:underline cursor-pointer"
+          className="hover:text-[var(--text-primary)] cursor-pointer"
         >
           Privacy Policy
         </button>
+        <span aria-hidden="true">·</span>
         <button
           type="button"
           onClick={() => navigateToPath('/terms')}
-          className="hover:underline cursor-pointer"
+          className="hover:text-[var(--text-primary)] cursor-pointer"
         >
           Terms of Service
         </button>

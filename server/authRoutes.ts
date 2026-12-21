@@ -247,6 +247,8 @@ async function buildAccountSnapshot(user: DbUser) {
     keyStatus: {
       hasBufferKey: Boolean(creds.bufferToken),
       hasGeminiKey: Boolean(creds.geminiKey),
+      hasOpenaiKey: Boolean(creds.openaiKey),
+      hasDeepseekKey: Boolean(creds.deepseekKey),
     },
     channels,
     scheduledPosts,
@@ -725,13 +727,17 @@ export function registerAuthRoutes(app: Express) {
 
   app.patch('/api/account/onboarding', requireAuth, async (req, res) => {
     try {
-      const stepRaw = req.body?.step;
-      const completedRaw = req.body?.completed;
+      const stepRaw = req.body?.onboardingStep ?? req.body?.step;
+      const completedRaw =
+        req.body?.onboardingCompleted ??
+        req.body?.completed ??
+        (req.body?.skip === true ? true : undefined);
       const companyNameRaw = req.body?.companyName;
 
       const updatedUser = await updateUserOnboarding(req.authUser!.id, {
-        onboardingStep: stepRaw !== undefined ? Number(stepRaw) : undefined,
-        onboardingCompleted: completedRaw !== undefined ? Boolean(completedRaw) : undefined,
+        onboardingStep: stepRaw !== undefined && stepRaw !== null ? Number(stepRaw) : undefined,
+        onboardingCompleted:
+          completedRaw !== undefined && completedRaw !== null ? Boolean(completedRaw) : undefined,
         companyName: companyNameRaw !== undefined ? String(companyNameRaw) : undefined,
         advanceOnly: Boolean(req.body?.advanceOnly),
       });

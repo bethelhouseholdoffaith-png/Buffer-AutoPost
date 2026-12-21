@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Menu, Upload, AlertCircle, X, Shield, Sparkles } from 'lucide-react';
+import { Menu, Upload, AlertCircle, X, Shield } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import { CalendarGrid, ScheduledPostItem } from './components/CalendarGrid';
 import { UploadWizardModal } from './components/UploadWizardModal';
-import { SettingsModal, AppSettings } from './components/SettingsModal';
+import { SettingsModal, AppSettings, SettingsModalSection } from './components/SettingsModal';
 import { EditPostModal } from './components/EditPostModal';
 import { OnboardingModal } from './features/onboarding/OnboardingModal';
 import { AppleOnboardingWizard } from './features/onboarding/AppleOnboardingWizard';
@@ -14,10 +14,10 @@ import { MobileBottomNav, StudioTab } from './components/MobileBottomNav';
 import { LiquidGlassButton } from './components/LiquidGlassButton';
 import { LiquidGlassSurface } from './components/LiquidGlassSurface';
 import { LiquidGlassNavbar } from './components/LiquidGlassChrome';
-import { PlatformIcon } from './components/PlatformIcon';
 import { HomeDashboardView } from './components/HomeDashboardView';
 import { ContentLibraryView } from './components/ContentLibraryView';
 import { AnalyticsView } from './components/AnalyticsView';
+import { SocialAccountsView } from './components/SocialAccountsView';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { AdminDashboard } from './features/admin/AdminDashboard';
 import { PublicWebsite } from './features/website/PublicWebsite';
@@ -79,8 +79,6 @@ function studioTabToDashboardTab(tab: StudioTab): DashboardTab {
       return 'home';
     case 'library':
       return 'library';
-    case 'ai-studio':
-      return 'ai';
     case 'calendar':
       return 'calendar';
     case 'analytics':
@@ -100,8 +98,6 @@ function dashboardTabToStudioTab(tab: DashboardTab): StudioTab {
   switch (tab) {
     case 'library':
       return 'library';
-    case 'ai':
-      return 'ai-studio';
     case 'calendar':
       return 'calendar';
     case 'analytics':
@@ -185,6 +181,8 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
   const [keyStatus, setKeyStatus] = useState<KeyStatus>({
     hasBufferKey: false,
     hasGeminiKey: false,
+    hasOpenaiKey: false,
+    hasDeepseekKey: false,
   });
 
   // Channels, Scheduled Posts & Rate Limits
@@ -208,6 +206,9 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
   const [keyModalInitialStep, setKeyModalInitialStep] = useState<1 | 2>(1);
   const [isUploadWizardOpen, setIsUploadWizardOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsInitialSection, setSettingsInitialSection] =
+    useState<SettingsModalSection>('themes');
+  const [settingsReturnTab, setSettingsReturnTab] = useState<StudioTab | null>(null);
   const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [editingPost, setEditingPost] = useState<ScheduledPostItem | null>(null);
@@ -232,6 +233,8 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
       setRoute(next);
       if (next.kind === 'dashboard') {
         if (next.tab === 'settings') {
+          setSettingsInitialSection('themes');
+          setSettingsReturnTab(null);
           setIsSettingsOpen(true);
         } else if (next.tab === 'studio') {
           setIsUploadWizardOpen(true);
@@ -308,7 +311,12 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
         setSavedAppearance(DEFAULT_APPEARANCE_SETTINGS);
       }
 
-      const nextKeyStatus = snapshot.keyStatus || { hasBufferKey: false, hasGeminiKey: false };
+      const nextKeyStatus: KeyStatus = snapshot.keyStatus || {
+        hasBufferKey: false,
+        hasGeminiKey: false,
+        hasOpenaiKey: false,
+        hasDeepseekKey: false,
+      };
       setKeyStatus(nextKeyStatus);
       setChannels(Array.isArray(snapshot.channels) ? snapshot.channels : []);
       setScheduledPosts(
@@ -374,7 +382,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
     setNeedsAdminBootstrap(Boolean(snap.needsAdminBootstrap));
 
     if (snap.authenticated && snap.user) {
-      hydrateAuthenticatedSnapshot(snap, { triggerWelcome: true });
+      hydrateAuthenticatedSnapshot(snap, { triggerWelcome: false });
     } else {
       setAuthUser(null);
       setCloudAppearance(undefined);
@@ -408,7 +416,12 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
     setScheduledPosts([]);
     setOrganizations([]);
     setActiveOrgId(null);
-    setKeyStatus({ hasBufferKey: false, hasGeminiKey: false });
+    setKeyStatus({
+      hasBufferKey: false,
+      hasGeminiKey: false,
+      hasOpenaiKey: false,
+      hasDeepseekKey: false,
+    });
     setRateLimit({});
     setWelcomeState({ active: false, isNewUser: false });
     setSettings(DEFAULT_SETTINGS);
@@ -440,9 +453,18 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
     return findNextBufferSpot(channels, selectedChannelId, scheduledPosts);
   }, [channels, selectedChannelId, scheduledPosts]);
 
+  const openSettings = (
+    section: SettingsModalSection = 'themes',
+    returnToTab: StudioTab | null = null
+  ) => {
+    setSettingsInitialSection(section);
+    setSettingsReturnTab(returnToTab);
+    setIsSettingsOpen(true);
+  };
+
   const handleSelectTab = (tab: StudioTab) => {
     if (tab === 'settings') {
-      setIsSettingsOpen(true);
+      openSettings('themes');
       return;
     }
     if (tab === 'create-post') {
@@ -498,7 +520,10 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
     setAppBanner(null);
   };
 
-  const handleKeyCleared = (target: 'buffer' | 'gemini', updatedStatus: KeyStatus) => {
+  const handleKeyCleared = (
+    target: 'buffer' | 'gemini' | 'openai' | 'deepseek',
+    updatedStatus: KeyStatus
+  ) => {
     setKeyStatus(updatedStatus);
     if (target === 'buffer') {
       setChannels([]);
@@ -507,7 +532,9 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
     }
   };
 
-  const handleClearIntegrationKey = async (target: 'buffer' | 'gemini') => {
+  const handleClearIntegrationKey = async (
+    target: 'buffer' | 'gemini' | 'openai' | 'deepseek'
+  ) => {
     const updatedStatus = await clearIntegrationKey(target);
     handleKeyCleared(target, updatedStatus);
   };
@@ -795,7 +822,9 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
             onModeChange={(nextMode) => navigateToPath(nextMode === 'register' ? '/register' : '/login', true)}
             onBackendConnected={bootSession}
             onAuthenticated={(snapshot) =>
-              hydrateAuthenticatedSnapshot(snapshot, { triggerWelcome: true })
+              hydrateAuthenticatedSnapshot(snapshot, {
+                triggerWelcome: Boolean(snapshot.user && !snapshot.user.hasSeenWelcome),
+              })
             }
           />
         </motion.div>
@@ -810,6 +839,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
         existingUser={authUser}
         existingKeyStatus={keyStatus}
         existingChannels={channels}
+        onUserUpdated={(updatedUser) => setAuthUser(updatedUser)}
         onCompleteOnboarding={({
           user,
           appearance: nextApp,
@@ -829,6 +859,9 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
             theme: toStudioTheme(nextApp.appearanceMode),
             liquidGlass: nextApp.enableLiquidGlass,
           }));
+          if (!user.hasSeenWelcome) {
+            setWelcomeState({ active: true, isNewUser: true });
+          }
         }}
       />
     );
@@ -955,7 +988,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                 setIsUploadWizardOpen(true);
               }}
               onOpenKeyModal={handleOpenKeyModal}
-              onOpenSettings={() => setIsSettingsOpen(true)}
+              onOpenSettings={() => openSettings('themes')}
               onOpenInstall={pwa.isInstalled ? undefined : () => setIsInstallModalOpen(true)}
               onOpenAdmin={authUser.role === 'admin' ? navigateToAdmin : undefined}
               onLogout={handleLogout}
@@ -1054,10 +1087,10 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                 <AnimatePresence mode="wait">
                   <motion.div
                     key={`tab-${activeTab}`}
-                    initial={effectiveReduceMotion ? false : { opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={effectiveReduceMotion ? undefined : { opacity: 0, y: -6 }}
-                    transition={{ duration: effectiveReduceMotion ? 0.1 : 0.48, ease: [0.22, 1, 0.36, 1] }}
+                    initial={effectiveReduceMotion ? false : { opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
+                    transition={{ duration: effectiveReduceMotion ? 0.08 : 0.18, ease: [0.16, 1, 0.3, 1] }}
                     className="flex-1 flex flex-col min-h-0 overflow-hidden"
                   >
                   {activeTab === 'home' ? (
@@ -1075,7 +1108,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                         setTargetTime(undefined);
                         setIsUploadWizardOpen(true);
                       }}
-                      onOpenSettings={() => setIsSettingsOpen(true)}
+                      onOpenSettings={() => openSettings('themes')}
                       onOpenKeyModal={handleOpenKeyModal}
                       onNavigateTab={handleSelectTab}
                     />
@@ -1094,71 +1127,6 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                         setIsUploadWizardOpen(true);
                       }}
                     />
-                  ) : activeTab === 'ai-studio' ? (
-                    <div className="flex-1 p-5 sm:p-8 overflow-y-auto space-y-6 pb-28 md:pb-10">
-                      <div>
-                        <h2 className="text-[26px] apple-title text-[var(--text-primary)]">
-                          AI Studio
-                        </h2>
-                        <p className="text-[13px] text-[var(--text-secondary)] mt-1">
-                          Generate grounded video titles, captions, and variations from your uploaded footage.
-                        </p>
-                      </div>
-                      <LiquidGlassSurface
-                        material="frosted"
-                        enabled={glassEnabled}
-                        isLight={isLight}
-                        className="p-6 space-y-4 max-w-xl"
-                      >
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-2.5">
-                            <Sparkles className="w-[18px] h-[18px] text-[var(--accent)]" strokeWidth={1.8} />
-                            <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
-                              Gemini Integration
-                            </h3>
-                          </div>
-                          <span
-                            className={`text-[12px] font-medium ${
-                              keyStatus.hasGeminiKey
-                                ? 'text-[var(--semantic-green)]'
-                                : 'text-[var(--text-tertiary)]'
-                            }`}
-                          >
-                            {keyStatus.hasGeminiKey ? 'Connected' : 'Not Connected'}
-                          </span>
-                        </div>
-                        <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
-                          {keyStatus.hasGeminiKey
-                            ? 'Your Gemini API key is encrypted on the backend and ready to inspect footage, summarize visual content, and propose publish-ready titles.'
-                            : 'Connect your Gemini API key to unlock automated video analysis and grounded title generation during uploads.'}
-                        </p>
-                        <div className="pt-1 flex items-center gap-2.5 flex-wrap">
-                          {!keyStatus.hasGeminiKey ? (
-                            <LiquidGlassButton
-                              variant="accent"
-                              isLight={isLight}
-                              liquidGlass={glassEnabled}
-                              onClick={() => handleOpenKeyModal(2)}
-                            >
-                              Connect Gemini Key
-                            </LiquidGlassButton>
-                          ) : (
-                            <LiquidGlassButton
-                              variant="accent"
-                              isLight={isLight}
-                              liquidGlass={glassEnabled}
-                              onClick={() => {
-                                setTargetDateKey(nextOpenSpot.dateKey);
-                                setTargetTime(undefined);
-                                setIsUploadWizardOpen(true);
-                              }}
-                            >
-                              Analyze & Schedule Video
-                            </LiquidGlassButton>
-                          )}
-                        </div>
-                      </LiquidGlassSurface>
-                    </div>
                   ) : activeTab === 'analytics' ? (
                     <AnalyticsView
                       channels={channels}
@@ -1169,72 +1137,18 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                       onOpenKeyModal={handleOpenKeyModal}
                     />
                   ) : activeTab === 'social' ? (
-                    <div className="flex-1 p-5 sm:p-8 overflow-y-auto space-y-6 pb-28 md:pb-10">
-                      <div>
-                        <h2 className="text-[26px] apple-title text-[var(--text-primary)]">
-                          Social Accounts
-                        </h2>
-                        <p className="text-[13px] text-[var(--text-secondary)] mt-1">
-                          Buffer-connected publishing channels and queue status.
-                        </p>
-                      </div>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-4xl">
-                        {channels.length === 0 ? (
-                          <LiquidGlassSurface
-                            material="frosted"
-                            enabled={glassEnabled}
-                            isLight={isLight}
-                            className="p-8 text-center space-y-3 col-span-full"
-                          >
-                            <p className="text-[13px] text-[var(--text-secondary)]">
-                              No social channels connected via Buffer yet.
-                            </p>
-                            <LiquidGlassButton
-                              variant="accent"
-                              isLight={isLight}
-                              liquidGlass={glassEnabled}
-                              onClick={() => handleOpenKeyModal(1)}
-                            >
-                              Connect Buffer Account
-                            </LiquidGlassButton>
-                          </LiquidGlassSurface>
-                        ) : (
-                          channels.map((ch) => (
-                            <LiquidGlassSurface
-                              key={ch.id}
-                              material="frosted"
-                              enabled={glassEnabled}
-                              isLight={isLight}
-                              className="p-4 flex items-center justify-between gap-3"
-                            >
-                              <div className="flex items-center gap-3 min-w-0">
-                                <div className="w-10 h-10 rounded-[12px] bg-[var(--control-bg)] border border-[var(--divider-subtle)] flex items-center justify-center shrink-0">
-                                  <PlatformIcon service={ch.service} size={20} />
-                                </div>
-                                <div className="min-w-0">
-                                  <p className="text-[14px] font-medium truncate text-[var(--text-primary)]">
-                                    {ch.name}
-                                  </p>
-                                  <p className="text-[12px] text-[var(--text-secondary)] capitalize truncate">
-                                    {ch.service}
-                                    {ch.isQueuePaused ? ' · Paused' : ''}
-                                  </p>
-                                </div>
-                              </div>
-                              <span
-                                className={`text-[12px] font-medium shrink-0 ${
-                                  ch.isQueuePaused
-                                    ? 'text-[var(--semantic-amber)]'
-                                    : 'text-[var(--semantic-green)]'
-                                }`}
-                              >
-                                {ch.isQueuePaused ? 'Paused' : 'Connected'}
-                              </span>
-                            </LiquidGlassSurface>
-                          ))
-                        )}
-                      </div>
-                    </div>
+                    <SocialAccountsView
+                      channels={channels}
+                      keyStatus={keyStatus}
+                      weeklyPostCounts={weeklyPostCounts}
+                      isRefreshing={isRefreshingChannels}
+                      onAddAccount={() => openSettings('integrations', 'social')}
+                      onRefreshChannels={() => loadBufferBootstrap(true)}
+                      onOpenCalendarForChannel={(channelId) => {
+                        setSelectedChannelId(channelId);
+                        handleSelectTab('calendar');
+                      }}
+                    />
                   ) : (
                     <CalendarGrid
                       currentDate={currentCalendarDate}
@@ -1301,6 +1215,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                 liquidGlass={glassEnabled}
                 onPostQueued={handlePostQueued}
                 onOpenKeyModal={handleOpenKeyModal}
+                onOpenAiProviderSettings={() => openSettings('ai-providers')}
               />
             </ErrorBoundary>
 
@@ -1313,6 +1228,8 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                 post={editingPost}
                 theme={studioTheme}
                 liquidGlass={glassEnabled}
+                keyStatus={keyStatus}
+                onOpenAiProviderSettings={() => openSettings('ai-providers')}
                 onClose={() => setEditingPost(null)}
                 onSave={handleSaveEditedPost}
               />
@@ -1325,13 +1242,21 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
             >
               <SettingsModal
                 isOpen={isSettingsOpen}
-                onClose={() => setIsSettingsOpen(false)}
+                initialSection={settingsInitialSection}
+                onClose={() => {
+                  setIsSettingsOpen(false);
+                  if (settingsReturnTab) {
+                    setActiveTab(settingsReturnTab);
+                    setSettingsReturnTab(null);
+                  }
+                }}
                 currentUser={authUser}
                 onUserUpdated={(updated) => setAuthUser(updated)}
                 onLogout={handleLogout}
                 settings={settings}
                 onSaveSettings={handleSaveSettings}
                 keyStatus={keyStatus}
+                onKeyStatusUpdated={(next) => setKeyStatus(next)}
                 channels={channels}
                 onChannelsUpdated={(next) => setChannels(next)}
                 rateLimit={rateLimit}

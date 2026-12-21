@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">AutoBuffer</string>
+    <string name="title_activity_main">AutoBuffer</string>
+    <string name="package_name">com.autobuffer.studio</string>
+    <string name="custom_url_scheme">com.autobuffer.studio</string>
+</resources>

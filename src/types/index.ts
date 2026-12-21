@@ -59,23 +59,28 @@ export interface BufferRateLimitInfo {
 export interface KeyStatus {
   hasBufferKey: boolean;
   hasGeminiKey: boolean;
+  hasOpenaiKey?: boolean;
+  hasDeepseekKey?: boolean;
 }
 
 export type UserRole = 'user' | 'admin';
 export type UserStatus = 'active' | 'suspended';
 
 export type AppearancePresetId =
+  | 'frosted'
+  | 'monochrome'
+  | 'midnight'
+  | 'custom'
   | 'apple-liquid-glass'
   | 'apple-settings'
-  | 'monochrome'
-  | 'balanced'
-  | 'custom';
+  | 'balanced';
 export type WallpaperFit = 'cover' | 'contain' | 'fill';
 export type BuiltinWallpaperId =
   | 'mountain-twilight'
   | 'architectural-glass'
   | 'ocean-aurora'
   | 'desert-dusk';
+export type TypographyScale = 'compact' | 'default' | 'comfortable';
 
 export interface WallpaperSettings {
   sourceType: 'builtin' | 'custom';
@@ -107,6 +112,11 @@ export interface AppearanceSettings {
   shadowIntensity?: number;
   highlightIntensity?: number;
   animationSpeed?: number;
+  accentColor?: string;
+  customBgColor?: string;
+  customSurfaceColor?: string;
+  customBorderColor?: string;
+  typographyScale?: TypographyScale;
   materialTiers?: {
     liquid: SurfaceMaterialTier;
     frosted: SurfaceMaterialTier;
@@ -142,6 +152,7 @@ export interface UserPreferences {
   theme: 'black' | 'charcoal' | 'light';
   liquidGlass: boolean;
   sidebarCollapsed: boolean;
+  preferredAiTitleProvider?: AiTitleProviderId;
   appearance?: AppearanceSettings;
 }
 
@@ -277,6 +288,41 @@ export interface AdminAuditLog {
 
 export type AiTextTask = 'rewrite' | 'caption' | 'variations' | 'custom';
 
+export type AiTitleProviderId = 'auto' | 'cloudflare' | 'gemini' | 'openai' | 'deepseek';
+export type ConcreteAiTitleProvider = 'cloudflare' | 'gemini' | 'openai' | 'deepseek';
+
+export interface AiTitleAlternativeStyle {
+  style: string;
+  title: string;
+}
+
+export interface AiTitleStudioRequest {
+  provider?: AiTitleProviderId;
+  channelName?: string;
+  niche?: string;
+  targetAudience?: string;
+  topic: string;
+  videoDescription?: string;
+  transcript?: string;
+  keywords?: string;
+  tone?: string;
+  existingTitle?: string;
+  platform?: string;
+}
+
+export interface AiTitleStudioResponse {
+  success: boolean;
+  provider: ConcreteAiTitleProvider;
+  requestedProvider: AiTitleProviderId;
+  model: string;
+  recommendedTitle: string;
+  titles: string[];
+  seoReasoning: string;
+  mainKeywords: string[];
+  alternativeStyles: AiTitleAlternativeStyle[];
+  rawText?: string;
+}
+
 export interface PublicAiStatus {
   textProvider: {
     provider: 'cloudflare';
@@ -288,6 +334,14 @@ export interface PublicAiStatus {
     provider: 'gemini';
     preferredModel: string;
     requiresUserKey: true;
+  };
+  defaultTitleProvider?: AiTitleProviderId;
+  userPreferredTitleProvider?: AiTitleProviderId;
+  titleProviders?: {
+    cloudflare: { available: boolean; model: string; requiresUserKey: false };
+    gemini: { available: boolean; model: string; requiresUserKey: true };
+    openai: { available: boolean; model: string; requiresUserKey: true };
+    deepseek: { available: boolean; model: string; requiresUserKey: true };
   };
 }
 
@@ -330,6 +384,7 @@ export interface AdminAiProviderStatus {
     keyStorage: 'per-user-encrypted';
     note: string;
   };
+  defaultTitleProvider?: ConcreteAiTitleProvider;
 }
 
 export interface PlatformPostOptions {

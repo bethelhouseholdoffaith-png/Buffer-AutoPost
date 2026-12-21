@@ -14,6 +14,7 @@ import {
   KeyRound,
   FileVideo,
   Sparkles,
+  Wand2,
 } from 'lucide-react';
 import {
   VideoMetadata,
@@ -25,6 +26,7 @@ import {
 import { GreenCheckAnimation } from './GreenCheckAnimation';
 import { PlatformIcon, getPlatformDisplayName } from './PlatformIcon';
 import { LiquidGlassSurface } from './LiquidGlassSurface';
+import { AiTitleStudioModal } from './AiTitleStudioModal';
 import {
   analyzeExistingVideo,
   generateAiTextApi,
@@ -61,6 +63,7 @@ interface UploadWizardModalProps {
     rateLimit?: BufferRateLimitInfo
   ) => void;
   onOpenKeyModal: (step: 1 | 2) => void;
+  onOpenAiProviderSettings?: () => void;
 }
 
 const TIME_OPTIONS = [
@@ -92,6 +95,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
   liquidGlass = false,
   onPostQueued,
   onOpenKeyModal,
+  onOpenAiProviderSettings,
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const isLight = theme === 'light';
@@ -105,6 +109,9 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
   const [publicVideoUrl, setPublicVideoUrl] = useState<string>('');
   const [analysisPhase, setAnalysisPhase] = useState<AnalysisPhase>('idle');
   const [uploadByteProgress, setUploadByteProgress] = useState<number>(0);
+  const [uploadProgressComputable, setUploadProgressComputable] = useState<boolean>(false);
+  const [uploadLoadedBytes, setUploadLoadedBytes] = useState<number>(0);
+  const [uploadTotalBytes, setUploadTotalBytes] = useState<number>(0);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [analysisErrorCode, setAnalysisErrorCode] = useState<string | null>(null);
   const [requiresGeminiConnect, setRequiresGeminiConnect] = useState(false);
@@ -112,6 +119,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const activeXhrRef = useRef<XMLHttpRequest | null>(null);
+  const isUploadingRef = useRef<boolean>(false);
   const [isPlaying, setIsPlaying] = useState(false);
 
   // Title State (Editable & Preserved)
@@ -166,6 +174,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
   const [scheduledLocallyOnly, setScheduledLocallyOnly] = useState(false);
   const [isPolishingText, setIsPolishingText] = useState(false);
   const [polishError, setPolishError] = useState<string | null>(null);
+  const [isTitleStudioOpen, setIsTitleStudioOpen] = useState(false);
   const previewUrlRef = useRef<string | null>(null);
 
   const revokePreviewUrl = () => {
@@ -182,6 +191,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       revokePreviewUrl();
+      isUploadingRef.current = false;
       setStep(1);
       setDirection('left');
       setVideoMetadata(null);
@@ -189,6 +199,9 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
       setPublicVideoUrl('');
       setAnalysisPhase('idle');
       setUploadByteProgress(0);
+      setUploadProgressComputable(false);
+      setUploadLoadedBytes(0);
+      setUploadTotalBytes(0);
       setAnalysisError(null);
       setAnalysisErrorCode(null);
       setRequiresGeminiConnect(false);
@@ -205,6 +218,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
       setScheduledLocallyOnly(false);
       setIsPolishingText(false);
       setPolishError(null);
+      setIsTitleStudioOpen(false);
       setTargetChannelId(
         selectedChannelId && selectedChannelId !== 'all' ? selectedChannelId : 'all'
       );
@@ -213,6 +227,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
       setSelectedTime(normalizedTime);
       setScheduleMode(defaultTime ? 'custom' : 'auto');
     } else {
+      isUploadingRef.current = false;
       if (activeXhrRef.current) {
         activeXhrRef.current.abort();
         activeXhrRef.current = null;
@@ -223,6 +238,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
 
   useEffect(() => {
     return () => {
+      isUploadingRef.current = false;
       if (activeXhrRef.current) {
         activeXhrRef.current.abort();
         activeXhrRef.current = null;
@@ -241,10 +257,29 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
   const hasService = (keyword: string) =>
     activeChannels.some((c) => c.service.toLowerCase().includes(keyword));
 
-  // Upload once & analyze via studioApi (express proxy in backend mode, direct Gemini Files API in static GitHub Pages mode)
+  // Upload once & analyze via studioApi (never fabricate %)
   const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
+
+  const handleCancelUpload = () => {
+    isUploadingRef.current = false;
+    if (activeXhrRef.current) {
+      activeXhrRef.current.abort();
+      activeXhrRef.current = null;
+    }
+    revokePreviewUrl();
+    setAnalysisPhase('idle');
+    setUploadByteProgress(0);
+    setUploadProgressComputable(false);
+    setUploadLoadedBytes(0);
+    setUploadTotalBytes(0);
+    setAnalysisError(null);
+    setAnalysisErrorCode(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
   const handleFileSelect = async (file: File) => {
     if (
+      isUploadingRef.current ||
       analysisPhase === 'uploading' ||
       analysisPhase === 'processing' ||
       analysisPhase === 'analyzing' ||
@@ -287,6 +322,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
       localPreviewUrl: localUrl,
     });
 
+    isUploadingRef.current = true;
     setAnalysisError(null);
     setAnalysisErrorCode(null);
     setRequiresGeminiConnect(false);
@@ -296,13 +332,29 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
     setUserEditedTitle(false);
     setIsManualTitleMode(false);
     setUploadByteProgress(0);
+    setUploadProgressComputable(false);
+    setUploadLoadedBytes(0);
+    setUploadTotalBytes(file.size);
     setAnalysisPhase('uploading');
 
     try {
       const data = await uploadAndAnalyzeVideo({
         file,
         hasGeminiKey: keyStatus.hasGeminiKey,
-        onUploadProgress: (pct) => setUploadByteProgress(pct),
+        onUploadProgress: (pct, info) => {
+          if (info?.computable && info.total > 0) {
+            setUploadProgressComputable(true);
+            setUploadByteProgress(pct);
+            setUploadLoadedBytes(info.loaded);
+            setUploadTotalBytes(info.total);
+          } else {
+            setUploadProgressComputable(false);
+            if (info) {
+              setUploadLoadedBytes(info.loaded);
+              setUploadTotalBytes(info.total);
+            }
+          }
+        },
         onPhaseChange: (phase) => setAnalysisPhase(phase),
         registerXhr: (xhr) => {
           activeXhrRef.current = xhr;
@@ -312,6 +364,11 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
       if (data.uploadId) setUploadId(data.uploadId);
       if (data.publicVideoUrl) setPublicVideoUrl(data.publicVideoUrl);
 
+      if (data.errorCode === 'UPLOAD_ABORTED') {
+        setAnalysisPhase('idle');
+        return;
+      }
+
       if (data.success) {
         if (keyStatus.hasGeminiKey && data.title) {
           setActiveTitle(data.title);
@@ -320,12 +377,17 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
           setAnalysisPhase('ready');
           setDirection('left');
           setStep(2);
+        } else if (!keyStatus.hasGeminiKey && data.uploadId) {
+          setIsManualTitleMode(true);
+          setAnalysisPhase('manual');
+          setDirection('left');
+          setStep(2);
         } else {
           setRequiresGeminiConnect(true);
           setAnalysisErrorCode('INVALID_API_KEY');
           setAnalysisPhase('error');
           setAnalysisError(
-            'Gemini API key is not connected. Connect Gemini to analyze the video, or enter a manual title below.'
+            'Video uploaded cleanly. Connect Gemini or use AI Title Studio below to generate titles.'
           );
           setDirection('left');
           setStep(2);
@@ -334,7 +396,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
         setRequiresGeminiConnect(Boolean(data.requiresGeminiKey || !keyStatus.hasGeminiKey));
         setAnalysisErrorCode(data.errorCode || 'UNKNOWN_ERROR');
         setAnalysisPhase('error');
-        setAnalysisError(data.error || 'Gemini analysis failed. Please retry.');
+        setAnalysisError(data.error || 'Video upload or analysis failed. Please retry.');
         if (data.uploadId) {
           setDirection('left');
           setStep(2);
@@ -345,7 +407,9 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
       setAnalysisErrorCode('UPLOAD_ERROR');
       setAnalysisError('Upload failed unexpectedly. Please check your connection and try again.');
     } finally {
+      isUploadingRef.current = false;
       activeXhrRef.current = null;
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
@@ -590,6 +654,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
   };
 
   return (
+    <>
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -749,36 +814,51 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
                         </div>
 
                         <div
-                          className={`h-1.5 w-full rounded-full overflow-hidden ${
+                          className={`h-1.5 w-full rounded-full overflow-hidden relative ${
                             isLight ? 'bg-neutral-200' : 'bg-[#1f222b]'
                           }`}
                         >
-                          {analysisPhase === 'uploading' ? (
+                          {analysisPhase === 'uploading' &&
+                          uploadProgressComputable &&
+                          uploadByteProgress > 0 ? (
                             <div
                               className={`h-full transition-all duration-150 ${
                                 isLight ? 'bg-black' : 'bg-white'
                               }`}
                               style={{ width: `${uploadByteProgress}%` }}
                             />
+                          ) : analysisPhase === 'uploading' ? (
+                            <div
+                              className={`lg-indeterminate-bar absolute inset-y-0 left-0 w-2/5 rounded-full ${
+                                isLight ? 'bg-black' : 'bg-white'
+                              }`}
+                            />
                           ) : (
                             <div
-                              className={`h-full transition-all duration-500 ${
+                              className={`lg-indeterminate-bar absolute inset-y-0 left-0 w-2/5 rounded-full ${
                                 isLight ? 'bg-black' : 'bg-white'
-                              } ${
-                                analysisPhase === 'processing'
-                                  ? 'w-1/2 animate-pulse'
-                                  : analysisPhase === 'analyzing'
-                                  ? 'w-3/4 animate-pulse'
-                                  : 'w-11/12 animate-pulse'
                               }`}
                             />
                           )}
                         </div>
-                        {analysisPhase === 'uploading' && (
-                          <p className="text-[11px] font-mono tabular-nums text-[#8e929c]">
-                            {uploadByteProgress}%
-                          </p>
-                        )}
+                        <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#8e929c]">
+                          <span>
+                            {analysisPhase === 'uploading'
+                              ? uploadProgressComputable && uploadByteProgress > 0
+                                ? `${uploadByteProgress}% · ${(uploadLoadedBytes / (1024 * 1024)).toFixed(1)} / ${(uploadTotalBytes / (1024 * 1024)).toFixed(1)} MB`
+                                : 'Transferring bytes to server…'
+                              : 'Waiting for server…'}
+                          </span>
+                          {analysisPhase === 'uploading' && (
+                            <button
+                              type="button"
+                              onClick={handleCancelUpload}
+                              className="font-sans text-[11px] font-medium hover:underline cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   ) : (
@@ -1027,6 +1107,15 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
                             : 'Generated Title (Editable)'}
                         </label>
                         <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => setIsTitleStudioOpen(true)}
+                            className="inline-flex items-center gap-1 font-semibold text-[var(--text-primary)] hover:opacity-80 cursor-pointer transition"
+                            title="Generate SEO titles with Cloudflare, Gemini, ChatGPT, or DeepSeek"
+                          >
+                            <Wand2 className="w-3 h-3" />
+                            <span>AI Title Studio</span>
+                          </button>
                           <button
                             type="button"
                             disabled={!activeTitle.trim() || isPolishingText}
@@ -1598,5 +1687,30 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
         </LiquidGlassSurface>
       </motion.div>
     </motion.div>
+
+    <AiTitleStudioModal
+      isOpen={isTitleStudioOpen}
+      onClose={() => setIsTitleStudioOpen(false)}
+      onSelectTitle={(selectedTitle) => {
+        setActiveTitle(selectedTitle);
+        setIsManualTitleMode(false);
+        setUserEditedTitle(true);
+      }}
+      keyStatus={keyStatus}
+      defaultTopic={contentSummary || activeTitle || videoMetadata?.filename || ''}
+      defaultExistingTitle={activeTitle}
+      defaultChannelName={activeChannels[0]?.name}
+      defaultPlatform={activeChannels[0]?.service || 'youtube'}
+      onOpenAiProviderSettings={
+        onOpenAiProviderSettings
+          ? () => {
+              setIsTitleStudioOpen(false);
+              onClose();
+              onOpenAiProviderSettings();
+            }
+          : undefined
+      }
+    />
+    </>
   );
 };

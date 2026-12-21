@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>AutoBuffer Video Studio</title>
+    <meta name="description" content="Upload videos, generate viral titles and captions with Gemini AI, and schedule posts directly to your Buffer queue in the next available spot." />
+    <meta property="og:title" content="AutoBuffer Video Studio" />
+    <meta property="og:description" content="Upload videos, generate viral titles and captions with Gemini AI, and schedule posts directly to your Buffer queue in the next available spot." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="manifest" href="./manifest.json" />
+    <meta name="theme-color" content="#0e1420" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="AutoBuffer" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.jpg" />
+    <script>
+      (function () {
+        var isGhPages = (window.location.hostname || '').endsWith('.github.io');
+        var base = isGhPages ? '/' + (window.location.pathname.split('/').filter(Boolean)[0] || '') : '';
+        if (base === '/') base = '';
+        var params = new URLSearchParams(window.location.search);
+        var restored = params.get('__p');
+        if (restored && restored.charAt(0) === '/' && restored.charAt(1) !== '/') {
+          window.__AUTOBUFFER_RESTORE_PATH__ = restored;
+        }
+        if (window.location.pathname.endsWith('/admin/')) {
+          window.location.replace(window.location.pathname.slice(0, -1) + window.location.search + window.location.hash);
+        }
+        var isNativeCap = Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+        if ('serviceWorker' in navigator && !isNativeCap) {
+          window.addEventListener('load', function () {
+            navigator.serviceWorker.register(base + '/sw.js').catch(function () {});
+          });
+        }
+      })();
+    </script>
+    <meta property="og:image" content="https://bolt.new/static/og_default.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:image" content="https://bolt.new/static/og_default.png">
+    <script type="module" crossorigin src="./assets/index-JR2f_IvA.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-sHX3QNMb.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>
+

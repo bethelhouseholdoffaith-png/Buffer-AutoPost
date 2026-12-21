@@ -150,11 +150,13 @@ async function runTests() {
   // 4. Legal consent nullable DB persistence test using isolated temp SQLite database
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'autobuffer-legal-test-'));
   const dbPath = path.join(tmpDir, 'test.db');
-  process.env.TURSO_DATABASE_URL = `file:${dbPath}`;
+  const prevDbUrl = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = `file:${dbPath}`;
   delete process.env.TURSO_AUTH_TOKEN;
 
   try {
     const dbMod = await import('../server/db');
+    dbMod.resetDbClientForTests();
     await dbMod.initDatabase();
 
     const legacyUser = await dbMod.createUser({
@@ -179,6 +181,13 @@ async function runTests() {
     assert.ok((newUser.policyAcceptedAt || 0) > 0);
     console.log('✓ Legal consent DB persistence tests passed (legacy nullable + new versioned)');
   } finally {
+    const dbMod = await import('../server/db');
+    dbMod.resetDbClientForTests();
+    if (prevDbUrl !== undefined) {
+      process.env.DATABASE_URL = prevDbUrl;
+    } else {
+      delete process.env.DATABASE_URL;
+    }
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 

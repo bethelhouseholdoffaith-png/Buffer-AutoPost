@@ -87,6 +87,8 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
   const daysOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const shortDaysOfWeek = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+  const [viewMode, setViewMode] = useState<'month' | 'week'>('month');
+  const [weekAnchorDate, setWeekAnchorDate] = useState<Date>(() => new Date());
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -139,29 +141,90 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
 
   const cells: CalendarCell[] = [];
 
-  for (let i = 0; i < firstDayOfWeek; i++) {
-    cells.push({ isEmpty: true, key: `empty-start-${year}-${month}-${i}` });
+  if (viewMode === 'week') {
+    const anchor = new Date(
+      weekAnchorDate.getFullYear(),
+      weekAnchorDate.getMonth(),
+      weekAnchorDate.getDate()
+    );
+    const startOfWeek = new Date(anchor);
+    startOfWeek.setDate(anchor.getDate() - anchor.getDay());
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(startOfWeek);
+      d.setDate(startOfWeek.getDate() + i);
+      const dateKey = getLocalDateKey(d);
+      cells.push({
+        isEmpty: false,
+        key: dateKey,
+        date: d,
+        dateKey,
+        dayNumber: d.getDate(),
+        isToday: dateKey === todayLocalKey,
+      });
+    }
+  } else {
+    for (let i = 0; i < firstDayOfWeek; i++) {
+      cells.push({ isEmpty: true, key: `empty-start-${year}-${month}-${i}` });
+    }
+
+    for (let day = 1; day <= daysInCurrentMonth; day++) {
+      const d = new Date(year, month, day);
+      const dateKey = getLocalDateKey(d);
+      cells.push({
+        isEmpty: false,
+        key: dateKey,
+        date: d,
+        dateKey,
+        dayNumber: day,
+        isToday: dateKey === todayLocalKey,
+      });
+    }
+
+    const trailingCount = (7 - (cells.length % 7)) % 7;
+    for (let i = 0; i < trailingCount; i++) {
+      cells.push({ isEmpty: true, key: `empty-end-${year}-${month}-${i}` });
+    }
   }
 
-  for (let day = 1; day <= daysInCurrentMonth; day++) {
-    const d = new Date(year, month, day);
-    const dateKey = getLocalDateKey(d);
-    cells.push({
-      isEmpty: false,
-      key: dateKey,
-      date: d,
-      dateKey,
-      dayNumber: day,
-      isToday: dateKey === todayLocalKey,
-    });
-  }
+  const weekRows = Math.max(1, Math.ceil(cells.length / 7));
 
-  const trailingCount = (7 - (cells.length % 7)) % 7;
-  for (let i = 0; i < trailingCount; i++) {
-    cells.push({ isEmpty: true, key: `empty-end-${year}-${month}-${i}` });
-  }
+  const visibleDateKeys = new Set(
+    cells.filter((c): c is Exclude<CalendarCell, { isEmpty: true }> => !c.isEmpty).map((c) => c.dateKey)
+  );
+  const visiblePostsCount = scheduledPosts.filter((p) => visibleDateKeys.has(p.dateKey)).length;
 
-  const weekRows = Math.ceil(cells.length / 7);
+  const weekLabel = (() => {
+    const validCells = cells.filter((c): c is Exclude<CalendarCell, { isEmpty: true }> => !c.isEmpty);
+    if (validCells.length === 0) return monthName;
+    const first = validCells[0].date;
+    const last = validCells[validCells.length - 1].date;
+    return `${first.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${last.toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    })}`;
+  })();
+
+  const handlePrevPeriod = () => {
+    if (viewMode === 'week') {
+      setWeekAnchorDate((d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - 7));
+    } else {
+      onPrevMonth();
+    }
+  };
+
+  const handleNextPeriod = () => {
+    if (viewMode === 'week') {
+      setWeekAnchorDate((d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7));
+    } else {
+      onNextMonth();
+    }
+  };
+
+  const handleTodayPeriod = () => {
+    setWeekAnchorDate(new Date());
+    onToday();
+  };
 
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden relative p-3 sm:p-5 pb-24 md:pb-5">
@@ -177,25 +240,54 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={onPrevMonth}
+                onClick={handlePrevPeriod}
                 className="w-8 h-8 rounded-[9px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--control-bg-hover)] transition-colors cursor-pointer"
-                title="Previous Month"
-                aria-label="Previous Month"
+                title={viewMode === 'week' ? 'Previous Week' : 'Previous Month'}
+                aria-label={viewMode === 'week' ? 'Previous Week' : 'Previous Month'}
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-              <h2 className="text-[16px] sm:text-[18px] apple-section-title px-2 tabular-nums text-[var(--text-primary)] min-w-[140px] text-center">
-                {monthName}
+              <h2 className="text-[15px] sm:text-[17px] apple-section-title px-2 tabular-nums text-[var(--text-primary)] min-w-[156px] text-center">
+                {viewMode === 'week' ? weekLabel : monthName}
               </h2>
               <button
                 type="button"
-                onClick={onNextMonth}
+                onClick={handleNextPeriod}
                 className="w-8 h-8 rounded-[9px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--control-bg-hover)] transition-colors cursor-pointer"
-                title="Next Month"
-                aria-label="Next Month"
+                title={viewMode === 'week' ? 'Next Week' : 'Next Month'}
+                aria-label={viewMode === 'week' ? 'Next Week' : 'Next Month'}
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
+            </div>
+
+            <div
+              role="group"
+              aria-label="Calendar View Mode"
+              className="inline-flex items-center p-0.5 rounded-[10px] border border-[var(--divider-subtle)] bg-[var(--control-bg)]"
+            >
+              {(['month', 'week'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => {
+                    setViewMode(mode);
+                    if (mode === 'week') {
+                      const inCurrent =
+                        currentDate.getFullYear() === now.getFullYear() &&
+                        currentDate.getMonth() === now.getMonth();
+                      setWeekAnchorDate(inCurrent ? new Date() : new Date(year, month, 1));
+                    }
+                  }}
+                  className={`px-2.5 py-1 rounded-[8px] text-[12px] font-medium capitalize transition-colors cursor-pointer ${
+                    viewMode === mode
+                      ? 'bg-[var(--nav-active-bg)] text-[var(--text-primary)] border border-[var(--nav-active-border)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent'
+                  }`}
+                >
+                  {mode}
+                </button>
+              ))}
             </div>
 
             <LiquidGlassButton
@@ -203,7 +295,7 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
               variant={isViewingCurrentMonth ? 'secondary' : 'ghost'}
               isLight={isLight}
               liquidGlass={glassEnabled}
-              onClick={onToday}
+              onClick={handleTodayPeriod}
             >
               Today
             </LiquidGlassButton>
@@ -227,11 +319,29 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
             )}
           </div>
 
-          <div className="text-[12px] tabular-nums text-[var(--text-secondary)]">
-            Next open slot ·{' '}
-            <strong className="font-medium text-[var(--text-primary)]">{nextOpenTimeLabel}</strong>
+          <div className="flex items-center gap-3 flex-wrap text-[12px] tabular-nums text-[var(--text-secondary)]">
+            <span>
+              Next open slot ·{' '}
+              <strong className="font-medium text-[var(--text-primary)]">{nextOpenTimeLabel}</strong>
+            </span>
           </div>
         </div>
+
+        {/* Empty Period Helper Banner */}
+        {visiblePostsCount === 0 && (
+          <div className="px-4 sm:px-5 py-2 border-b border-[var(--divider-subtle)] bg-[var(--control-bg)] flex items-center justify-between gap-3 text-[12px] text-[var(--text-secondary)] shrink-0">
+            <span>
+              No posts scheduled or published for this {viewMode}. Click any time slot or create a new post.
+            </span>
+            <button
+              type="button"
+              onClick={() => onOpenUploadForDate(nextOpenDateKey, nextOpenTime)}
+              className="font-medium text-[var(--accent)] hover:underline cursor-pointer shrink-0"
+            >
+              Schedule Post
+            </button>
+          </div>
+        )}
 
         {/* Paused Queue Notice */}
         {pausedNotice && (

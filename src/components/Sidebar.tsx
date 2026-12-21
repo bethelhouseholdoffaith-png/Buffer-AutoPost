@@ -26,8 +26,6 @@ import {
   Download,
   Home,
   FolderOpen,
-  Sparkles,
-  PlusCircle,
   Calendar,
   BarChart3,
   Building2,
@@ -124,11 +122,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const navItems: { id: StudioTab; label: string; icon: React.ReactNode }[] = [
     { id: 'home', label: 'Home', icon: <Home className="w-[16px] h-[16px] shrink-0" strokeWidth={1.8} /> },
-    { id: 'library', label: 'Library', icon: <FolderOpen className="w-[16px] h-[16px] shrink-0" strokeWidth={1.8} /> },
-    { id: 'ai-studio', label: 'AI Studio', icon: <Sparkles className="w-[16px] h-[16px] shrink-0" strokeWidth={1.8} /> },
-    { id: 'create-post', label: 'Create Post', icon: <PlusCircle className="w-[16px] h-[16px] shrink-0" strokeWidth={1.8} /> },
     { id: 'calendar', label: 'Calendar', icon: <Calendar className="w-[16px] h-[16px] shrink-0" strokeWidth={1.8} /> },
     { id: 'analytics', label: 'Analytics', icon: <BarChart3 className="w-[16px] h-[16px] shrink-0" strokeWidth={1.8} /> },
+    { id: 'library', label: 'Library', icon: <FolderOpen className="w-[16px] h-[16px] shrink-0" strokeWidth={1.8} /> },
     { id: 'social', label: 'Social Accounts', icon: <Share2 className="w-[16px] h-[16px] shrink-0" strokeWidth={1.8} /> },
     { id: 'settings', label: 'Settings', icon: <Settings className="w-[16px] h-[16px] shrink-0" strokeWidth={1.8} /> },
   ];

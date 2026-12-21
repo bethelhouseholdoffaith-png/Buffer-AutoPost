@@ -404,9 +404,9 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
   const sectionEnter = reduceMotion
     ? {}
     : {
-        initial: { opacity: 0, y: 12 },
-        animate: { opacity: 1, y: 0 },
-        transition: { duration: 0.62, ease: [0.22, 1, 0.36, 1] as const },
+        initial: { opacity: 0 },
+        animate: { opacity: 1 },
+        transition: { duration: 0.2 },
       };
 
   const isBrandNewUser =
@@ -615,13 +615,13 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
         </LiquidGlassSurface>
       )}
 
-      {/* 4 Frosted KPI Cards — layered glass depth */}
+      {/* 4 Frosted KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <LiquidGlassSurface
           material="frosted"
           enabled={glassEnabled}
           isLight={isLight}
-          className="p-5 hover:-translate-y-0.5 transition-transform duration-380"
+          className="p-5"
         >
           <p className="text-[12px] font-medium text-[var(--text-secondary)]">
             Connected Accounts
@@ -644,7 +644,7 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
           material="frosted"
           enabled={glassEnabled}
           isLight={isLight}
-          className="p-5 hover:-translate-y-0.5 transition-transform duration-380"
+          className="p-5"
         >
           <p className="text-[12px] font-medium text-[var(--text-secondary)]">
             Scheduled Posts
@@ -662,7 +662,7 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
           material="frosted"
           enabled={glassEnabled}
           isLight={isLight}
-          className="p-5 hover:-translate-y-0.5 transition-transform duration-380"
+          className="p-5"
         >
           <p className="text-[12px] font-medium text-[var(--text-secondary)]">
             Published This Month
@@ -681,7 +681,7 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
           material="frosted"
           enabled={glassEnabled}
           isLight={isLight}
-          className="p-5 hover:-translate-y-0.5 transition-transform duration-380"
+          className="p-5"
         >
           <p className="text-[12px] font-medium text-[var(--text-secondary)]">
             {kpis.primaryMetricLabel}
