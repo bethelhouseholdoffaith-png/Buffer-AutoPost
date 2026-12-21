@@ -211,11 +211,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden bg-black font-sans pb-[env(safe-area-inset-bottom)]">
+    <div className="flex-1 flex flex-col h-full overflow-hidden font-sans pb-24 md:pb-4">
       {/* Header Toolbar */}
       <div
-        className={`px-4 md:px-8 py-5 border-b shrink-0 ${
-          isLight ? 'bg-white border-neutral-200' : 'bg-[#0b0c10] border-[#1c1e24]'
+        className={`px-4 md:px-8 py-5 border-b shrink-0 backdrop-blur-xl ${
+          isLight ? 'bg-white/45 border-slate-900/10 text-slate-900' : 'bg-white/[0.04] border-white/10 text-white'
         }`}
       >
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">

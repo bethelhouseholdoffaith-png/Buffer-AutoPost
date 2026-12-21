@@ -2,13 +2,14 @@ import {
   AdminAuditLog,
   AdminStats,
   AdminUserSummary,
+  AppearanceSettings,
   AuthSnapshot,
   AuthUser,
   BufferChannel,
+  BufferHistoryImportResult,
   BufferRateLimitInfo,
   CloudScheduledPost,
   BufferAnalyticsData,
-  BufferPostMetric,
   KeyStatus,
   PlatformPostOptions,
   SessionInfo,
@@ -241,11 +242,12 @@ export async function loginWithEmail(
 export async function registerAccount(
   displayName: string,
   email: string,
-  password: string
-): Promise<AuthSnapshot & { success: boolean; error?: string }> {
+  password: string,
+  companyName?: string
+): Promise<AuthSnapshot & { success: boolean; error?: string; status?: number }> {
   const data = await apiFetch<AuthSnapshot>('/api/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ displayName, email, password }),
+    body: JSON.stringify({ displayName, email, password, companyName }),
   });
   return {
     ...data,
@@ -257,11 +259,12 @@ export async function registerAccount(
 export async function bootstrapFirstAdmin(
   displayName: string,
   email: string,
-  password: string
+  password: string,
+  companyName?: string
 ): Promise<AuthSnapshot & { success: boolean; error?: string }> {
   const data = await apiFetch<AuthSnapshot>('/api/auth/bootstrap-admin', {
     method: 'POST',
-    body: JSON.stringify({ displayName, email, password }),
+    body: JSON.stringify({ displayName, email, password, companyName }),
   });
   return {
     ...data,
@@ -364,6 +367,94 @@ export async function saveCloudPreferences(
     body: JSON.stringify(prefs),
   });
   return { success: Boolean(data.success), preferences: data.preferences };
+}
+
+export async function updateOnboardingProgress(payload: {
+  onboardingStep?: number;
+  onboardingCompleted?: boolean;
+  companyName?: string;
+}): Promise<{ success: boolean; user?: AuthUser; error?: string }> {
+  const data = await apiFetch<{ user?: AuthUser }>('/api/account/onboarding', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+  return { success: Boolean(data.success), user: data.user, error: data.error };
+}
+
+export async function uploadCustomWallpaper(
+  blob: Blob,
+  filename = 'wallpaper.webp'
+): Promise<{
+  success: boolean;
+  version?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  appearance?: AppearanceSettings;
+  error?: string;
+}> {
+  const form = new FormData();
+  form.append('wallpaper', blob, filename);
+  const data = await apiFetch<{
+    version?: string;
+    mimeType?: string;
+    sizeBytes?: number;
+    appearance?: AppearanceSettings;
+  }>('/api/account/wallpaper', {
+    method: 'POST',
+    body: form,
+  });
+  return {
+    success: Boolean(data.success),
+    version: data.version,
+    mimeType: data.mimeType,
+    sizeBytes: data.sizeBytes,
+    appearance: data.appearance,
+    error: data.error,
+  };
+}
+
+export async function fetchCustomWallpaperBlob(ifNoneMatch?: string | null): Promise<{
+  status: number;
+  notModified?: boolean;
+  version?: string;
+  mimeType?: string;
+  blob?: Blob;
+}> {
+  const headers: Record<string, string> = {};
+  if (ifNoneMatch) {
+    headers['If-None-Match'] = `"${ifNoneMatch.replace(/^"|"$/g, '')}"`;
+  }
+  const res = await fetch(apiUrl('/api/account/wallpaper'), {
+    method: 'GET',
+    credentials: 'include',
+    headers,
+  });
+  if (res.status === 304) {
+    return {
+      status: 304,
+      notModified: true,
+      version: res.headers.get('X-Wallpaper-Version') || ifNoneMatch || undefined,
+    };
+  }
+  if (!res.ok) {
+    return { status: res.status };
+  }
+  const blob = await res.blob();
+  const etag = res.headers.get('ETag')?.replace(/^"|"$/g, '');
+  const version = res.headers.get('X-Wallpaper-Version') || etag || undefined;
+  const mimeType = res.headers.get('Content-Type') || blob.type || 'image/webp';
+  return { status: res.status, version, mimeType, blob };
+}
+
+export async function deleteCustomWallpaperApi(): Promise<{
+  success: boolean;
+  appearance?: AppearanceSettings;
+  error?: string;
+}> {
+  const data = await apiFetch<{ appearance?: AppearanceSettings }>('/api/account/wallpaper', {
+    method: 'DELETE',
+  });
+  return { success: Boolean(data.success), appearance: data.appearance, error: data.error };
 }
 
 export async function removeSavedChannel(channelId: string): Promise<{
@@ -485,6 +576,35 @@ export async function fetchBufferAnalytics(params?: {
     posts: Array.isArray(data.posts) ? data.posts : [],
     rateLimit: data.rateLimit,
     disconnected: Boolean(data.disconnected),
+    error: data.error,
+  };
+}
+
+export async function importBufferMonthlyHistory(
+  timeZone?: string
+): Promise<BufferHistoryImportResult> {
+  const tz =
+    timeZone ||
+    (typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC') ||
+    'UTC';
+  const data = await apiFetch<BufferHistoryImportResult>('/api/buffer/import-history', {
+    method: 'POST',
+    body: JSON.stringify({ timeZone: tz }),
+  });
+  return {
+    success: Boolean(data.success),
+    importedCount: Number(data.importedCount || 0),
+    skippedCount: Number(data.skippedCount || 0),
+    totalFoundInMonth: Number(data.totalFoundInMonth || 0),
+    pagesFetched: Number(data.pagesFetched || 0),
+    missingSentAtCount: Number(data.missingSentAtCount || 0),
+    partial: Boolean(data.partial),
+    retryAfterSeconds: data.retryAfterSeconds,
+    channelWarnings: Array.isArray(data.channelWarnings) ? data.channelWarnings : [],
+    monthLabel: data.monthLabel,
+    resolvedTimeZone: data.resolvedTimeZone,
+    rateLimit: data.rateLimit,
+    posts: Array.isArray(data.posts) ? data.posts : undefined,
     error: data.error,
   };
 }

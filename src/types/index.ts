@@ -56,13 +56,54 @@ export interface KeyStatus {
 export type UserRole = 'user' | 'admin';
 export type UserStatus = 'active' | 'suspended';
 
+export type AppearancePresetId = 'apple-liquid-glass' | 'monochrome' | 'balanced' | 'custom';
+export type WallpaperFit = 'cover' | 'contain' | 'fill';
+export type BuiltinWallpaperId =
+  | 'mountain-twilight'
+  | 'architectural-glass'
+  | 'ocean-aurora'
+  | 'desert-dusk';
+
+export interface WallpaperSettings {
+  sourceType: 'builtin' | 'custom';
+  builtinId: BuiltinWallpaperId;
+  fit: WallpaperFit;
+  positionX: number;
+  positionY: number;
+  scale: number;
+  brightness: number;
+  overlayDarkness: number;
+  customVersion: string | null;
+  customMimeType: string | null;
+  customSizeBytes: number | null;
+}
+
+export interface AppearanceSettings {
+  preset: AppearancePresetId;
+  enableLiquidGlass: boolean;
+  appearanceMode: 'dark' | 'light' | 'black';
+  reduceMotion: boolean;
+  glassIntensity: number;
+  blur: number;
+  transparency: number;
+  saturation: number;
+  refractionIntensity: number;
+  borderIntensity: number;
+  cornerRoundness: number;
+  animationIntensity: number;
+  wallpaper: WallpaperSettings;
+}
+
 export interface AuthUser {
   id: string;
   email: string;
   displayName: string;
+  companyName?: string;
   role: UserRole;
   status: UserStatus;
   hasSeenWelcome: boolean;
+  onboardingCompleted?: boolean;
+  onboardingStep?: number;
   createdAt: number;
   updatedAt: number;
   lastLoginAt: number | null;
@@ -75,6 +116,7 @@ export interface UserPreferences {
   theme: 'black' | 'charcoal' | 'light';
   liquidGlass: boolean;
   sidebarCollapsed: boolean;
+  appearance?: AppearanceSettings;
 }
 
 export interface SessionInfo {
@@ -90,6 +132,10 @@ export interface SessionInfo {
 export interface CloudScheduledPost {
   id: string;
   bufferPostIds?: Record<string, string>;
+  bufferPostId?: string;
+  isImported?: boolean;
+  importedAt?: number;
+  publishedAt?: number;
   channelId: string;
   channelName: string;
   service: string;
@@ -104,6 +150,23 @@ export interface CloudScheduledPost {
   caption?: string;
   createdAt?: number;
   updatedAt?: number;
+}
+
+export interface BufferHistoryImportResult {
+  success: boolean;
+  importedCount: number;
+  skippedCount: number;
+  totalFoundInMonth: number;
+  pagesFetched: number;
+  missingSentAtCount: number;
+  partial: boolean;
+  retryAfterSeconds?: number;
+  channelWarnings: string[];
+  monthLabel?: string;
+  resolvedTimeZone?: string;
+  rateLimit?: BufferRateLimitInfo;
+  posts?: CloudScheduledPost[];
+  error?: string;
 }
 
 export interface BufferPostMetric {

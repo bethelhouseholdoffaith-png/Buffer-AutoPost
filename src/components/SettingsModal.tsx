@@ -7,17 +7,43 @@ import {
   Sliders,
   KeyRound,
   ShieldCheck,
-  Sparkles,
   Trash2,
   User,
   Lock,
   MonitorSmartphone,
   LogOut,
   RefreshCw,
+  Image as ImageIcon,
+  RotateCcw,
 } from 'lucide-react';
-import { AuthUser, BufferChannel, BufferRateLimitInfo, KeyStatus, SessionInfo } from '../types';
+import {
+  AppearancePresetId,
+  AppearanceSettings,
+  AuthUser,
+  BufferChannel,
+  BufferRateLimitInfo,
+  BuiltinWallpaperId,
+  KeyStatus,
+  SessionInfo,
+  WallpaperFit,
+} from '../types';
 import { LiquidGlassSurface } from './LiquidGlassSurface';
+import { LiquidGlassButton } from './LiquidGlassButton';
+import {
+  LiquidGlassInput,
+  LiquidGlassSegmentedControl,
+  LiquidGlassSlider,
+  LiquidGlassToggle,
+} from './LiquidGlassPrimitives';
 import { PlatformIcon } from './PlatformIcon';
+import { useAppearance } from '../context/AppearanceContext';
+import {
+  APPEARANCE_PRESETS,
+  BUILTIN_WALLPAPERS,
+  DEFAULT_APPEARANCE_SETTINGS,
+  applyAppearancePreset,
+  toStudioTheme,
+} from '../styles/appearanceTheme';
 import {
   changeAccountPassword,
   getRuntimeInfo,
@@ -69,20 +95,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClearIntegrationKey,
   onRuntimeChanged,
 }) => {
-  const [activeTab, setActiveTab] = useState<'account' | 'integrations' | 'studio'>('account');
+  const {
+    savedAppearance,
+    setPreviewAppearance,
+    commitAppearance,
+    uploadWallpaperFile,
+    removeCustomWallpaper,
+    isWallpaperSyncing,
+  } = useAppearance();
 
-  // Studio & Appearance
+  const [activeTab, setActiveTab] = useState<'account' | 'integrations' | 'appearance' | 'studio'>(
+    'appearance'
+  );
+
+  // Studio Profile
   const [appName, setAppName] = useState(settings.appName || 'AutoBuffer');
   const [appSubtitle, setAppSubtitle] = useState(
     settings.appSubtitle || 'Video Schedule Studio'
   );
   const [avatarUrl, setAvatarUrl] = useState(settings.avatarUrl || '');
-  const [theme, setTheme] = useState<'black' | 'charcoal' | 'light'>(
-    settings.theme || 'black'
-  );
-  const [liquidGlass, setLiquidGlass] = useState<boolean>(
-    Boolean(settings.liquidGlass)
-  );
+
+  // Live Appearance Studio Draft
+  const [draftAppearance, setDraftAppearance] = useState<AppearanceSettings>(savedAppearance);
+  const [savingAppearance, setSavingAppearance] = useState(false);
+  const [uploadingWallpaper, setUploadingWallpaper] = useState(false);
+  const [wallpaperNotice, setWallpaperNotice] = useState<string | null>(null);
+  const [wallpaperError, setWallpaperError] = useState<string | null>(null);
 
   // Account profile
   const [displayName, setDisplayName] = useState(currentUser.displayName);
@@ -116,8 +154,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setAppName(settings.appName || 'AutoBuffer');
       setAppSubtitle(settings.appSubtitle || 'Video Schedule Studio');
       setAvatarUrl(settings.avatarUrl || '');
-      setTheme(settings.theme || 'black');
-      setLiquidGlass(Boolean(settings.liquidGlass));
+      setDraftAppearance(savedAppearance);
+      setWallpaperNotice(null);
+      setWallpaperError(null);
 
       setDisplayName(currentUser.displayName);
       setEmail(currentUser.email);
@@ -140,13 +179,115 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           if (res.success) setSessions(res.sessions);
         })
         .finally(() => setLoadingSessions(false));
+    } else {
+      setPreviewAppearance(null);
     }
-  }, [isOpen, settings, currentUser]);
+  }, [isOpen, settings, currentUser, savedAppearance, setPreviewAppearance]);
+
+  // Keep global CSS tokens synced live whenever user drags any slider or changes mode/wallpaper
+  useEffect(() => {
+    if (isOpen) {
+      setPreviewAppearance(draftAppearance);
+    }
+  }, [isOpen, draftAppearance, setPreviewAppearance]);
 
   if (!isOpen) return null;
 
-  const isLight = theme === 'light';
+  const isLight = draftAppearance.appearanceMode === 'light';
+  const glassEnabled = draftAppearance.enableLiquidGlass;
   const emailChanged = email.trim().toLowerCase() !== currentUser.email.toLowerCase();
+
+  const updateGlassSlider = (
+    key: keyof Omit<
+      AppearanceSettings,
+      'preset' | 'enableLiquidGlass' | 'appearanceMode' | 'reduceMotion' | 'wallpaper'
+    >,
+    val: number
+  ) => {
+    setDraftAppearance((prev) => ({
+      ...prev,
+      preset: 'custom',
+      [key]: val,
+    }));
+  };
+
+  const updateWallpaperProp = <K extends keyof AppearanceSettings['wallpaper']>(
+    key: K,
+    val: AppearanceSettings['wallpaper'][K]
+  ) => {
+    setDraftAppearance((prev) => ({
+      ...prev,
+      wallpaper: {
+        ...prev.wallpaper,
+        [key]: val,
+      },
+    }));
+  };
+
+  const handleCloseDiscardPreview = () => {
+    setPreviewAppearance(null);
+    onClose();
+  };
+
+  const handleSaveAppearance = async () => {
+    setSavingAppearance(true);
+    try {
+      await commitAppearance(draftAppearance);
+      onSaveSettings({
+        appName: appName.trim() || 'AutoBuffer',
+        appSubtitle: appSubtitle.trim() || 'Video Schedule Studio',
+        avatarUrl,
+        theme: toStudioTheme(draftAppearance.appearanceMode),
+        liquidGlass: draftAppearance.enableLiquidGlass,
+      });
+      onClose();
+    } finally {
+      setSavingAppearance(false);
+    }
+  };
+
+  const handleCustomWallpaperSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setWallpaperError(null);
+    setWallpaperNotice('Resizing & encrypting wallpaper into your cloud studio...');
+    setUploadingWallpaper(true);
+    const res = await uploadWallpaperFile(file);
+    setUploadingWallpaper(false);
+    if (!res.success || !res.appearance) {
+      setWallpaperNotice(null);
+      setWallpaperError(res.error || 'Could not upload wallpaper.');
+      return;
+    }
+    setDraftAppearance((prev) => ({
+      ...prev,
+      wallpaper: res.appearance!.wallpaper,
+    }));
+    setWallpaperNotice('Custom wallpaper saved to Turso & cached locally for offline use.');
+  };
+
+  const handleRestoreBuiltinWallpaper = async () => {
+    setWallpaperError(null);
+    setUploadingWallpaper(true);
+    const res = await removeCustomWallpaper();
+    setUploadingWallpaper(false);
+    if (!res.success) {
+      setWallpaperError(res.error || 'Could not delete custom wallpaper.');
+      return;
+    }
+    setDraftAppearance((prev) => ({
+      ...prev,
+      wallpaper: {
+        ...prev.wallpaper,
+        sourceType: 'builtin',
+        customVersion: null,
+        customMimeType: null,
+        customSizeBytes: null,
+      },
+    }));
+    setWallpaperNotice('Restored built-in photographic wallpaper.');
+  };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
@@ -164,8 +305,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       appName: appName.trim() || 'AutoBuffer',
       appSubtitle: appSubtitle.trim() || 'Video Schedule Studio',
       avatarUrl,
-      theme,
-      liquidGlass,
+      theme: toStudioTheme(draftAppearance.appearanceMode),
+      liquidGlass: draftAppearance.enableLiquidGlass,
     });
     onClose();
   };
@@ -217,7 +358,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const res = await revokeActiveSession(session.id);
     if (res.success) {
       if (session.isCurrent) {
-        onClose();
+        handleCloseDiscardPreview();
         await onLogout();
       } else {
         setSessions((prev) => prev.filter((s) => s.id !== session.id));
@@ -241,30 +382,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/80 backdrop-blur-md flex items-center justify-center p-4 select-none">
-      <div className="w-full max-w-xl">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Account & Appearance Settings"
+      className="fixed inset-0 z-50 overflow-y-auto bg-black/55 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 select-none"
+    >
+      <div className="w-full max-w-2xl">
         <LiquidGlassSurface
-          enabled={liquidGlass}
+          enabled={glassEnabled}
           isLight={isLight}
-          className="rounded-2xl overflow-hidden"
+          elevated
+          className="overflow-hidden"
         >
           {/* Header */}
           <div
             className={`px-6 py-4 border-b flex items-center justify-between gap-4 ${
-              isLight ? 'border-neutral-200' : 'border-[#1c1e24]'
+              isLight ? 'border-slate-900/10' : 'border-white/10'
             }`}
           >
             <div className="flex items-center gap-2.5">
-              <Sliders className="w-4 h-4" />
-              <h2 className="text-sm font-bold tracking-tight">Account & Studio Settings</h2>
+              <Sliders className="w-4 h-4 text-sky-400" />
+              <h2 className="text-sm font-extrabold tracking-tight">
+                Studio Appearance & Account Settings
+              </h2>
             </div>
             <button
-              onClick={onClose}
+              type="button"
+              onClick={handleCloseDiscardPreview}
               aria-label="Close settings"
-              className={`p-1 rounded-lg transition cursor-pointer ${
-                isLight
-                  ? 'text-neutral-500 hover:text-black'
-                  : 'text-[#737373] hover:text-white'
+              className={`p-1.5 rounded-xl transition cursor-pointer ${
+                isLight ? 'text-slate-600 hover:bg-slate-900/10' : 'text-slate-300 hover:bg-white/10 hover:text-white'
               }`}
             >
               <X className="w-5 h-5" />
@@ -273,29 +421,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* Section Tabs */}
           <div
-            className={`px-6 py-2.5 border-b flex items-center gap-1.5 ${
-              isLight ? 'border-neutral-200 bg-neutral-50' : 'border-[#1c1e24] bg-[#0b0c10]'
+            className={`px-6 py-2.5 border-b flex items-center gap-1.5 overflow-x-auto no-scrollbar ${
+              isLight ? 'border-slate-900/10 bg-white/35' : 'border-white/10 bg-white/[0.03]'
             }`}
           >
             {(
               [
+                ['appearance', 'Appearance & Wallpaper'],
                 ['account', 'Account & Security'],
                 ['integrations', 'API Keys & Channels'],
-                ['studio', 'Studio & Theme'],
+                ['studio', 'Studio Profile'],
               ] as const
             ).map(([id, label]) => (
               <button
                 key={id}
                 type="button"
                 onClick={() => setActiveTab(id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
                   activeTab === id
                     ? isLight
-                      ? 'bg-black text-white'
-                      : 'bg-white text-black'
+                      ? 'bg-slate-900 text-white shadow'
+                      : 'bg-white text-slate-950 shadow'
                     : isLight
-                    ? 'text-neutral-600 hover:text-black'
-                    : 'text-[#8e929c] hover:text-white'
+                    ? 'text-slate-600 hover:text-slate-950 hover:bg-slate-900/5'
+                    : 'text-slate-300 hover:text-white hover:bg-white/10'
                 }`}
               >
                 {label}
@@ -304,74 +453,417 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           {/* Body */}
-          <div className="p-6 space-y-6 max-h-[70vh] overflow-y-auto">
+          <div className="p-6 space-y-6 max-h-[68vh] overflow-y-auto">
+            {activeTab === 'appearance' && (
+              <div className="space-y-6">
+                {/* Theme Presets */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-extrabold">
+                      <Palette className="w-3.5 h-3.5 text-sky-400" />
+                      <span>Appearance Preset</span>
+                    </div>
+                    <LiquidGlassButton
+                      variant="ghost"
+                      size="sm"
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
+                      icon={<RotateCcw className="w-3.5 h-3.5" />}
+                      onClick={() => setDraftAppearance(DEFAULT_APPEARANCE_SETTINGS)}
+                    >
+                      Reset Defaults
+                    </LiquidGlassButton>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {APPEARANCE_PRESETS.map((preset) => {
+                      const active = draftAppearance.preset === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() =>
+                            setDraftAppearance((prev) => applyAppearancePreset(prev, preset.id))
+                          }
+                          className={`p-3.5 rounded-2xl border text-left transition cursor-pointer relative ${
+                            active
+                              ? isLight
+                                ? 'border-slate-900 bg-slate-900 text-white shadow'
+                                : 'border-white/70 bg-white/16 text-white shadow'
+                              : isLight
+                              ? 'border-white/75 bg-white/55 hover:bg-white/80 text-slate-900'
+                              : 'border-white/15 bg-white/[0.05] hover:bg-white/[0.1] text-slate-200'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-extrabold">{preset.label}</span>
+                            {active && <Check className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+                          </div>
+                          <p className="text-[11px] opacity-75 mt-1 leading-snug">
+                            {preset.description}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {draftAppearance.preset === 'custom' && (
+                    <span className="inline-block text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-sky-400/20 text-sky-300 border border-sky-400/35">
+                      Custom Tuning Active
+                    </span>
+                  )}
+                </div>
+
+                {/* Mode & Toggles */}
+                <div className="space-y-3 pt-3 border-t border-white/10">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <span className="text-xs font-bold">Color Polarity</span>
+                    <LiquidGlassSegmentedControl<'dark' | 'light' | 'black'>
+                      value={draftAppearance.appearanceMode}
+                      onChange={(mode) =>
+                        setDraftAppearance((prev) => ({
+                          ...prev,
+                          preset: 'custom',
+                          appearanceMode: mode,
+                        }))
+                      }
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
+                      options={[
+                        { id: 'dark', label: 'Dark Glass' },
+                        { id: 'black', label: 'Pure Black' },
+                        { id: 'light', label: 'Light Glass' },
+                      ]}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div
+                      className={`p-3.5 rounded-2xl border ${
+                        isLight ? 'bg-white/55 border-white/75' : 'bg-white/[0.05] border-white/12'
+                      }`}
+                    >
+                      <LiquidGlassToggle
+                        label="Liquid Glass Effects"
+                        description="Optical backdrop blur & specular rims"
+                        checked={draftAppearance.enableLiquidGlass}
+                        isLight={isLight}
+                        onChange={(checked) =>
+                          setDraftAppearance((prev) => ({
+                            ...prev,
+                            preset: 'custom',
+                            enableLiquidGlass: checked,
+                          }))
+                        }
+                      />
+                    </div>
+                    <div
+                      className={`p-3.5 rounded-2xl border ${
+                        isLight ? 'bg-white/55 border-white/75' : 'bg-white/[0.05] border-white/12'
+                      }`}
+                    >
+                      <LiquidGlassToggle
+                        label="Reduce Motion"
+                        description="Minimize animations & particle motion"
+                        checked={draftAppearance.reduceMotion}
+                        isLight={isLight}
+                        onChange={(checked) =>
+                          setDraftAppearance((prev) => ({
+                            ...prev,
+                            reduceMotion: checked,
+                          }))
+                        }
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* 8 Interactive Liquid Glass Sliders */}
+                <div className="space-y-3 pt-3 border-t border-white/10">
+                  <span className="text-xs font-extrabold block">
+                    Glass Optics & Geometry (Live Preview)
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <LiquidGlassSlider
+                      label="Glass Intensity"
+                      value={draftAppearance.glassIntensity}
+                      min={0}
+                      max={100}
+                      isLight={isLight}
+                      onChange={(v) => updateGlassSlider('glassIntensity', v)}
+                    />
+                    <LiquidGlassSlider
+                      label="Optical Blur"
+                      value={draftAppearance.blur}
+                      min={0}
+                      max={50}
+                      unit="px"
+                      isLight={isLight}
+                      onChange={(v) => updateGlassSlider('blur', v)}
+                    />
+                    <LiquidGlassSlider
+                      label="Transparency"
+                      value={draftAppearance.transparency}
+                      min={0}
+                      max={100}
+                      isLight={isLight}
+                      onChange={(v) => updateGlassSlider('transparency', v)}
+                    />
+                    <LiquidGlassSlider
+                      label="Backdrop Saturation"
+                      value={draftAppearance.saturation}
+                      min={80}
+                      max={240}
+                      isLight={isLight}
+                      onChange={(v) => updateGlassSlider('saturation', v)}
+                    />
+                    <LiquidGlassSlider
+                      label="Refraction Intensity"
+                      value={draftAppearance.refractionIntensity}
+                      min={0}
+                      max={100}
+                      isLight={isLight}
+                      onChange={(v) => updateGlassSlider('refractionIntensity', v)}
+                    />
+                    <LiquidGlassSlider
+                      label="Specular Border Intensity"
+                      value={draftAppearance.borderIntensity}
+                      min={0}
+                      max={100}
+                      isLight={isLight}
+                      onChange={(v) => updateGlassSlider('borderIntensity', v)}
+                    />
+                    <LiquidGlassSlider
+                      label="Corner Roundness"
+                      value={draftAppearance.cornerRoundness}
+                      min={10}
+                      max={32}
+                      unit="px"
+                      isLight={isLight}
+                      onChange={(v) => updateGlassSlider('cornerRoundness', v)}
+                    />
+                    <LiquidGlassSlider
+                      label="Animation Intensity"
+                      value={draftAppearance.animationIntensity}
+                      min={0}
+                      max={100}
+                      isLight={isLight}
+                      onChange={(v) => updateGlassSlider('animationIntensity', v)}
+                    />
+                  </div>
+                </div>
+
+                {/* Wallpaper Studio (Turso BLOB + IndexedDB Offline Cache) */}
+                <div className="space-y-4 pt-3 border-t border-white/10">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-extrabold">
+                      <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Wallpaper Studio</span>
+                      {isWallpaperSyncing && (
+                        <RefreshCw className="w-3 h-3 animate-spin opacity-70" />
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border border-white/25 bg-white/15 hover:bg-white/25 cursor-pointer transition">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{uploadingWallpaper ? 'Uploading...' : 'Upload Custom'}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          disabled={uploadingWallpaper}
+                          className="hidden"
+                          onChange={handleCustomWallpaperSelect}
+                        />
+                      </label>
+
+                      {draftAppearance.wallpaper.sourceType === 'custom' && (
+                        <LiquidGlassButton
+                          size="sm"
+                          variant="danger"
+                          isLight={isLight}
+                          liquidGlass={glassEnabled}
+                          disabled={uploadingWallpaper}
+                          onClick={handleRestoreBuiltinWallpaper}
+                        >
+                          Remove Custom
+                        </LiquidGlassButton>
+                      )}
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] opacity-70">
+                    Custom PNG, JPEG, or WebP wallpapers are compressed to ≤1 MB / 1920px, stored permanently in Turso under your account, and cached in IndexedDB for instant offline access.
+                  </p>
+
+                  {wallpaperNotice && (
+                    <div className="text-xs px-3 py-2 rounded-xl border border-emerald-400/35 bg-emerald-500/15 text-emerald-300">
+                      {wallpaperNotice}
+                    </div>
+                  )}
+                  {wallpaperError && (
+                    <div className="text-xs px-3 py-2 rounded-xl border border-rose-400/35 bg-rose-500/15 text-rose-200">
+                      {wallpaperError}
+                    </div>
+                  )}
+
+                  {/* Built-in Photographic Gallery */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {BUILTIN_WALLPAPERS.map((wp) => {
+                      const active =
+                        draftAppearance.wallpaper.sourceType === 'builtin' &&
+                        draftAppearance.wallpaper.builtinId === wp.id;
+                      return (
+                        <button
+                          key={wp.id}
+                          type="button"
+                          onClick={() =>
+                            setDraftAppearance((prev) => ({
+                              ...prev,
+                              wallpaper: {
+                                ...prev.wallpaper,
+                                sourceType: 'builtin',
+                                builtinId: wp.id,
+                              },
+                            }))
+                          }
+                          className={`relative rounded-2xl overflow-hidden border aspect-[16/10] cursor-pointer transition ${
+                            active
+                              ? 'ring-2 ring-sky-400 border-white'
+                              : 'border-white/20 opacity-80 hover:opacity-100'
+                          }`}
+                        >
+                          <img src={wp.path} alt={wp.label} className="w-full h-full object-cover" />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent flex items-end p-2">
+                            <span className="text-[10px] font-bold text-white truncate">
+                              {wp.label}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Framing & Scrim Controls */}
+                  <div className="space-y-3 pt-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold">Wallpaper Fit</span>
+                      <LiquidGlassSegmentedControl<WallpaperFit>
+                        value={draftAppearance.wallpaper.fit}
+                        onChange={(fit) => updateWallpaperProp('fit', fit)}
+                        isLight={isLight}
+                        liquidGlass={glassEnabled}
+                        options={[
+                          { id: 'cover', label: 'Cover' },
+                          { id: 'contain', label: 'Contain' },
+                          { id: 'fill', label: 'Fill' },
+                        ]}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <LiquidGlassSlider
+                        label="Position X"
+                        value={draftAppearance.wallpaper.positionX}
+                        min={0}
+                        max={100}
+                        isLight={isLight}
+                        onChange={(v) => updateWallpaperProp('positionX', v)}
+                      />
+                      <LiquidGlassSlider
+                        label="Position Y"
+                        value={draftAppearance.wallpaper.positionY}
+                        min={0}
+                        max={100}
+                        isLight={isLight}
+                        onChange={(v) => updateWallpaperProp('positionY', v)}
+                      />
+                      <LiquidGlassSlider
+                        label="Zoom Scale"
+                        value={draftAppearance.wallpaper.scale}
+                        min={100}
+                        max={160}
+                        isLight={isLight}
+                        onChange={(v) => updateWallpaperProp('scale', v)}
+                      />
+                      <LiquidGlassSlider
+                        label="Brightness"
+                        value={draftAppearance.wallpaper.brightness}
+                        min={40}
+                        max={130}
+                        isLight={isLight}
+                        onChange={(v) => updateWallpaperProp('brightness', v)}
+                      />
+                      <LiquidGlassSlider
+                        label="Contrast Scrim Darkness"
+                        value={draftAppearance.wallpaper.overlayDarkness}
+                        min={10}
+                        max={85}
+                        isLight={isLight}
+                        onChange={(v) => updateWallpaperProp('overlayDarkness', v)}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {activeTab === 'account' && (
               <>
-                {/* Profile & Email */}
                 <form onSubmit={handleSaveProfile} className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[#8e929c]">
+                    <div className="flex items-center gap-2 text-xs font-bold opacity-80">
                       <User className="w-3.5 h-3.5" />
                       <span>Profile & Email</span>
                     </div>
-                    <span className="text-[11px] text-[#7b808c]">
+                    <span className="text-[11px] opacity-65">
                       {currentUser.role === 'admin' ? 'Administrator' : 'Member Account'}
                     </span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <label className="block text-[11px] font-medium text-[#8e929c]">
+                      <label className="block text-[11px] font-medium opacity-75">
                         Display Name
                       </label>
-                      <input
+                      <LiquidGlassInput
                         type="text"
                         required
                         minLength={2}
+                        isLight={isLight}
+                        liquidGlass={glassEnabled}
                         value={displayName}
                         onChange={(e) => setDisplayName(e.target.value)}
-                        className={`w-full px-3 py-2 rounded-xl border text-xs font-semibold focus:outline-none transition ${
-                          isLight
-                            ? 'border-neutral-300 bg-white text-neutral-900 focus:border-black'
-                            : 'border-[#2a2d36] bg-[#121419] text-white focus:border-white'
-                        }`}
                       />
                     </div>
 
                     <div className="space-y-1">
-                      <label className="block text-[11px] font-medium text-[#8e929c]">
+                      <label className="block text-[11px] font-medium opacity-75">
                         Email Address
                       </label>
-                      <input
+                      <LiquidGlassInput
                         type="email"
                         required
+                        isLight={isLight}
+                        liquidGlass={glassEnabled}
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
-                        className={`w-full px-3 py-2 rounded-xl border text-xs font-medium focus:outline-none transition ${
-                          isLight
-                            ? 'border-neutral-300 bg-white text-neutral-900 focus:border-black'
-                            : 'border-[#2a2d36] bg-[#121419] text-white focus:border-white'
-                        }`}
                       />
                     </div>
                   </div>
 
                   {emailChanged && (
                     <div className="space-y-1">
-                      <label className="block text-[11px] font-medium text-[#8e929c]">
+                      <label className="block text-[11px] font-medium opacity-75">
                         Current Password (required to update email)
                       </label>
-                      <input
+                      <LiquidGlassInput
                         type="password"
                         required
+                        isLight={isLight}
+                        liquidGlass={glassEnabled}
                         value={emailConfirmPassword}
                         onChange={(e) => setEmailConfirmPassword(e.target.value)}
                         placeholder="Enter current password"
-                        className={`w-full px-3 py-2 rounded-xl border text-xs focus:outline-none transition ${
-                          isLight
-                            ? 'border-neutral-300 bg-white text-neutral-900 focus:border-black'
-                            : 'border-[#2a2d36] bg-[#121419] text-white focus:border-white'
-                        }`}
                       />
                     </div>
                   )}
@@ -380,68 +872,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {profileMsg && <p className="text-xs text-emerald-400">{profileMsg}</p>}
 
                   <div className="flex justify-end">
-                    <button
+                    <LiquidGlassButton
                       type="submit"
+                      size="sm"
+                      variant="primary"
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
                       disabled={savingProfile}
-                      className={`px-4 py-1.5 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50 ${
-                        isLight ? 'bg-black text-white' : 'bg-white text-black'
-                      }`}
                     >
                       {savingProfile ? 'Saving...' : 'Save Profile'}
-                    </button>
+                    </LiquidGlassButton>
                   </div>
                 </form>
 
                 {/* Password Change */}
                 <form
                   onSubmit={handleChangePassword}
-                  className={`space-y-3 pt-4 border-t ${
-                    isLight ? 'border-neutral-200' : 'border-[#1c1e24]'
-                  }`}
+                  className="space-y-3 pt-4 border-t border-white/10"
                 >
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[#8e929c]">
+                  <div className="flex items-center gap-2 text-xs font-bold opacity-80">
                     <Lock className="w-3.5 h-3.5" />
                     <span>Change Password</span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <input
+                    <LiquidGlassInput
                       type="password"
                       required
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
                       value={currentPassword}
                       onChange={(e) => setCurrentPassword(e.target.value)}
                       placeholder="Current password"
-                      className={`px-3 py-2 rounded-xl border text-xs focus:outline-none ${
-                        isLight
-                          ? 'border-neutral-300 bg-white text-neutral-900'
-                          : 'border-[#2a2d36] bg-[#121419] text-white'
-                      }`}
                     />
-                    <input
+                    <LiquidGlassInput
                       type="password"
                       required
                       minLength={8}
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       placeholder="New (min 8 chars)"
-                      className={`px-3 py-2 rounded-xl border text-xs focus:outline-none ${
-                        isLight
-                          ? 'border-neutral-300 bg-white text-neutral-900'
-                          : 'border-[#2a2d36] bg-[#121419] text-white'
-                      }`}
                     />
-                    <input
+                    <LiquidGlassInput
                       type="password"
                       required
                       minLength={8}
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
                       value={confirmNewPassword}
                       onChange={(e) => setConfirmNewPassword(e.target.value)}
                       placeholder="Confirm new"
-                      className={`px-3 py-2 rounded-xl border text-xs focus:outline-none ${
-                        isLight
-                          ? 'border-neutral-300 bg-white text-neutral-900'
-                          : 'border-[#2a2d36] bg-[#121419] text-white'
-                      }`}
                     />
                   </div>
 
@@ -449,28 +931,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {passwordMsg && <p className="text-xs text-emerald-400">{passwordMsg}</p>}
 
                   <div className="flex justify-end">
-                    <button
+                    <LiquidGlassButton
                       type="submit"
+                      size="sm"
+                      variant="secondary"
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
                       disabled={savingPassword}
-                      className={`px-4 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${
-                        isLight
-                          ? 'border-neutral-300 bg-white hover:border-black'
-                          : 'border-[#2c303a] bg-[#161820] hover:border-white text-white'
-                      }`}
                     >
                       {savingPassword ? 'Updating...' : 'Update Password'}
-                    </button>
+                    </LiquidGlassButton>
                   </div>
                 </form>
 
                 {/* Active Sessions */}
-                <div
-                  className={`space-y-3 pt-4 border-t ${
-                    isLight ? 'border-neutral-200' : 'border-[#1c1e24]'
-                  }`}
-                >
+                <div className="space-y-3 pt-4 border-t border-white/10">
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[#8e929c]">
+                    <div className="flex items-center gap-2 text-xs font-bold opacity-80">
                       <MonitorSmartphone className="w-3.5 h-3.5" />
                       <span>Active Sessions ({sessions.length})</span>
                     </div>
@@ -481,28 +958,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {sessions.map((s) => (
                       <div
                         key={s.id}
-                        className={`px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3 text-xs ${
-                          isLight
-                            ? 'border-neutral-200 bg-neutral-50'
-                            : 'border-[#22242b] bg-[#111318]'
+                        className={`px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-3 text-xs ${
+                          isLight ? 'border-white/75 bg-white/55' : 'border-white/12 bg-white/[0.05]'
                         }`}
                       >
                         <div className="min-w-0">
                           <p className="font-semibold truncate">
                             {s.isCurrent ? 'This Browser Session' : 'Signed-In Device'}
                           </p>
-                          <p className="text-[11px] text-[#7b808c] truncate tabular-nums">
+                          <p className="text-[11px] opacity-65 truncate tabular-nums">
                             {s.ipAddress} · Last active{' '}
                             {new Date(s.lastActiveAt).toLocaleDateString()}
                           </p>
                         </div>
-                        <button
-                          type="button"
+                        <LiquidGlassButton
+                          size="sm"
+                          variant="danger"
+                          isLight={isLight}
+                          liquidGlass={glassEnabled}
                           onClick={() => handleRevokeSession(s)}
-                          className="px-2.5 py-1 rounded-lg border border-rose-500/30 text-rose-400 hover:bg-rose-500/10 text-[11px] font-semibold cursor-pointer shrink-0"
                         >
                           {s.isCurrent ? 'Sign Out' : 'Revoke'}
-                        </button>
+                        </LiquidGlassButton>
                       </div>
                     ))}
                   </div>
@@ -513,11 +990,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {activeTab === 'integrations' && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[#8e929c]">
+                  <div className="flex items-center gap-2 text-xs font-bold opacity-80">
                     <KeyRound className="w-3.5 h-3.5" />
                     <span>Encrypted Credentials Vault</span>
                   </div>
-                  <span className="text-[11px] text-[#7b808c] flex items-center gap-1">
+                  <span className="text-[11px] opacity-70 flex items-center gap-1">
                     <ShieldCheck className="w-3 h-3" />
                     AES-256-GCM on backend
                   </span>
@@ -525,23 +1002,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 {/* Buffer Key */}
                 <div
-                  className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${
-                    isLight
-                      ? 'border-neutral-200 bg-neutral-50'
-                      : 'border-[#22242b] bg-[#111318]'
+                  className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
+                    isLight ? 'border-white/75 bg-white/55' : 'border-white/12 bg-white/[0.05]'
                   }`}
                 >
                   <div className="min-w-0">
                     <p className="text-xs font-semibold">
                       Buffer API ·{' '}
-                      <span
-                        className={keyStatus.hasBufferKey ? 'text-emerald-500' : 'text-[#7b808c]'}
-                      >
+                      <span className={keyStatus.hasBufferKey ? 'text-emerald-400' : 'opacity-65'}>
                         {keyStatus.hasBufferKey ? 'Connected' : 'Not connected'}
                       </span>
                     </p>
                     {typeof rateLimit.remaining15m === 'number' && (
-                      <p className="text-[11px] text-[#7b808c] tabular-nums mt-0.5">
+                      <p className="text-[11px] opacity-70 tabular-nums mt-0.5">
                         Live window remaining: {rateLimit.remaining15m}
                         {rateLimit.limit15m ? ` / ${rateLimit.limit15m}` : ''}
                       </p>
@@ -549,92 +1022,86 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
+                    <LiquidGlassButton
+                      size="sm"
+                      variant="secondary"
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
                       onClick={() => {
-                        onClose();
+                        handleCloseDiscardPreview();
                         onOpenKeyOnboarding(1);
                       }}
-                      className={`px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
-                        isLight
-                          ? 'border-neutral-300 bg-white hover:border-black'
-                          : 'border-[#2c303a] bg-[#171920] hover:border-white'
-                      }`}
                     >
                       {keyStatus.hasBufferKey ? 'Update' : 'Connect'}
-                    </button>
+                    </LiquidGlassButton>
                     {keyStatus.hasBufferKey && (
-                      <button
-                        type="button"
+                      <LiquidGlassButton
+                        size="sm"
+                        variant="danger"
+                        isLight={isLight}
+                        liquidGlass={glassEnabled}
                         disabled={clearingTarget === 'buffer'}
                         onClick={() => handleClear('buffer')}
-                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 cursor-pointer"
                         title="Disconnect Buffer key"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      </LiquidGlassButton>
                     )}
                   </div>
                 </div>
 
                 {/* Gemini Key */}
                 <div
-                  className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${
-                    isLight
-                      ? 'border-neutral-200 bg-neutral-50'
-                      : 'border-[#22242b] bg-[#111318]'
+                  className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
+                    isLight ? 'border-white/75 bg-white/55' : 'border-white/12 bg-white/[0.05]'
                   }`}
                 >
                   <div className="min-w-0">
                     <p className="text-xs font-semibold">
                       Gemini API ·{' '}
-                      <span
-                        className={keyStatus.hasGeminiKey ? 'text-emerald-500' : 'text-[#7b808c]'}
-                      >
+                      <span className={keyStatus.hasGeminiKey ? 'text-emerald-400' : 'opacity-65'}>
                         {keyStatus.hasGeminiKey ? 'Connected' : 'Not connected'}
                       </span>
                     </p>
-                    <p className="text-[11px] text-[#7b808c] mt-0.5">
+                    <p className="text-[11px] opacity-70 mt-0.5">
                       Encrypted per-user on backend for video inspection and title generation.
                     </p>
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
+                    <LiquidGlassButton
+                      size="sm"
+                      variant="secondary"
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
                       onClick={() => {
-                        onClose();
+                        handleCloseDiscardPreview();
                         onOpenKeyOnboarding(2);
                       }}
-                      className={`px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
-                        isLight
-                          ? 'border-neutral-300 bg-white hover:border-black'
-                          : 'border-[#2c303a] bg-[#171920] hover:border-white'
-                      }`}
                     >
                       {keyStatus.hasGeminiKey ? 'Update' : 'Connect'}
-                    </button>
+                    </LiquidGlassButton>
                     {keyStatus.hasGeminiKey && (
-                      <button
-                        type="button"
+                      <LiquidGlassButton
+                        size="sm"
+                        variant="danger"
+                        isLight={isLight}
+                        liquidGlass={glassEnabled}
                         disabled={clearingTarget === 'gemini'}
                         onClick={() => handleClear('gemini')}
-                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 cursor-pointer"
                         title="Disconnect Gemini key"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      </LiquidGlassButton>
                     )}
                   </div>
                 </div>
 
                 {/* Connected Channels List */}
                 <div className="space-y-2 pt-2">
-                  <p className="text-xs font-semibold text-[#8e929c]">
-                    Saved Channels ({channels.length})
-                  </p>
+                  <p className="text-xs font-bold opacity-80">Saved Channels ({channels.length})</p>
                   {channels.length === 0 ? (
-                    <p className="text-xs text-[#7b808c]">
+                    <p className="text-xs opacity-65">
                       No channels synced yet. Connect Buffer above to sync your channels.
                     </p>
                   ) : (
@@ -642,17 +1109,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {channels.map((ch) => (
                         <div
                           key={ch.id}
-                          className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-3 ${
-                            isLight
-                              ? 'border-neutral-200 bg-neutral-50'
-                              : 'border-[#22242b] bg-[#111318]'
+                          className={`px-3 py-2 rounded-2xl border flex items-center justify-between gap-3 ${
+                            isLight ? 'border-white/75 bg-white/55' : 'border-white/12 bg-white/[0.05]'
                           }`}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <PlatformIcon service={ch.service} size={16} />
                             <div className="min-w-0">
                               <p className="text-xs font-semibold truncate">{ch.name}</p>
-                              <p className="text-[10px] text-[#7b808c] truncate">
+                              <p className="text-[10px] opacity-65 truncate">
                                 {ch.handle || ch.service}
                               </p>
                             </div>
@@ -661,7 +1126,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             type="button"
                             disabled={removingChannelId === ch.id}
                             onClick={() => handleRemoveChannel(ch.id)}
-                            className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                            className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15 cursor-pointer shrink-0"
                             title="Remove channel from studio"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -674,30 +1139,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 {/* Backend Server URL */}
                 <div
-                  className={`p-3.5 rounded-xl border space-y-2 ${
-                    isLight
-                      ? 'border-neutral-200 bg-neutral-50'
-                      : 'border-[#22242b] bg-[#111318]'
+                  className={`p-3.5 rounded-2xl border space-y-2 ${
+                    isLight ? 'border-white/75 bg-white/55' : 'border-white/12 bg-white/[0.05]'
                   }`}
                 >
                   <p className="text-xs font-semibold">Studio Backend Server URL</p>
                   <div className="flex gap-2">
-                    <input
+                    <LiquidGlassInput
                       type="url"
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
                       value={backendUrlInput}
                       onChange={(e) => {
                         setBackendUrlInput(e.target.value);
                         setBackendStatusMsg(null);
                       }}
                       placeholder="https://your-autobuffer-api.onrender.com"
-                      className={`flex-1 px-3 py-1.5 rounded-lg border text-xs ${
-                        isLight
-                          ? 'border-neutral-300 bg-white text-neutral-900'
-                          : 'border-[#2c303a] bg-[#0c0d10] text-white'
-                      }`}
+                      containerClassName="flex-1"
                     />
-                    <button
-                      type="button"
+                    <LiquidGlassButton
+                      size="sm"
+                      variant="primary"
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
                       disabled={isTestingBackend}
                       onClick={async () => {
                         setIsTestingBackend(true);
@@ -710,245 +1174,143 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         );
                         if (res.success) onRuntimeChanged?.();
                       }}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                        isLight ? 'bg-black text-white' : 'bg-white text-black'
-                      }`}
                     >
                       {isTestingBackend ? 'Testing...' : 'Apply'}
-                    </button>
+                    </LiquidGlassButton>
                   </div>
-                  {backendStatusMsg && (
-                    <p className="text-[11px] text-[#9ea3ae]">{backendStatusMsg}</p>
-                  )}
+                  {backendStatusMsg && <p className="text-[11px] opacity-75">{backendStatusMsg}</p>}
                 </div>
               </div>
             )}
 
             {activeTab === 'studio' && (
-              <>
-                <div className="space-y-3">
-                  <h3 className="text-xs font-semibold text-[#8e929c]">Studio Profile</h3>
+              <div className="space-y-4">
+                <h3 className="text-xs font-extrabold opacity-80">Studio Identity</h3>
 
-                  <div className="flex items-center gap-4">
-                    <div
-                      className={`w-12 h-12 rounded-xl font-black flex items-center justify-center text-lg overflow-hidden shrink-0 border ${
-                        isLight
-                          ? 'bg-black text-white border-black/10'
-                          : 'bg-white text-black border-white/20'
-                      }`}
-                    >
-                      {avatarUrl ? (
-                        <img
-                          src={avatarUrl}
-                          alt="Avatar"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <span>{appName.charAt(0) || 'B'}</span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <label
-                        className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
-                          isLight
-                            ? 'border-neutral-300 bg-white text-neutral-900 hover:border-black'
-                            : 'border-[#2a2d36] bg-[#14161d] text-white hover:border-white'
-                        }`}
-                      >
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>Upload Avatar</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={handleFileUpload}
-                        />
-                      </label>
-
-                      {avatarUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setAvatarUrl('')}
-                          className="text-xs text-[#8e929c] hover:underline px-2 py-1 cursor-pointer"
-                        >
-                          Reset
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                    <div className="space-y-1">
-                      <label className="block text-[11px] font-medium text-[#8e929c]">
-                        Studio Name
-                      </label>
-                      <input
-                        type="text"
-                        value={appName}
-                        onChange={(e) => setAppName(e.target.value)}
-                        className={`w-full px-3 py-2 rounded-xl border text-xs font-semibold focus:outline-none transition ${
-                          isLight
-                            ? 'border-neutral-300 bg-white text-neutral-900 focus:border-black'
-                            : 'border-[#2a2d36] bg-[#121419] text-white focus:border-white'
-                        }`}
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="block text-[11px] font-medium text-[#8e929c]">
-                        Subtitle
-                      </label>
-                      <input
-                        type="text"
-                        value={appSubtitle}
-                        onChange={(e) => setAppSubtitle(e.target.value)}
-                        className={`w-full px-3 py-2 rounded-xl border text-xs font-medium focus:outline-none transition ${
-                          isLight
-                            ? 'border-neutral-300 bg-white text-neutral-900 focus:border-black'
-                            : 'border-[#2a2d36] bg-[#121419] text-white focus:border-white'
-                        }`}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Appearance */}
-                <div
-                  className={`space-y-3 pt-4 border-t ${
-                    isLight ? 'border-neutral-200' : 'border-[#1c1e24]'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[#8e929c]">
-                    <Palette className="w-3.5 h-3.5" />
-                    <span>Appearance</span>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2.5">
-                    {(
-                      [
-                        ['black', 'Minimal Black', 'bg-black border-white/20', 'bg-white'],
-                        ['charcoal', 'Midnight', 'bg-[#14171f] border-[#2a2d36]', 'bg-[#9ea3ae]'],
-                        ['light', 'Light Monochrome', 'bg-white border-neutral-300', 'bg-black'],
-                      ] as const
-                    ).map(([id, label, previewCls, dotCls]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setTheme(id)}
-                        className={`p-3 rounded-xl border text-left transition cursor-pointer relative ${
-                          theme === id
-                            ? isLight
-                              ? 'border-black ring-1 ring-black'
-                              : 'border-white bg-[#101217]'
-                            : isLight
-                            ? 'border-neutral-200 hover:border-neutral-400'
-                            : 'border-[#22242b] bg-[#0d0e12] hover:border-neutral-500'
-                        }`}
-                      >
-                        <div
-                          className={`w-full h-7 rounded-md border mb-2 flex items-center px-2 ${previewCls}`}
-                        >
-                          <span className={`w-1.5 h-1.5 rounded-full ${dotCls}`} />
-                        </div>
-                        <p className="text-xs font-bold leading-tight">{label}</p>
-                        {theme === id && <Check className="w-3.5 h-3.5 absolute top-2.5 right-2.5" />}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Opt-In Liquid Glass Toggle */}
+                <div className="flex items-center gap-4">
                   <div
-                    className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${
+                    className={`w-12 h-12 rounded-2xl font-black flex items-center justify-center text-lg overflow-hidden shrink-0 border ${
                       isLight
-                        ? 'border-neutral-200 bg-neutral-50'
-                        : 'border-[#22242b] bg-[#111318]'
+                        ? 'bg-slate-900 text-white border-black/10'
+                        : 'bg-white text-slate-950 border-white/20'
                     }`}
                   >
-                    <div className="space-y-0.5">
-                      <p className="text-xs font-semibold flex items-center gap-1.5">
-                        <Sparkles className="w-3.5 h-3.5 opacity-75" />
-                        <span>Liquid Glass</span>
-                      </p>
-                      <p className="text-[11px] text-[#7b808c]">
-                        Optional translucent refractive surface for dialogs and overlays.
-                      </p>
-                    </div>
+                    {avatarUrl ? (
+                      <img src={avatarUrl} alt="Avatar" className="w-full h-full object-cover" />
+                    ) : (
+                      <span>{appName.charAt(0) || 'B'}</span>
+                    )}
+                  </div>
 
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={liquidGlass}
-                      onClick={() => setLiquidGlass((v) => !v)}
-                      className={`w-10 h-6 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 ${
-                        liquidGlass
-                          ? isLight
-                            ? 'bg-black'
-                            : 'bg-white'
-                          : isLight
-                          ? 'bg-neutral-300'
-                          : 'bg-[#2a2d36]'
-                      }`}
-                    >
-                      <span
-                        className={`block w-5 h-5 rounded-full transition-transform ${
-                          liquidGlass
-                            ? isLight
-                              ? 'translate-x-4 bg-white'
-                              : 'translate-x-4 bg-black'
-                            : 'translate-x-0 bg-white'
-                        }`}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <label className="px-3 py-1.5 rounded-xl border border-white/25 bg-white/10 hover:bg-white/20 text-xs font-semibold transition cursor-pointer flex items-center gap-1.5">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Upload Avatar</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={handleFileUpload}
                       />
-                    </button>
+                    </label>
+
+                    {avatarUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setAvatarUrl('')}
+                        className="text-xs opacity-75 hover:underline px-2 py-1 cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    )}
                   </div>
                 </div>
-              </>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-medium opacity-75">
+                      Studio Name
+                    </label>
+                    <LiquidGlassInput
+                      type="text"
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
+                      value={appName}
+                      onChange={(e) => setAppName(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-medium opacity-75">
+                      Subtitle
+                    </label>
+                    <LiquidGlassInput
+                      type="text"
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
+                      value={appSubtitle}
+                      onChange={(e) => setAppSubtitle(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
             )}
           </div>
 
           {/* Footer */}
           <div
             className={`px-6 py-4 border-t flex items-center justify-between gap-3 ${
-              isLight ? 'border-neutral-200' : 'border-[#1c1e24]'
+              isLight ? 'border-slate-900/10' : 'border-white/10'
             }`}
           >
-            <button
-              type="button"
+            <LiquidGlassButton
+              variant="danger"
+              size="sm"
+              isLight={isLight}
+              liquidGlass={glassEnabled}
+              icon={<LogOut className="w-3.5 h-3.5" />}
               onClick={async () => {
-                onClose();
+                handleCloseDiscardPreview();
                 await onLogout();
               }}
-              className="px-3 py-2 text-xs font-semibold text-rose-400 hover:text-rose-300 flex items-center gap-1.5 cursor-pointer"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Log Out</span>
-            </button>
+              Log Out
+            </LiquidGlassButton>
 
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className={`px-4 py-2 text-xs font-semibold cursor-pointer ${
-                  isLight
-                    ? 'text-neutral-600 hover:text-black'
-                    : 'text-[#9ea3ae] hover:text-white'
-                }`}
+              <LiquidGlassButton
+                variant="ghost"
+                size="sm"
+                isLight={isLight}
+                liquidGlass={glassEnabled}
+                onClick={handleCloseDiscardPreview}
               >
                 Close
-              </button>
+              </LiquidGlassButton>
+
+              {activeTab === 'appearance' && (
+                <LiquidGlassButton
+                  variant="primary"
+                  size="md"
+                  isLight={isLight}
+                  liquidGlass={glassEnabled}
+                  disabled={savingAppearance}
+                  onClick={handleSaveAppearance}
+                >
+                  {savingAppearance ? 'Saving...' : 'Save Appearance'}
+                </LiquidGlassButton>
+              )}
 
               {activeTab === 'studio' && (
-                <button
-                  type="button"
+                <LiquidGlassButton
+                  variant="primary"
+                  size="md"
+                  isLight={isLight}
+                  liquidGlass={glassEnabled}
                   onClick={handleSaveStudio}
-                  className={`px-5 py-2 rounded-xl text-xs font-bold transition cursor-pointer active:scale-[0.98] ${
-                    isLight
-                      ? 'bg-black text-white hover:bg-neutral-800'
-                      : 'bg-white text-black hover:bg-neutral-200'
-                  }`}
                 >
                   Save Studio Settings
-                </button>
+                </LiquidGlassButton>
               )}
             </div>
           </div>

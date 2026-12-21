@@ -15,6 +15,7 @@ import {
 } from './server/cookies.js';
 import {
   fetchBufferBootstrap,
+  fetchBufferMonthlyHistory,
   invalidateBufferSessionCache,
   createBufferGraphQLPosts,
   deleteBufferGraphQLPost,
@@ -34,10 +35,13 @@ import {
 } from './server/geminiService.js';
 import {
   getUserCredentials,
+  getUserScheduledPosts,
+  importHistoricalBufferPosts,
   initDatabase,
   replaceUserChannels,
   setUserBufferToken,
   setUserGeminiKey,
+  updateUserOnboarding,
 } from './server/db.js';
 import { attachAuthContext, registerAuthRoutes, requireAuth } from './server/authRoutes.js';
 import { registerAdminRoutes } from './server/adminRoutes.js';
@@ -144,8 +148,9 @@ app.use('/api', (req, res, next) => {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Credentials', 'true');
-      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type,X-Requested-With');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type,X-Requested-With,If-None-Match');
+      res.setHeader('Access-Control-Expose-Headers', 'ETag,X-Wallpaper-Version');
     }
   }
   if (req.method === 'OPTIONS') {
@@ -228,6 +233,9 @@ app.post('/api/keys/buffer', requireAuth, async (req, res) => {
     const bootstrap = await fetchBufferBootstrap(cleanedToken, { forceRefresh: true });
     await setUserBufferToken(req.authUser!.id, cleanedToken);
     await replaceUserChannels(req.authUser!.id, bootstrap.channels);
+    if (!req.authUser!.onboardingCompleted && req.authUser!.onboardingStep < 6) {
+      await updateUserOnboarding(req.authUser!.id, { onboardingStep: 6, advanceOnly: true });
+    }
     return res.json({
       success: true,
       organizations: bootstrap.organizations,
@@ -262,6 +270,9 @@ app.post('/api/keys/gemini', requireAuth, async (req, res) => {
   try {
     const verified = await validateGeminiApiKey(rawKey);
     await setUserGeminiKey(req.authUser!.id, rawKey);
+    if (!req.authUser!.onboardingCompleted && req.authUser!.onboardingStep < 7) {
+      await updateUserOnboarding(req.authUser!.id, { onboardingStep: 7, advanceOnly: true });
+    }
     return res.json({ success: true, model: verified.model });
   } catch (err: any) {
     const status = err instanceof GeminiServiceError ? err.httpStatus : 401;
@@ -453,6 +464,57 @@ app.get('/api/buffer/analytics', requireAuth, async (req, res) => {
       metrics: [],
       posts: [],
       error: redactSecrets(err?.message || 'Failed to fetch Buffer analytics.', [token]),
+      rateLimit: getStoredRateLimit(token),
+    });
+  }
+});
+
+// Idempotent current-month Buffer history import (uses sentAt ONLY)
+app.post('/api/buffer/import-history', requireAuth, async (req, res) => {
+  const { bufferToken: token } = await getUserCredentials(req.authUser!.id);
+  if (!token) {
+    return res.status(401).json({
+      success: false,
+      error: 'Buffer API key is not connected.',
+    });
+  }
+
+  const timeZone = typeof req.body?.timeZone === 'string' ? req.body.timeZone.trim() : undefined;
+
+  try {
+    const bootstrap = await fetchBufferBootstrap(token);
+    await replaceUserChannels(req.authUser!.id, bootstrap.channels);
+
+    const history = await fetchBufferMonthlyHistory(token, {
+      organizations: bootstrap.organizations,
+      channels: bootstrap.channels,
+      timeZone,
+    });
+
+    const dbSummary = await importHistoricalBufferPosts(req.authUser!.id, history.candidates);
+    const updatedPosts = await getUserScheduledPosts(req.authUser!.id);
+
+    return res.json({
+      success: true,
+      importedCount: dbSummary.importedCount,
+      skippedCount: dbSummary.skippedCount,
+      totalFoundInMonth: history.candidates.length,
+      pagesFetched: history.pagesFetched,
+      missingSentAtCount: history.missingSentAtCount,
+      partial: history.partial,
+      retryAfterSeconds: history.retryAfterSeconds,
+      channelWarnings: history.channelWarnings,
+      monthLabel: history.monthLabel,
+      resolvedTimeZone: history.resolvedTimeZone,
+      rateLimit: history.rateLimit,
+      posts: updatedPosts,
+    });
+  } catch (err: any) {
+    const status = err?.statusCode === 429 ? 429 : err?.statusCode === 401 ? 401 : 400;
+    return res.status(status).json({
+      success: false,
+      error: redactSecrets(err?.message || 'Could not import historical Buffer posts.', [token]),
+      retryAfterSeconds: err?.retryAfterSeconds,
       rateLimit: getStoredRateLimit(token),
     });
   }

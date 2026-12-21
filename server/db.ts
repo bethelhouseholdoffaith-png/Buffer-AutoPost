@@ -12,14 +12,50 @@ import {
 
 export type UserRole = 'user' | 'admin';
 export type UserStatus = 'active' | 'suspended';
+export type AppearancePresetId = 'apple-liquid-glass' | 'monochrome' | 'balanced' | 'custom';
+export type WallpaperFit = 'cover' | 'contain' | 'fill';
+export type BuiltinWallpaperId = 'mountain-twilight' | 'architectural-glass' | 'ocean-aurora' | 'desert-dusk';
+
+export interface WallpaperConfig {
+  sourceType: 'builtin' | 'custom';
+  builtinId: BuiltinWallpaperId;
+  fit: WallpaperFit;
+  positionX: number;
+  positionY: number;
+  scale: number;
+  brightness: number;
+  overlayDarkness: number;
+  customVersion: string | null;
+  customMimeType: string | null;
+  customSizeBytes: number | null;
+}
+
+export interface AppearanceConfig {
+  preset: AppearancePresetId;
+  enableLiquidGlass: boolean;
+  appearanceMode: 'dark' | 'light' | 'black';
+  reduceMotion: boolean;
+  glassIntensity: number;
+  blur: number;
+  transparency: number;
+  saturation: number;
+  refractionIntensity: number;
+  borderIntensity: number;
+  cornerRoundness: number;
+  animationIntensity: number;
+  wallpaper: WallpaperConfig;
+}
 
 export interface DbUser {
   id: string;
   email: string;
   displayName: string;
+  companyName: string;
   role: UserRole;
   status: UserStatus;
   hasSeenWelcome: boolean;
+  onboardingCompleted: boolean;
+  onboardingStep: number;
   createdAt: number;
   updatedAt: number;
   lastLoginAt: number | null;
@@ -32,6 +68,7 @@ export interface DbPreferences {
   theme: 'black' | 'charcoal' | 'light';
   liquidGlass: boolean;
   sidebarCollapsed: boolean;
+  appearance: AppearanceConfig;
 }
 
 export interface DbSessionInfo {
@@ -47,6 +84,10 @@ export interface DbSessionInfo {
 export interface DbScheduledPost {
   id: string;
   bufferPostIds?: Record<string, string>;
+  bufferPostId?: string;
+  isImported?: boolean;
+  importedAt?: number;
+  publishedAt?: number;
   channelId: string;
   channelName: string;
   service: string;
@@ -63,14 +104,137 @@ export interface DbScheduledPost {
   updatedAt?: number;
 }
 
+export const DEFAULT_APPEARANCE: AppearanceConfig = {
+  preset: 'apple-liquid-glass',
+  enableLiquidGlass: true,
+  appearanceMode: 'dark',
+  reduceMotion: false,
+  glassIntensity: 78,
+  blur: 24,
+  transparency: 72,
+  saturation: 165,
+  refractionIntensity: 55,
+  borderIntensity: 68,
+  cornerRoundness: 22,
+  animationIntensity: 85,
+  wallpaper: {
+    sourceType: 'builtin',
+    builtinId: 'mountain-twilight',
+    fit: 'cover',
+    positionX: 50,
+    positionY: 50,
+    scale: 100,
+    brightness: 92,
+    overlayDarkness: 38,
+    customVersion: null,
+    customMimeType: null,
+    customSizeBytes: null,
+  },
+};
+
 const DEFAULT_PREFS: DbPreferences = {
   appName: 'AutoBuffer',
   appSubtitle: 'Video Schedule Studio',
   avatarUrl: '',
   theme: 'black',
-  liquidGlass: false,
+  liquidGlass: true,
   sidebarCollapsed: false,
+  appearance: DEFAULT_APPEARANCE,
 };
+
+function clampInt(val: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+export function sanitizeAppearanceConfig(
+  raw: any,
+  fallback: AppearanceConfig = DEFAULT_APPEARANCE
+): AppearanceConfig {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const wpSrc = src.wallpaper && typeof src.wallpaper === 'object' ? src.wallpaper : {};
+
+  const preset: AppearancePresetId =
+    src.preset === 'monochrome' ||
+    src.preset === 'balanced' ||
+    src.preset === 'apple-liquid-glass' ||
+    src.preset === 'custom'
+      ? src.preset
+      : fallback.preset;
+
+  const appearanceMode: 'dark' | 'light' | 'black' =
+    src.appearanceMode === 'light' || src.appearanceMode === 'black' || src.appearanceMode === 'dark'
+      ? src.appearanceMode
+      : fallback.appearanceMode;
+
+  const builtinId: BuiltinWallpaperId =
+    wpSrc.builtinId === 'mountain-twilight' ||
+    wpSrc.builtinId === 'architectural-glass' ||
+    wpSrc.builtinId === 'ocean-aurora' ||
+    wpSrc.builtinId === 'desert-dusk'
+      ? wpSrc.builtinId
+      : fallback.wallpaper.builtinId;
+
+  const fit: WallpaperFit =
+    wpSrc.fit === 'cover' || wpSrc.fit === 'contain' || wpSrc.fit === 'fill'
+      ? wpSrc.fit
+      : fallback.wallpaper.fit;
+
+  const sourceType: 'builtin' | 'custom' =
+    wpSrc.sourceType === 'custom' && wpSrc.customVersion
+      ? 'custom'
+      : wpSrc.sourceType === 'builtin'
+      ? 'builtin'
+      : fallback.wallpaper.sourceType;
+
+  return {
+    preset,
+    enableLiquidGlass:
+      typeof src.enableLiquidGlass === 'boolean'
+        ? src.enableLiquidGlass
+        : fallback.enableLiquidGlass,
+    appearanceMode,
+    reduceMotion:
+      typeof src.reduceMotion === 'boolean' ? src.reduceMotion : fallback.reduceMotion,
+    glassIntensity: clampInt(src.glassIntensity, 0, 100, fallback.glassIntensity),
+    blur: clampInt(src.blur, 0, 40, fallback.blur),
+    transparency: clampInt(src.transparency, 0, 100, fallback.transparency),
+    saturation: clampInt(src.saturation, 100, 200, fallback.saturation),
+    refractionIntensity: clampInt(src.refractionIntensity, 0, 100, fallback.refractionIntensity),
+    borderIntensity: clampInt(src.borderIntensity, 0, 100, fallback.borderIntensity),
+    cornerRoundness: clampInt(src.cornerRoundness, 0, 32, fallback.cornerRoundness),
+    animationIntensity: clampInt(src.animationIntensity, 0, 100, fallback.animationIntensity),
+    wallpaper: {
+      sourceType,
+      builtinId,
+      fit,
+      positionX: clampInt(wpSrc.positionX, 0, 100, fallback.wallpaper.positionX),
+      positionY: clampInt(wpSrc.positionY, 0, 100, fallback.wallpaper.positionY),
+      scale: clampInt(wpSrc.scale, 80, 200, fallback.wallpaper.scale),
+      brightness: clampInt(wpSrc.brightness, 30, 140, fallback.wallpaper.brightness),
+      overlayDarkness: clampInt(wpSrc.overlayDarkness, 0, 85, fallback.wallpaper.overlayDarkness),
+      customVersion:
+        wpSrc.customVersion === null
+          ? null
+          : typeof wpSrc.customVersion === 'string' && wpSrc.customVersion.trim()
+          ? wpSrc.customVersion.trim().slice(0, 128)
+          : fallback.wallpaper.customVersion,
+      customMimeType:
+        wpSrc.customMimeType === null
+          ? null
+          : typeof wpSrc.customMimeType === 'string' && wpSrc.customMimeType.trim()
+          ? wpSrc.customMimeType.trim().slice(0, 64)
+          : fallback.wallpaper.customMimeType,
+      customSizeBytes:
+        wpSrc.customSizeBytes === null
+          ? null
+          : Number.isFinite(Number(wpSrc.customSizeBytes))
+          ? Math.max(0, Math.round(Number(wpSrc.customSizeBytes)))
+          : fallback.wallpaper.customSizeBytes,
+    },
+  };
+}
 
 let dbClient: Client | null = null;
 let initPromise: Promise<void> | null = null;
@@ -202,17 +366,81 @@ export async function initDatabase(): Promise<void> {
       );
 
       CREATE INDEX IF NOT EXISTS idx_audit_created ON admin_audit_logs(created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        id TEXT PRIMARY KEY,
+        applied_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS user_wallpapers (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        mime_type TEXT NOT NULL,
+        data_blob BLOB NOT NULL,
+        sha256 TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
     `);
 
+    const additiveAlters = [
+      `ALTER TABLE users ADD COLUMN onboarding_completed INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE users ADD COLUMN onboarding_step INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE users ADD COLUMN company_name TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE user_preferences ADD COLUMN appearance_json TEXT`,
+      `ALTER TABLE scheduled_posts ADD COLUMN status TEXT DEFAULT 'scheduled'`,
+      `ALTER TABLE scheduled_posts ADD COLUMN media_type TEXT DEFAULT 'video'`,
+      `ALTER TABLE scheduled_posts ADD COLUMN caption TEXT`,
+      `ALTER TABLE scheduled_posts ADD COLUMN buffer_post_id TEXT`,
+      `ALTER TABLE scheduled_posts ADD COLUMN is_imported INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE scheduled_posts ADD COLUMN imported_at INTEGER`,
+      `ALTER TABLE scheduled_posts ADD COLUMN published_at INTEGER`,
+    ];
+
+    for (const stmt of additiveAlters) {
+      try {
+        await db.execute(stmt);
+      } catch {
+        // Column already exists
+      }
+    }
+
     try {
-      await db.execute(`ALTER TABLE scheduled_posts ADD COLUMN status TEXT DEFAULT 'scheduled'`);
-    } catch {}
-    try {
-      await db.execute(`ALTER TABLE scheduled_posts ADD COLUMN media_type TEXT DEFAULT 'video'`);
-    } catch {}
-    try {
-      await db.execute(`ALTER TABLE scheduled_posts ADD COLUMN caption TEXT`);
-    } catch {}
+      await db.execute(
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_user_channel_buffer_id
+         ON scheduled_posts(user_id, channel_id, buffer_post_id)
+         WHERE buffer_post_id IS NOT NULL`
+      );
+    } catch {
+      // Index exists
+    }
+
+    // One-time non-hardcoded migration protecting ALL pre-existing user accounts
+    const migRes = await db.execute({
+      sql: `SELECT 1 FROM schema_migrations WHERE id = ? LIMIT 1`,
+      args: ['2026_12_liquid_glass_onboarding_v1'],
+    });
+    if (migRes.rows.length === 0) {
+      const migrationNow = Date.now();
+      await db.execute({
+        sql: `UPDATE users
+              SET onboarding_completed = 1, onboarding_step = 7, updated_at = COALESCE(updated_at, ?)
+              WHERE onboarding_completed = 0`,
+        args: [migrationNow],
+      });
+      await db.execute({
+        sql: `UPDATE users
+              SET company_name = COALESCE(
+                (SELECT app_name FROM user_preferences up WHERE up.user_id = users.id AND up.app_name != 'AutoBuffer'),
+                company_name
+              )
+              WHERE (company_name IS NULL OR company_name = '')`,
+        args: [],
+      });
+      await db.execute({
+        sql: `INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)`,
+        args: ['2026_12_liquid_glass_onboarding_v1', migrationNow],
+      });
+    }
 
     await bootstrapAdminFromEnv();
   })();
@@ -253,8 +481,8 @@ async function bootstrapAdminFromEnv(): Promise<void> {
   const userId = crypto.randomUUID();
   const displayName = email.split('@')[0] || 'Administrator';
   await db.execute({
-    sql: `INSERT INTO users (id, email, display_name, password_hash, role, status, has_seen_welcome, created_at, updated_at)
-          VALUES (?, ?, ?, ?, 'admin', 'active', 0, ?, ?)`,
+    sql: `INSERT INTO users (id, email, display_name, company_name, password_hash, role, status, has_seen_welcome, onboarding_completed, onboarding_step, created_at, updated_at)
+          VALUES (?, ?, ?, 'AutoBuffer', ?, 'admin', 'active', 0, 1, 7, ?, ?)`,
     args: [userId, email, displayName, hashPassword(password), now, now],
   });
 
@@ -274,30 +502,44 @@ function mapUserRow(row: any): DbUser {
     id: String(row.id),
     email: String(row.email),
     displayName: String(row.display_name),
+    companyName: String(row.company_name || ''),
     role: row.role === 'admin' ? 'admin' : 'user',
     status: row.status === 'suspended' ? 'suspended' : 'active',
     hasSeenWelcome: Boolean(row.has_seen_welcome),
+    onboardingCompleted:
+      row.onboarding_completed !== undefined ? Boolean(row.onboarding_completed) : true,
+    onboardingStep: clampInt(row.onboarding_step, 1, 7, 7),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
     lastLoginAt: row.last_login_at != null ? Number(row.last_login_at) : null,
   };
 }
 
-export async function ensureUserDefaults(userId: string): Promise<void> {
+export async function ensureUserDefaults(
+  userId: string,
+  options?: { appName?: string; appearance?: AppearanceConfig; theme?: 'black' | 'charcoal' | 'light'; liquidGlass?: boolean }
+): Promise<void> {
   const db = getDb();
   const now = Date.now();
+  const appName = (options?.appName || '').trim() || DEFAULT_PREFS.appName;
+  const appearance = sanitizeAppearanceConfig(options?.appearance || DEFAULT_APPEARANCE);
+  const theme = options?.theme || (appearance.appearanceMode === 'light' ? 'light' : 'black');
+  const liquidGlass =
+    options?.liquidGlass !== undefined ? options.liquidGlass : appearance.enableLiquidGlass;
+
   await db.execute({
     sql: `INSERT OR IGNORE INTO user_preferences
-          (user_id, app_name, app_subtitle, avatar_url, theme, liquid_glass, sidebar_collapsed, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          (user_id, app_name, app_subtitle, avatar_url, theme, liquid_glass, sidebar_collapsed, appearance_json, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       userId,
-      DEFAULT_PREFS.appName,
+      appName,
       DEFAULT_PREFS.appSubtitle,
       DEFAULT_PREFS.avatarUrl,
-      DEFAULT_PREFS.theme,
+      theme,
+      liquidGlass ? 1 : 0,
       0,
-      0,
+      JSON.stringify(appearance),
       now,
     ],
   });
@@ -321,8 +563,11 @@ export async function countAdmins(): Promise<number> {
 export async function createUser(params: {
   email: string;
   displayName: string;
+  companyName?: string;
   password: string;
   role?: UserRole;
+  onboardingCompleted?: boolean;
+  onboardingStep?: number;
 }): Promise<DbUser> {
   await initDatabase();
   const db = getDb();
@@ -330,23 +575,34 @@ export async function createUser(params: {
   const id = crypto.randomUUID();
   const normalizedEmail = params.email.trim().toLowerCase();
   const role: UserRole = params.role === 'admin' ? 'admin' : 'user';
+  const companyName = (params.companyName || '').trim().slice(0, 80);
+  const onboardingCompleted = params.onboardingCompleted === true ? 1 : 0;
+  const onboardingStep = clampInt(params.onboardingStep, 1, 7, onboardingCompleted ? 7 : 5);
 
   await db.execute({
-    sql: `INSERT INTO users (id, email, display_name, password_hash, role, status, has_seen_welcome, created_at, updated_at, last_login_at)
-          VALUES (?, ?, ?, ?, ?, 'active', 0, ?, ?, ?)`,
+    sql: `INSERT INTO users (id, email, display_name, company_name, password_hash, role, status, has_seen_welcome, onboarding_completed, onboarding_step, created_at, updated_at, last_login_at)
+          VALUES (?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, ?, ?, ?)`,
     args: [
       id,
       normalizedEmail,
       params.displayName.trim(),
+      companyName,
       hashPassword(params.password),
       role,
+      onboardingCompleted,
+      onboardingStep,
       now,
       now,
       now,
     ],
   });
 
-  await ensureUserDefaults(id);
+  await ensureUserDefaults(id, {
+    appName: companyName || DEFAULT_PREFS.appName,
+    appearance: DEFAULT_APPEARANCE,
+    theme: 'black',
+    liquidGlass: true,
+  });
 
   const created = await getUserById(id);
   if (!created) throw new Error('Failed to create user.');
@@ -405,6 +661,57 @@ export async function markWelcomeSeen(userId: string): Promise<void> {
     sql: `UPDATE users SET has_seen_welcome = 1, updated_at = ? WHERE id = ?`,
     args: [Date.now(), userId],
   });
+}
+
+export async function updateUserOnboarding(
+  userId: string,
+  updates: {
+    onboardingStep?: number;
+    onboardingCompleted?: boolean;
+    companyName?: string;
+    advanceOnly?: boolean;
+  }
+): Promise<DbUser> {
+  await initDatabase();
+  const db = getDb();
+  const existing = await getUserById(userId);
+  if (!existing) throw new Error('User not found.');
+
+  let nextStep = existing.onboardingStep;
+  if (updates.onboardingStep !== undefined) {
+    const requestedStep = clampInt(updates.onboardingStep, 1, 7, existing.onboardingStep);
+    nextStep = updates.advanceOnly
+      ? Math.max(existing.onboardingStep, requestedStep)
+      : requestedStep;
+  }
+  const nextCompleted =
+    updates.onboardingCompleted !== undefined
+      ? updates.onboardingCompleted
+      : existing.onboardingCompleted;
+
+  const nextCompany =
+    updates.companyName !== undefined
+      ? updates.companyName.trim().slice(0, 80)
+      : existing.companyName;
+
+  const now = Date.now();
+  await db.execute({
+    sql: `UPDATE users
+          SET onboarding_step = ?, onboarding_completed = ?, company_name = ?,
+              has_seen_welcome = CASE WHEN ? = 1 THEN 1 ELSE has_seen_welcome END,
+              updated_at = ?
+          WHERE id = ?`,
+    args: [nextStep, nextCompleted ? 1 : 0, nextCompany, nextCompleted ? 1 : 0, now, userId],
+  });
+
+  if (updates.companyName !== undefined && nextCompany) {
+    await db.execute({
+      sql: `UPDATE user_preferences SET app_name = ?, updated_at = ? WHERE user_id = ?`,
+      args: [nextCompany, now, userId],
+    });
+  }
+
+  return (await getUserById(userId))!;
 }
 
 export async function updateLastLogin(userId: string): Promise<void> {
@@ -681,6 +988,22 @@ export async function setUserGeminiKey(userId: string, apiKey: string | null): P
 // User Preferences, Channels & Scheduled Posts
 // ==========================================
 
+function buildLegacyDerivedAppearance(
+  theme: 'black' | 'charcoal' | 'light',
+  liquidGlass: boolean
+): AppearanceConfig {
+  return sanitizeAppearanceConfig({
+    ...DEFAULT_APPEARANCE,
+    preset: liquidGlass ? 'apple-liquid-glass' : 'monochrome',
+    enableLiquidGlass: liquidGlass,
+    appearanceMode: theme === 'light' ? 'light' : theme === 'charcoal' ? 'dark' : 'black',
+    blur: liquidGlass ? 24 : 0,
+    transparency: liquidGlass ? 72 : 10,
+    refractionIntensity: liquidGlass ? 55 : 0,
+    borderIntensity: liquidGlass ? 68 : 28,
+  });
+}
+
 export async function getUserPreferences(userId: string): Promise<DbPreferences> {
   await initDatabase();
   await ensureUserDefaults(userId);
@@ -691,17 +1014,31 @@ export async function getUserPreferences(userId: string): Promise<DbPreferences>
   });
   if (res.rows.length === 0) return DEFAULT_PREFS;
   const row = res.rows[0];
-  const theme =
+  const theme: 'black' | 'charcoal' | 'light' =
     row.theme === 'light' || row.theme === 'charcoal' || row.theme === 'black'
       ? row.theme
       : 'black';
+  const liquidGlass = Boolean(row.liquid_glass);
+
+  let appearance: AppearanceConfig;
+  if (row.appearance_json) {
+    try {
+      appearance = sanitizeAppearanceConfig(JSON.parse(String(row.appearance_json)));
+    } catch {
+      appearance = buildLegacyDerivedAppearance(theme, liquidGlass);
+    }
+  } else {
+    appearance = buildLegacyDerivedAppearance(theme, liquidGlass);
+  }
+
   return {
     appName: String(row.app_name || DEFAULT_PREFS.appName),
     appSubtitle: String(row.app_subtitle || DEFAULT_PREFS.appSubtitle),
     avatarUrl: String(row.avatar_url || ''),
     theme,
-    liquidGlass: Boolean(row.liquid_glass),
+    liquidGlass: appearance.enableLiquidGlass,
     sidebarCollapsed: Boolean(row.sidebar_collapsed),
+    appearance,
   };
 }
 
@@ -710,26 +1047,54 @@ export async function saveUserPreferences(
   prefs: Partial<DbPreferences>
 ): Promise<DbPreferences> {
   const current = await getUserPreferences(userId);
+  const nextAppearance = prefs.appearance
+    ? sanitizeAppearanceConfig(
+        {
+          ...current.appearance,
+          ...prefs.appearance,
+          wallpaper: {
+            ...current.appearance.wallpaper,
+            ...(prefs.appearance.wallpaper || {}),
+          },
+        },
+        current.appearance
+      )
+    : sanitizeAppearanceConfig({
+        ...current.appearance,
+        ...(prefs.theme !== undefined
+          ? { appearanceMode: prefs.theme === 'light' ? 'light' : prefs.theme === 'charcoal' ? 'dark' : 'black' }
+          : {}),
+        ...(prefs.liquidGlass !== undefined ? { enableLiquidGlass: Boolean(prefs.liquidGlass) } : {}),
+      });
+
+  const nextTheme: 'black' | 'charcoal' | 'light' =
+    prefs.appearance?.appearanceMode !== undefined
+      ? nextAppearance.appearanceMode === 'light'
+        ? 'light'
+        : nextAppearance.appearanceMode === 'dark'
+        ? 'charcoal'
+        : 'black'
+      : prefs.theme === 'light' || prefs.theme === 'charcoal' || prefs.theme === 'black'
+      ? prefs.theme
+      : current.theme;
+
   const next: DbPreferences = {
-    appName: (prefs.appName ?? current.appName).trim() || DEFAULT_PREFS.appName,
-    appSubtitle: (prefs.appSubtitle ?? current.appSubtitle).trim() || DEFAULT_PREFS.appSubtitle,
+    appName: (prefs.appName ?? current.appName).trim().slice(0, 80) || DEFAULT_PREFS.appName,
+    appSubtitle: (prefs.appSubtitle ?? current.appSubtitle).trim().slice(0, 100) || DEFAULT_PREFS.appSubtitle,
     avatarUrl: prefs.avatarUrl !== undefined ? String(prefs.avatarUrl) : current.avatarUrl,
-    theme:
-      prefs.theme === 'light' || prefs.theme === 'charcoal' || prefs.theme === 'black'
-        ? prefs.theme
-        : current.theme,
-    liquidGlass:
-      prefs.liquidGlass !== undefined ? Boolean(prefs.liquidGlass) : current.liquidGlass,
+    theme: nextTheme,
+    liquidGlass: nextAppearance.enableLiquidGlass,
     sidebarCollapsed:
       prefs.sidebarCollapsed !== undefined
         ? Boolean(prefs.sidebarCollapsed)
         : current.sidebarCollapsed,
+    appearance: nextAppearance,
   };
 
   const db = getDb();
   await db.execute({
     sql: `UPDATE user_preferences
-          SET app_name = ?, app_subtitle = ?, avatar_url = ?, theme = ?, liquid_glass = ?, sidebar_collapsed = ?, updated_at = ?
+          SET app_name = ?, app_subtitle = ?, avatar_url = ?, theme = ?, liquid_glass = ?, sidebar_collapsed = ?, appearance_json = ?, updated_at = ?
           WHERE user_id = ?`,
     args: [
       next.appName,
@@ -738,12 +1103,119 @@ export async function saveUserPreferences(
       next.theme,
       next.liquidGlass ? 1 : 0,
       next.sidebarCollapsed ? 1 : 0,
+      JSON.stringify(next.appearance),
       Date.now(),
       userId,
     ],
   });
 
   return next;
+}
+
+export interface DbWallpaperRecord {
+  userId: string;
+  mimeType: string;
+  data: Uint8Array;
+  sha256: string;
+  sizeBytes: number;
+  updatedAt: number;
+}
+
+export async function saveUserWallpaper(
+  userId: string,
+  params: { mimeType: string; data: Uint8Array; sha256: string }
+): Promise<{ sha256: string; mimeType: string; sizeBytes: number; updatedAt: number; preferences: DbPreferences }> {
+  await initDatabase();
+  const db = getDb();
+  const now = Date.now();
+  const sizeBytes = params.data.byteLength;
+
+  await db.execute({
+    sql: `INSERT INTO user_wallpapers (user_id, mime_type, data_blob, sha256, size_bytes, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(user_id) DO UPDATE SET
+            mime_type = excluded.mime_type,
+            data_blob = excluded.data_blob,
+            sha256 = excluded.sha256,
+            size_bytes = excluded.size_bytes,
+            updated_at = excluded.updated_at`,
+    args: [userId, params.mimeType, params.data, params.sha256, sizeBytes, now],
+  });
+
+  const currentPrefs = await getUserPreferences(userId);
+  const updatedPrefs = await saveUserPreferences(userId, {
+    appearance: {
+      ...currentPrefs.appearance,
+      wallpaper: {
+        ...currentPrefs.appearance.wallpaper,
+        sourceType: 'custom',
+        customVersion: params.sha256,
+        customMimeType: params.mimeType,
+        customSizeBytes: sizeBytes,
+      },
+    },
+  });
+
+  return {
+    sha256: params.sha256,
+    mimeType: params.mimeType,
+    sizeBytes,
+    updatedAt: now,
+    preferences: updatedPrefs,
+  };
+}
+
+export async function getUserWallpaper(userId: string): Promise<DbWallpaperRecord | null> {
+  await initDatabase();
+  const db = getDb();
+  const res = await db.execute({
+    sql: `SELECT user_id, mime_type, data_blob, sha256, size_bytes, updated_at
+          FROM user_wallpapers WHERE user_id = ? LIMIT 1`,
+    args: [userId],
+  });
+  if (res.rows.length === 0) return null;
+  const row = res.rows[0];
+  const rawBlob = row.data_blob;
+  let bytes: Uint8Array;
+  if (rawBlob instanceof Uint8Array) {
+    bytes = rawBlob;
+  } else if (rawBlob instanceof ArrayBuffer) {
+    bytes = new Uint8Array(rawBlob);
+  } else if (Buffer.isBuffer(rawBlob)) {
+    bytes = new Uint8Array(rawBlob);
+  } else {
+    return null;
+  }
+  return {
+    userId: String(row.user_id),
+    mimeType: String(row.mime_type),
+    data: bytes,
+    sha256: String(row.sha256),
+    sizeBytes: Number(row.size_bytes),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export async function deleteUserWallpaper(userId: string): Promise<DbPreferences> {
+  await initDatabase();
+  const db = getDb();
+  await db.execute({
+    sql: `DELETE FROM user_wallpapers WHERE user_id = ?`,
+    args: [userId],
+  });
+  const currentPrefs = await getUserPreferences(userId);
+  return await saveUserPreferences(userId, {
+    appearance: {
+      ...currentPrefs.appearance,
+      wallpaper: {
+        ...currentPrefs.appearance.wallpaper,
+        sourceType: 'builtin',
+        customVersion: null,
+        customMimeType: null,
+        customSizeBytes: null,
+      },
+    },
+  });
 }
 
 export async function getUserChannels(userId: string): Promise<any[]> {
@@ -800,6 +1272,10 @@ export async function getUserScheduledPosts(userId: string): Promise<DbScheduled
   return res.rows.map((r) => ({
     id: String(r.id),
     bufferPostIds: r.buffer_post_ids_json ? JSON.parse(String(r.buffer_post_ids_json)) : undefined,
+    bufferPostId: r.buffer_post_id ? String(r.buffer_post_id) : undefined,
+    isImported: Boolean(r.is_imported),
+    importedAt: r.imported_at != null ? Number(r.imported_at) : undefined,
+    publishedAt: r.published_at != null ? Number(r.published_at) : undefined,
     channelId: String(r.channel_id),
     channelName: String(r.channel_name),
     service: String(r.service),
@@ -828,8 +1304,8 @@ export async function upsertUserScheduledPost(
   const now = Date.now();
   await db.execute({
     sql: `INSERT INTO scheduled_posts
-          (id, user_id, channel_id, channel_name, service, avatar, time_label, title, date_key, video_url, buffer_post_ids_json, platform_options_json, status, media_type, caption, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (id, user_id, channel_id, channel_name, service, avatar, time_label, title, date_key, video_url, buffer_post_ids_json, buffer_post_id, is_imported, imported_at, published_at, platform_options_json, status, media_type, caption, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(user_id, id) DO UPDATE SET
             channel_id = excluded.channel_id,
             channel_name = excluded.channel_name,
@@ -840,6 +1316,7 @@ export async function upsertUserScheduledPost(
             date_key = excluded.date_key,
             video_url = excluded.video_url,
             buffer_post_ids_json = excluded.buffer_post_ids_json,
+            buffer_post_id = COALESCE(scheduled_posts.buffer_post_id, excluded.buffer_post_id),
             platform_options_json = excluded.platform_options_json,
             status = excluded.status,
             media_type = excluded.media_type,
@@ -857,6 +1334,10 @@ export async function upsertUserScheduledPost(
       post.dateKey,
       post.videoUrl || '',
       post.bufferPostIds ? JSON.stringify(post.bufferPostIds) : null,
+      post.bufferPostId || null,
+      post.isImported ? 1 : 0,
+      post.importedAt || null,
+      post.publishedAt || null,
       post.platformOptions ? JSON.stringify(post.platformOptions) : null,
       post.status || 'scheduled',
       post.mediaType || 'video',
@@ -866,6 +1347,108 @@ export async function upsertUserScheduledPost(
     ],
   });
   return post;
+}
+
+export async function importHistoricalBufferPosts(
+  userId: string,
+  candidates: Array<{
+    bufferPostId: string;
+    channelId: string;
+    channelName: string;
+    service: string;
+    avatar?: string;
+    time: string;
+    title: string;
+    caption: string;
+    dateKey: string;
+    mediaUrl?: string;
+    mediaType: 'video' | 'image';
+    publishedAt: number;
+  }>
+): Promise<{ importedCount: number; skippedCount: number }> {
+  await initDatabase();
+  const db = getDb();
+
+  const existingRes = await db.execute({
+    sql: `SELECT channel_id, buffer_post_id, buffer_post_ids_json FROM scheduled_posts WHERE user_id = ?`,
+    args: [userId],
+  });
+
+  const knownKeys = new Set<string>();
+  const knownGlobalIds = new Set<string>();
+  for (const r of existingRes.rows) {
+    const chId = String(r.channel_id || '');
+    if (r.buffer_post_id) {
+      const bid = String(r.buffer_post_id);
+      knownKeys.add(`${chId}::${bid}`);
+      knownGlobalIds.add(bid);
+    }
+    if (r.buffer_post_ids_json) {
+      try {
+        const parsed = JSON.parse(String(r.buffer_post_ids_json));
+        if (parsed && typeof parsed === 'object') {
+          for (const [k, v] of Object.entries(parsed)) {
+            if (typeof v === 'string' && v) {
+              knownKeys.add(`${k}::${v}`);
+              knownGlobalIds.add(v);
+            }
+          }
+        }
+      } catch {
+        // ignore malformed json
+      }
+    }
+  }
+
+  let importedCount = 0;
+  let skippedCount = 0;
+  const now = Date.now();
+
+  for (const item of candidates) {
+    const compositeKey = `${item.channelId}::${item.bufferPostId}`;
+    if (knownKeys.has(compositeKey) || knownGlobalIds.has(item.bufferPostId)) {
+      skippedCount++;
+      continue;
+    }
+
+    const rowId = `buf-hist-${item.channelId}-${item.bufferPostId}`.slice(0, 140);
+    const res = await db.execute({
+      sql: `INSERT INTO scheduled_posts
+            (id, user_id, channel_id, channel_name, service, avatar, time_label, title, date_key, video_url, buffer_post_ids_json, buffer_post_id, is_imported, imported_at, published_at, platform_options_json, status, media_type, caption, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL, 'published', ?, ?, ?, ?)
+            ON CONFLICT DO NOTHING`,
+      args: [
+        rowId,
+        userId,
+        item.channelId,
+        item.channelName,
+        item.service,
+        item.avatar || null,
+        item.time,
+        item.title,
+        item.dateKey,
+        item.mediaUrl || '',
+        JSON.stringify({ [item.channelId]: item.bufferPostId }),
+        item.bufferPostId,
+        now,
+        item.publishedAt,
+        item.mediaType,
+        item.caption,
+        item.publishedAt,
+        now,
+      ],
+    });
+
+    if (res.rowsAffected > 0) {
+      knownKeys.add(compositeKey);
+      knownGlobalIds.add(item.bufferPostId);
+      importedCount++;
+    } else {
+      skippedCount++;
+    }
+  }
+
+  return { importedCount, skippedCount };
 }
 
 export async function deleteUserScheduledPost(userId: string, postId: string): Promise<void> {

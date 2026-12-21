@@ -1,11 +1,15 @@
-const CACHE_NAME = 'autobuffer-pwa-v2';
+const CACHE_NAME = 'autobuffer-pwa-v3';
 const STATIC_ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './icons/icon-192.jpg',
   './icons/icon-512.jpg',
-  './icons/apple-touch-icon.jpg'
+  './icons/apple-touch-icon.jpg',
+  './wallpapers/mountain-twilight.jpg',
+  './wallpapers/architectural-glass.jpg',
+  './wallpapers/ocean-aurora.jpg',
+  './wallpapers/desert-dusk.jpg'
 ];
 
 // Install event: cache static assets

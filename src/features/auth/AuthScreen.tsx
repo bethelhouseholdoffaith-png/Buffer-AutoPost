@@ -10,20 +10,26 @@ import {
   RefreshCw,
   Server,
   ShieldCheck,
-  User,
 } from 'lucide-react';
 import { AuthSnapshot } from '../../types';
 import {
-  bootstrapFirstAdmin,
   completePasswordReset,
   getRuntimeInfo,
   loginWithEmail,
-  registerAccount,
   requestPasswordReset,
   testAndSaveBackendUrl,
 } from '../../services/studioApi';
+import { useAppearance } from '../../context/AppearanceContext';
+import { LiquidGlassSurface } from '../../components/LiquidGlassSurface';
+import { LiquidGlassButton } from '../../components/LiquidGlassButton';
+import {
+  LiquidGlassInput,
+  LiquidGlassSegmentedControl,
+} from '../../components/LiquidGlassPrimitives';
+import { AppleOnboardingWizard } from '../onboarding/AppleOnboardingWizard';
+import { toStudioTheme } from '../../styles/appearanceTheme';
 
-type AuthMode = 'login' | 'register' | 'forgot' | 'reset' | 'bootstrap-admin';
+type AuthMode = 'login' | 'register' | 'forgot' | 'reset';
 
 interface AuthScreenProps {
   backendReachable: boolean;
@@ -40,11 +46,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onAuthenticated,
   onBackendConnected,
 }) => {
-  const [mode, setMode] = useState<AuthMode>(() =>
-    initialResetToken ? 'reset' : needsAdminBootstrap ? 'bootstrap-admin' : 'login'
-  );
+  const { appearance, isLight } = useAppearance();
+  const [mode, setMode] = useState<AuthMode>(() => {
+    if (initialResetToken) return 'reset';
+    if (needsAdminBootstrap) return 'register';
+    return 'login';
+  });
 
-  const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -72,14 +80,46 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   }, [backendReachable]);
 
-  const switchMode = (next: AuthMode) => {
+  const switchMode = (next: AuthMode, prefillEmail?: string) => {
     setMode(next);
+    if (typeof prefillEmail === 'string' && prefillEmail) {
+      setEmail(prefillEmail);
+    }
     setErrorMsg(null);
     setInfoMsg(null);
     setPassword('');
     setConfirmPassword('');
     setShowPassword(false);
   };
+
+  // Launch the full-screen 7-step Apple Onboarding Wizard for Create Account or First-Time Admin Bootstrap
+  if (mode === 'register' && backendReachable) {
+    return (
+      <AppleOnboardingWizard
+        needsAdminBootstrap={needsAdminBootstrap}
+        onSwitchToSignIn={(prefillEmail) => switchMode('login', prefillEmail)}
+        onCompleteOnboarding={({ user, appearance: nextApp, keyStatus, channels, importedPosts }) => {
+          onAuthenticated({
+            authenticated: true,
+            isNewUser: false,
+            user,
+            keyStatus,
+            channels,
+            scheduledPosts: importedPosts,
+            preferences: {
+              appName: user.companyName || 'AutoBuffer',
+              appSubtitle: 'Video Schedule Studio',
+              avatarUrl: '',
+              theme: toStudioTheme(nextApp.appearanceMode),
+              liquidGlass: nextApp.enableLiquidGlass,
+              sidebarCollapsed: false,
+              appearance: nextApp,
+            },
+          });
+        }}
+      />
+    );
+  }
 
   const handleTestBackend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -117,28 +157,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           return;
         }
         onAuthenticated(res);
-      } else if (mode === 'register') {
-        if (password !== confirmPassword) {
-          setErrorMsg('Passwords do not match.');
-          return;
-        }
-        const res = await registerAccount(displayName, email, password);
-        if (!res.success || !res.user) {
-          setErrorMsg(res.error || 'Registration failed.');
-          return;
-        }
-        onAuthenticated(res);
-      } else if (mode === 'bootstrap-admin') {
-        if (password !== confirmPassword) {
-          setErrorMsg('Passwords do not match.');
-          return;
-        }
-        const res = await bootstrapFirstAdmin(displayName, email, password);
-        if (!res.success || !res.user) {
-          setErrorMsg(res.error || 'Administrator setup failed.');
-          return;
-        }
-        onAuthenticated(res);
       } else if (mode === 'forgot') {
         const res = await requestPasswordReset(email);
         if (!res.success) {
@@ -169,368 +187,327 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   return (
-    <div className="min-h-screen w-screen bg-[#07080a] text-[#ededef] flex flex-col justify-between p-5 sm:p-8 select-none">
-      {/* Minimal Top Brand Header */}
-      <header className="max-w-5xl w-full mx-auto flex items-center justify-between gap-4">
+    <div className="min-h-screen w-screen flex flex-col justify-between p-5 sm:p-8 select-none">
+      {/* Top Brand Header */}
+      <header className="max-w-5xl w-full mx-auto flex items-center justify-between gap-4 pt-safe">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-white text-black font-black flex items-center justify-center text-sm">
+          <div
+            className={`w-9 h-9 rounded-2xl font-black flex items-center justify-center text-sm shadow-lg ${
+              isLight ? 'bg-slate-900 text-white' : 'bg-white text-slate-950'
+            }`}
+          >
             B
           </div>
           <div>
-            <span className="text-sm font-bold tracking-tight text-white block leading-none">
+            <span
+              className={`text-sm font-extrabold tracking-tight block leading-none ${
+                isLight ? 'text-slate-900' : 'text-white'
+              }`}
+            >
               AutoBuffer Studio
             </span>
-            <span className="text-[11px] text-[#7b808c] font-medium block mt-1">
+            <span
+              className={`text-[11px] font-medium block mt-1 ${
+                isLight ? 'text-slate-600' : 'text-slate-300/80'
+              }`}
+            >
               Cloud Video Scheduling Workspace
             </span>
           </div>
         </div>
 
-        <button
-          type="button"
+        <LiquidGlassButton
+          variant="secondary"
+          size="sm"
+          isLight={isLight}
+          liquidGlass={appearance.enableLiquidGlass}
+          icon={<Server className="w-3.5 h-3.5" />}
           onClick={() => setShowServerPanel((v) => !v)}
-          className="px-3 py-1.5 rounded-lg border border-[#22252e] bg-[#0e1015] hover:border-[#3c414f] text-xs font-medium text-[#b5b9c4] flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0"
         >
-          <Server className="w-3.5 h-3.5" />
-          <span>{backendReachable ? 'Backend Connected' : 'Connect Backend'}</span>
-        </button>
+          {backendReachable ? 'Backend Connected' : 'Connect Backend'}
+        </LiquidGlassButton>
       </header>
 
-      {/* Main Centered Auth Card */}
+      {/* Main Centered Glass Auth Card */}
       <main className="flex-1 flex items-center justify-center py-8">
         <div className="w-full max-w-[440px] space-y-4">
           {showServerPanel && (
-            <form
-              onSubmit={handleTestBackend}
-              className="rounded-2xl border border-[#22252e] bg-[#0e1014] p-5 space-y-3"
+            <LiquidGlassSurface
+              enabled={appearance.enableLiquidGlass}
+              isLight={isLight}
+              elevated
+              className="p-5"
             >
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xs font-semibold text-white">Studio Backend Server URL</h2>
-                <span className="text-[11px] text-[#7b808c]">
-                  {backendReachable ? 'Online' : 'Required for GitHub Pages'}
-                </span>
-              </div>
-              <p className="text-xs text-[#8e929c] leading-relaxed">
-                Enter your deployed HTTPS AutoBuffer backend URL (for example on Render, Fly.io, or
-                Railway) so sessions and encrypted API keys sync securely across devices.
-              </p>
-              <div className="flex gap-2">
-                <input
-                  type="url"
-                  value={backendUrlInput}
-                  onChange={(e) => setBackendUrlInput(e.target.value)}
-                  placeholder="https://your-autobuffer-api.onrender.com"
-                  className="flex-1 px-3 py-2 rounded-xl border border-[#262933] bg-[#08090c] text-xs text-white focus:outline-none focus:border-white"
-                />
-                <button
-                  type="submit"
-                  disabled={isTestingBackend}
-                  className="px-4 py-2 rounded-xl bg-white text-black text-xs font-bold hover:bg-neutral-200 transition cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
-                >
-                  {isTestingBackend ? 'Testing...' : 'Connect'}
-                </button>
-              </div>
-            </form>
+              <form onSubmit={handleTestBackend} className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-xs font-bold">Studio Backend Server URL</h2>
+                  <span className="text-[11px] opacity-75">
+                    {backendReachable ? 'Online' : 'Required for GitHub Pages'}
+                  </span>
+                </div>
+                <p className="text-xs opacity-80 leading-relaxed">
+                  Enter your deployed HTTPS AutoBuffer backend URL (for example on Render) so sessions and encrypted API keys sync securely across devices.
+                </p>
+                <div className="flex gap-2">
+                  <LiquidGlassInput
+                    type="url"
+                    isLight={isLight}
+                    liquidGlass={appearance.enableLiquidGlass}
+                    value={backendUrlInput}
+                    onChange={(e) => setBackendUrlInput(e.target.value)}
+                    placeholder="https://your-autobuffer-api.onrender.com"
+                    containerClassName="flex-1"
+                  />
+                  <LiquidGlassButton
+                    type="submit"
+                    variant="primary"
+                    size="md"
+                    isLight={isLight}
+                    liquidGlass={appearance.enableLiquidGlass}
+                    disabled={isTestingBackend}
+                  >
+                    {isTestingBackend ? 'Testing...' : 'Connect'}
+                  </LiquidGlassButton>
+                </div>
+              </form>
+            </LiquidGlassSurface>
           )}
 
-          <div className="rounded-2xl border border-[#1f2129] bg-[#0c0d11] p-6 sm:p-7 space-y-6">
-            {/* Mode Segmented Switch for Login / Register */}
-            {(mode === 'login' || mode === 'register') && (
-              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#07080a] border border-[#1c1e26]">
-                <button
-                  type="button"
-                  onClick={() => switchMode('login')}
-                  className={`py-2 px-3 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                    mode === 'login'
-                      ? 'bg-white text-black'
-                      : 'text-[#8e929c] hover:text-white'
-                  }`}
-                >
-                  Sign In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => switchMode('register')}
-                  className={`py-2 px-3 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                    mode === 'register'
-                      ? 'bg-white text-black'
-                      : 'text-[#8e929c] hover:text-white'
-                  }`}
-                >
-                  Create Account
-                </button>
-              </div>
-            )}
-
-            <div className="space-y-1.5">
-              <h1 className="text-xl font-bold tracking-tight text-white">
-                {mode === 'login'
-                  ? 'Sign in to your studio'
-                  : mode === 'register'
-                  ? 'Create your AutoBuffer account'
-                  : mode === 'bootstrap-admin'
-                  ? 'Initialize Administrator Account'
-                  : mode === 'forgot'
-                  ? 'Reset your password'
-                  : 'Set a new password'}
-              </h1>
-              <p className="text-xs text-[#8e929c] leading-relaxed">
-                {mode === 'login'
-                  ? 'Access your scheduled videos, encrypted Buffer & Gemini keys, and connected channels from any device.'
-                  : mode === 'register'
-                  ? 'Every user gets an isolated cloud studio with encrypted API key storage.'
-                  : mode === 'bootstrap-admin'
-                  ? 'No administrator account exists yet. Create the primary administrator account to lock initial setup.'
-                  : mode === 'forgot'
-                  ? 'Enter your account email to request a password reset link.'
-                  : 'Enter your new password below. All previous sessions will be signed out.'}
-              </p>
-            </div>
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              {(mode === 'register' || mode === 'bootstrap-admin') && (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="auth-display-name"
-                    className="block text-xs font-semibold text-[#d4d4d8]"
-                  >
-                    Full Name
-                  </label>
-                  <div className="relative">
-                    <User className="w-4 h-4 text-[#6d717d] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      id="auth-display-name"
-                      type="text"
-                      required
-                      minLength={2}
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="Jordan Rivera"
-                      className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-[#262933] bg-[#08090c] text-xs font-medium text-white focus:outline-none focus:border-white placeholder:text-[#4e525f]"
-                    />
-                  </div>
-                </div>
+          <LiquidGlassSurface
+            enabled={appearance.enableLiquidGlass}
+            isLight={isLight}
+            elevated
+            className="p-6 sm:p-7"
+          >
+            <div className="space-y-6">
+              {(mode === 'login' || mode === 'register') && (
+                <LiquidGlassSegmentedControl<'login' | 'register'>
+                  className="w-full grid grid-cols-2"
+                  value={mode}
+                  onChange={(next) => switchMode(next)}
+                  isLight={isLight}
+                  liquidGlass={appearance.enableLiquidGlass}
+                  options={[
+                    { id: 'login', label: 'Sign In' },
+                    { id: 'register', label: 'Create Account' },
+                  ]}
+                />
               )}
 
-              {mode !== 'reset' && (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="auth-email"
-                    className="block text-xs font-semibold text-[#d4d4d8]"
-                  >
-                    Email Address
-                  </label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 text-[#6d717d] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
+              <div className="space-y-1.5">
+                <h1 className="text-xl font-extrabold tracking-tight">
+                  {mode === 'login'
+                    ? 'Sign in to your studio'
+                    : mode === 'forgot'
+                    ? 'Reset your password'
+                    : 'Set a new password'}
+                </h1>
+                <p className={`text-xs leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-300/85'}`}>
+                  {mode === 'login'
+                    ? 'Access your scheduled videos, encrypted Buffer & Gemini keys, and connected channels from any device.'
+                    : mode === 'forgot'
+                    ? 'Enter your account email to request a password reset link.'
+                    : 'Enter your new password below. All previous sessions will be signed out.'}
+                </p>
+              </div>
+
+              <form onSubmit={handleSubmit} className="space-y-4">
+                {mode !== 'reset' && (
+                  <div className="space-y-1.5">
+                    <label htmlFor="auth-email" className="block text-xs font-semibold opacity-90">
+                      Email Address
+                    </label>
+                    <LiquidGlassInput
                       id="auth-email"
                       type="email"
                       required
                       autoComplete="email"
+                      isLight={isLight}
+                      liquidGlass={appearance.enableLiquidGlass}
+                      leadingIcon={<Mail className="w-4 h-4" />}
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="you@studio.com"
-                      className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-[#262933] bg-[#08090c] text-xs font-medium text-white focus:outline-none focus:border-white placeholder:text-[#4e525f]"
                     />
                   </div>
-                </div>
-              )}
+                )}
 
-              {mode === 'reset' && (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="auth-reset-token"
-                    className="block text-xs font-semibold text-[#d4d4d8]"
-                  >
-                    Reset Token
-                  </label>
-                  <input
-                    id="auth-reset-token"
-                    type="text"
-                    required
-                    value={resetToken}
-                    onChange={(e) => setResetToken(e.target.value)}
-                    placeholder="Paste your password reset token"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#262933] bg-[#08090c] text-xs font-mono text-white focus:outline-none focus:border-white"
-                  />
-                </div>
-              )}
-
-              {mode !== 'forgot' && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <label
-                      htmlFor="auth-password"
-                      className="block text-xs font-semibold text-[#d4d4d8]"
-                    >
-                      {mode === 'reset' ? 'New Password' : 'Password'}
+                {mode === 'reset' && (
+                  <div className="space-y-1.5">
+                    <label htmlFor="auth-reset-token" className="block text-xs font-semibold opacity-90">
+                      Reset Token
                     </label>
-                    {mode === 'login' && (
-                      <button
-                        type="button"
-                        onClick={() => switchMode('forgot')}
-                        className="text-[11px] font-medium text-[#9ea3ae] hover:text-white hover:underline cursor-pointer"
-                      >
-                        Forgot password?
-                      </button>
-                    )}
+                    <LiquidGlassInput
+                      id="auth-reset-token"
+                      type="text"
+                      required
+                      isLight={isLight}
+                      liquidGlass={appearance.enableLiquidGlass}
+                      value={resetToken}
+                      onChange={(e) => setResetToken(e.target.value)}
+                      placeholder="Paste your password reset token"
+                      className="font-mono"
+                    />
                   </div>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-[#6d717d] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
+                )}
+
+                {mode !== 'forgot' && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label htmlFor="auth-password" className="block text-xs font-semibold opacity-90">
+                        {mode === 'reset' ? 'New Password' : 'Password'}
+                      </label>
+                      {mode === 'login' && (
+                        <button
+                          type="button"
+                          onClick={() => switchMode('forgot')}
+                          className="text-[11px] font-medium opacity-75 hover:opacity-100 hover:underline cursor-pointer"
+                        >
+                          Forgot password?
+                        </button>
+                      )}
+                    </div>
+                    <LiquidGlassInput
                       id="auth-password"
                       type={showPassword ? 'text' : 'password'}
                       required
                       minLength={mode === 'login' ? 1 : 8}
                       autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                      isLight={isLight}
+                      liquidGlass={appearance.enableLiquidGlass}
+                      leadingIcon={<Lock className="w-4 h-4" />}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder={
-                        mode === 'login' ? 'Enter your password' : 'Minimum 8 characters'
+                      placeholder={mode === 'login' ? 'Enter your password' : 'Minimum 8 characters'}
+                      trailingAction={
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((s) => !s)}
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          className="p-1 opacity-75 hover:opacity-100 cursor-pointer"
+                        >
+                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
                       }
-                      className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-[#262933] bg-[#08090c] text-xs font-medium text-white focus:outline-none focus:border-white placeholder:text-[#4e525f]"
                     />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((s) => !s)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#7b808c] hover:text-white cursor-pointer"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
                   </div>
-                </div>
-              )}
+                )}
 
-              {(mode === 'register' || mode === 'bootstrap-admin' || mode === 'reset') && (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="auth-confirm-password"
-                    className="block text-xs font-semibold text-[#d4d4d8]"
-                  >
-                    Confirm Password
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-[#6d717d] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
+                {mode === 'reset' && (
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="auth-confirm-password"
+                      className="block text-xs font-semibold opacity-90"
+                    >
+                      Confirm Password
+                    </label>
+                    <LiquidGlassInput
                       id="auth-confirm-password"
                       type={showPassword ? 'text' : 'password'}
                       required
                       minLength={8}
                       autoComplete="new-password"
+                      isLight={isLight}
+                      liquidGlass={appearance.enableLiquidGlass}
+                      leadingIcon={<Lock className="w-4 h-4" />}
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="Re-enter password"
-                      className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-[#262933] bg-[#08090c] text-xs font-medium text-white focus:outline-none focus:border-white placeholder:text-[#4e525f]"
                     />
                   </div>
-                </div>
-              )}
-
-              {errorMsg && (
-                <div
-                  role="alert"
-                  className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/25 rounded-xl px-3.5 py-2.5"
-                >
-                  {errorMsg}
-                </div>
-              )}
-
-              {infoMsg && (
-                <div
-                  role="status"
-                  className="text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 rounded-xl px-3.5 py-2.5 flex items-start gap-2"
-                >
-                  <Check className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{infoMsg}</span>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                className="w-full py-2.5 px-4 rounded-xl bg-white text-black text-xs font-bold hover:bg-neutral-200 transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                {isSubmitting ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>Please wait...</span>
-                  </>
-                ) : (
-                  <>
-                    <span>
-                      {mode === 'login'
-                        ? 'Sign In'
-                        : mode === 'register'
-                        ? 'Create Account'
-                        : mode === 'bootstrap-admin'
-                        ? 'Create Administrator Account'
-                        : mode === 'forgot'
-                        ? 'Request Reset Link'
-                        : 'Update Password & Sign In'}
-                    </span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </>
                 )}
-              </button>
-            </form>
 
-            {/* Footer mode links */}
-            <div className="pt-2 border-t border-[#191b22] flex items-center justify-between text-xs text-[#8e929c]">
-              {(mode === 'forgot' || mode === 'reset') && (
-                <button
-                  type="button"
-                  onClick={() => switchMode('login')}
-                  className="flex items-center gap-1.5 hover:text-white cursor-pointer"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Back to sign in</span>
-                </button>
-              )}
+                {errorMsg && (
+                  <div
+                    role="alert"
+                    className="text-xs text-rose-300 bg-rose-500/15 border border-rose-400/35 rounded-xl px-3.5 py-2.5"
+                  >
+                    {errorMsg}
+                  </div>
+                )}
 
-              {mode === 'bootstrap-admin' && (
-                <button
-                  type="button"
-                  onClick={() => switchMode('login')}
-                  className="hover:text-white cursor-pointer"
-                >
-                  Already have an account? Sign in
-                </button>
-              )}
+                {infoMsg && (
+                  <div
+                    role="status"
+                    className="text-xs text-emerald-300 bg-emerald-500/15 border border-emerald-400/35 rounded-xl px-3.5 py-2.5 flex items-start gap-2"
+                  >
+                    <Check className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{infoMsg}</span>
+                  </div>
+                )}
 
-              {mode === 'login' && (
-                <button
-                  type="button"
-                  onClick={() => switchMode('reset')}
-                  className="hover:text-white hover:underline cursor-pointer"
+                <LiquidGlassButton
+                  type="submit"
+                  variant="primary"
+                  size="lg"
+                  isLight={isLight}
+                  liquidGlass={appearance.enableLiquidGlass}
+                  disabled={isSubmitting}
+                  className="w-full"
+                  icon={
+                    isSubmitting ? (
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    ) : undefined
+                  }
                 >
-                  Have a reset token?
-                </button>
-              )}
+                  {isSubmitting ? (
+                    <span>Please wait...</span>
+                  ) : (
+                    <>
+                      <span>
+                        {mode === 'login'
+                          ? 'Sign In'
+                          : mode === 'forgot'
+                          ? 'Request Reset Link'
+                          : 'Update Password & Sign In'}
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                    </>
+                  )}
+                </LiquidGlassButton>
+              </form>
 
-              {mode === 'register' && (
-                <button
-                  type="button"
-                  onClick={() => switchMode('login')}
-                  className="hover:text-white hover:underline cursor-pointer"
-                >
-                  Already registered? Sign in
-                </button>
-              )}
+              {/* Footer mode links */}
+              <div
+                className={`pt-3 border-t flex items-center justify-between text-xs opacity-80 ${
+                  isLight ? 'border-slate-900/10' : 'border-white/10'
+                }`}
+              >
+                {(mode === 'forgot' || mode === 'reset') && (
+                  <button
+                    type="button"
+                    onClick={() => switchMode('login')}
+                    className="flex items-center gap-1.5 hover:underline cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Back to sign in</span>
+                  </button>
+                )}
 
-              {needsAdminBootstrap && mode !== 'bootstrap-admin' && (
-                <button
-                  type="button"
-                  onClick={() => switchMode('bootstrap-admin')}
-                  className="text-white font-semibold hover:underline cursor-pointer"
-                >
-                  First-time Admin Setup
-                </button>
-              )}
+                {mode === 'login' && (
+                  <button
+                    type="button"
+                    onClick={() => switchMode('reset')}
+                    className="hover:underline cursor-pointer"
+                  >
+                    Have a reset token?
+                  </button>
+                )}
+
+                {mode === 'login' && (
+                  <button
+                    type="button"
+                    onClick={() => switchMode('register')}
+                    className="font-bold hover:underline cursor-pointer text-sky-400"
+                  >
+                    {needsAdminBootstrap ? 'Start Admin Setup →' : 'Create new workspace →'}
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
+          </LiquidGlassSurface>
 
-          <p className="text-[11px] text-[#6d717d] flex items-center justify-center gap-1.5 text-center">
+          <p className="text-[11px] opacity-70 flex items-center justify-center gap-1.5 text-center">
             <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
             <span>
               HttpOnly secure session cookies · API credentials encrypted at rest on backend
@@ -539,7 +516,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         </div>
       </main>
 
-      <footer className="max-w-5xl w-full mx-auto text-center text-[11px] text-[#555966]">
+      <footer className="max-w-5xl w-full mx-auto text-center text-[11px] opacity-55 pb-safe">
         AutoBuffer Video Studio
       </footer>
     </div>

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useReducedMotion } from 'motion/react';
+import { useAppearance } from '../context/AppearanceContext';
 
 interface WelcomeAnimationProps {
   displayName: string;
@@ -7,14 +8,13 @@ interface WelcomeAnimationProps {
   onComplete: () => void;
 }
 
-interface BubbleParticle {
+interface GlassBubbleParticle {
   x: number;
   y: number;
   vx: number;
   vy: number;
   baseRadius: number;
   radius: number;
-  color: string;
   alpha: number;
   maxAlpha: number;
   age: number;
@@ -24,19 +24,8 @@ interface BubbleParticle {
   driftFreq: number;
   driftAmp: number;
   angle: number;
+  tint: 'clear' | 'sky' | 'frost';
 }
-
-const MONOCHROME_SHADES = [
-  '#ffffff',
-  '#f5f5f5',
-  '#e5e5e5',
-  '#c4c4c4',
-  '#9ca3af',
-  '#6b7280',
-  '#3f3f46',
-  '#1f1f23',
-  '#000000',
-];
 
 export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({
   displayName,
@@ -44,15 +33,18 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({
   onComplete,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  const { appearance, isLight } = useAppearance();
+  const reduceMotion = prefersReducedMotion || appearance.reduceMotion;
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textRef = useRef<HTMLHeadingElement | null>(null);
   const completedRef = useRef(false);
 
   const [textVisible, setTextVisible] = useState(true);
-  const [backdropOpacity, setBackdropOpacity] = useState(1);
+  const [overlayOpacity, setOverlayOpacity] = useState(1);
 
   const message = isNewUser
-    ? 'Welcome to AutoBuffer Studio!'
+    ? `Welcome to AutoBuffer Studio, ${displayName || 'Creator'}!`
     : `Welcome back, ${displayName || 'Creator'}!`;
 
   useEffect(() => {
@@ -62,12 +54,12 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({
       onComplete();
     };
 
-    if (prefersReducedMotion) {
+    if (reduceMotion) {
       const textTimer = window.setTimeout(() => {
         setTextVisible(false);
-        setBackdropOpacity(0);
-      }, 750);
-      const doneTimer = window.setTimeout(finishOnce, 1020);
+        setOverlayOpacity(0);
+      }, 480);
+      const doneTimer = window.setTimeout(finishOnce, 760);
       return () => {
         window.clearTimeout(textTimer);
         window.clearTimeout(doneTimer);
@@ -93,46 +85,42 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas);
 
-    const particles: BubbleParticle[] = [];
+    const particles: GlassBubbleParticle[] = [];
     let burstTriggered = false;
     let rafId = 0;
     const mountTime = performance.now();
 
-    const spawnBurstFromText = () => {
+    const spawnGlassBubbles = () => {
       const rect = textEl.getBoundingClientRect();
       const centerX = rect.left + rect.width / 2;
       const centerY = rect.top + rect.height / 2;
       const spanX = Math.max(rect.width * 0.48, 80);
       const spanY = Math.max(rect.height * 0.34, 16);
 
-      const count = 96;
+      const isSmallScreen = window.innerWidth < 768;
+      const count = isSmallScreen ? 44 : 74; // strictly <= 48 mobile / <= 80 desktop
+
       for (let i = 0; i < count; i++) {
-        // Uniformly cover all 360 degrees (up, down, left, right, every diagonal)
         const baseAngle = (i / count) * Math.PI * 2;
         const angle = baseAngle + (Math.random() - 0.5) * ((Math.PI * 2) / count) * 0.85;
-
-        // Spawn directly inside the text bounding box aligned with burst direction
         const offsetAlongAngle = Math.random();
         const startX =
           centerX +
           Math.cos(angle) * spanX * offsetAlongAngle * (0.35 + Math.random() * 0.65) +
-          (Math.random() - 0.5) * (spanX * 0.45);
+          (Math.random() - 0.5) * (spanX * 0.35);
         const startY =
           centerY +
           Math.sin(angle) * spanY * offsetAlongAngle * (0.4 + Math.random() * 0.6) +
-          (Math.random() - 0.5) * (spanY * 0.4);
+          (Math.random() - 0.5) * (spanY * 0.32);
 
-        const speed = 2.4 + Math.random() * 7.8;
-        const sizeRoll = Math.random();
+        const speed = 2.6 + Math.random() * 6.8;
+        const roll = Math.random();
         const baseRadius =
-          sizeRoll < 0.45
-            ? 3.5 + Math.random() * 6
-            : sizeRoll < 0.82
-            ? 9 + Math.random() * 11
-            : 20 + Math.random() * 13;
-
-        const shade =
-          MONOCHROME_SHADES[Math.floor(Math.random() * MONOCHROME_SHADES.length)];
+          roll < 0.4
+            ? 5 + Math.random() * 7
+            : roll < 0.8
+            ? 12 + Math.random() * 14
+            : 26 + Math.random() * 16;
 
         particles.push({
           x: startX,
@@ -140,24 +128,24 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({
           vx: Math.cos(angle) * speed,
           vy: Math.sin(angle) * speed,
           baseRadius,
-          radius: baseRadius * 0.4,
-          color: shade,
+          radius: baseRadius * 0.45,
           alpha: 0,
-          maxAlpha: shade === '#000000' ? 0.92 : 0.78 + Math.random() * 0.22,
+          maxAlpha: 0.72 + Math.random() * 0.25,
           age: 0,
-          lifetime: 1050 + Math.random() * 650,
+          lifetime: 1050 + Math.random() * 550,
           pulseFreq: 0.006 + Math.random() * 0.008,
           pulsePhase: Math.random() * Math.PI * 2,
-          driftFreq: 0.003 + Math.random() * 0.005,
-          driftAmp: 0.25 + Math.random() * 0.7,
+          driftFreq: 0.003 + Math.random() * 0.004,
+          driftAmp: 0.25 + Math.random() * 0.65,
           angle,
+          tint: roll < 0.2 ? 'sky' : roll < 0.6 ? 'frost' : 'clear',
         });
       }
     };
 
-    const HOLD_MS = 750;
-    const REVEAL_START_MS = 1280;
-    const TOTAL_MS = 2320;
+    const HOLD_MS = 680;
+    const REVEAL_START_MS = 1150;
+    const TOTAL_MS = 2180;
     let lastFrame = mountTime;
 
     const tick = (now: number) => {
@@ -169,7 +157,7 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({
       if (!burstTriggered && elapsed >= HOLD_MS) {
         burstTriggered = true;
         setTextVisible(false);
-        spawnBurstFromText();
+        spawnGlassBubbles();
       }
 
       if (elapsed >= REVEAL_START_MS) {
@@ -178,7 +166,7 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({
           (elapsed - REVEAL_START_MS) / (TOTAL_MS - REVEAL_START_MS)
         );
         const eased = 1 - Math.pow(1 - revealProgress, 2.2);
-        setBackdropOpacity(Math.max(0, 1 - eased));
+        setOverlayOpacity(Math.max(0, 1 - eased));
       }
 
       ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
@@ -189,8 +177,7 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({
           const progress = Math.min(1, p.age / p.lifetime);
           if (progress >= 1) continue;
 
-          // Radial burst outward with organic air drag + gentle perpendicular floating drift
-          const drag = Math.pow(0.976, dtFactor);
+          const drag = Math.pow(0.974, dtFactor);
           p.vx *= drag;
           p.vy *= drag;
 
@@ -200,25 +187,67 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({
           p.x += p.vx * dtFactor + Math.cos(perpAngle) * drift * dtFactor;
           p.y += p.vy * dtFactor + Math.sin(perpAngle) * drift * dtFactor;
 
-          // Organic bubble expansion & subtle contraction breathing
-          const growIn = Math.min(1, p.age / 120);
-          const breathe = 1 + 0.16 * Math.sin(p.age * p.pulseFreq + p.pulsePhase);
-          p.radius = Math.max(0.5, p.baseRadius * (0.45 + 0.65 * growIn) * breathe);
+          const growIn = Math.min(1, p.age / 130);
+          const breathe = 1 + 0.12 * Math.sin(p.age * p.pulseFreq + p.pulsePhase);
+          p.radius = Math.max(1, p.baseRadius * (0.45 + 0.65 * growIn) * breathe);
 
-          // Smooth fade in right after burst, smooth dissipation in second half
           const fadeIn = Math.min(1, p.age / 90);
-          const fadeOut = progress > 0.42 ? 1 - Math.pow((progress - 0.42) / 0.58, 1.55) : 1;
+          const fadeOut = progress > 0.45 ? 1 - Math.pow((progress - 0.45) / 0.55, 1.5) : 1;
           p.alpha = Math.max(0, p.maxAlpha * fadeIn * fadeOut);
+          if (p.alpha <= 0.015) continue;
 
-          if (p.alpha <= 0.01) continue;
-
-          // Solid-filled monochrome circle ONLY (zero stroke / outline, zero color)
+          // Render translucent optical Liquid Glass bubble orb (no heavy shadowBlur filters!)
           ctx.save();
           ctx.globalAlpha = p.alpha;
-          ctx.fillStyle = p.color;
+
+          const grad = ctx.createRadialGradient(
+            p.x - p.radius * 0.3,
+            p.y - p.radius * 0.3,
+            p.radius * 0.08,
+            p.x,
+            p.y,
+            p.radius
+          );
+          if (p.tint === 'sky') {
+            grad.addColorStop(0, 'rgba(224, 242, 254, 0.55)');
+            grad.addColorStop(0.55, 'rgba(125, 211, 252, 0.16)');
+            grad.addColorStop(1, 'rgba(255, 255, 255, 0.38)');
+          } else if (p.tint === 'frost') {
+            grad.addColorStop(0, 'rgba(255, 255, 255, 0.48)');
+            grad.addColorStop(0.65, 'rgba(255, 255, 255, 0.10)');
+            grad.addColorStop(1, 'rgba(255, 255, 255, 0.32)');
+          } else {
+            grad.addColorStop(0, 'rgba(255, 255, 255, 0.34)');
+            grad.addColorStop(0.7, 'rgba(255, 255, 255, 0.05)');
+            grad.addColorStop(1, 'rgba(255, 255, 255, 0.28)');
+          }
+
+          ctx.fillStyle = grad;
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
           ctx.fill();
+
+          // Thin luminous glass rim
+          ctx.lineWidth = Math.max(0.8, p.radius * 0.06);
+          ctx.strokeStyle = isLight
+            ? 'rgba(255, 255, 255, 0.72)'
+            : 'rgba(255, 255, 255, 0.42)';
+          ctx.stroke();
+
+          // Specular crescent reflection dot near top-left
+          if (p.radius >= 6) {
+            ctx.beginPath();
+            ctx.arc(
+              p.x - p.radius * 0.34,
+              p.y - p.radius * 0.34,
+              p.radius * 0.18,
+              0,
+              Math.PI * 2
+            );
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
+            ctx.fill();
+          }
+
           ctx.restore();
         }
       }
@@ -237,16 +266,20 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resizeCanvas);
     };
-  }, [prefersReducedMotion, onComplete]);
+  }, [reduceMotion, isLight, onComplete]);
 
   return (
     <div
       role="status"
       aria-live="polite"
       data-testid="welcome-animation-overlay"
-      className="fixed inset-0 z-[100] flex items-center justify-center overflow-hidden pointer-events-auto select-none"
+      className="fixed inset-0 z-[100] flex items-center justify-center overflow-hidden pointer-events-auto select-none backdrop-blur-xl"
       style={{
-        backgroundColor: `rgba(0, 0, 0, ${backdropOpacity})`,
+        opacity: overlayOpacity,
+        background: isLight
+          ? 'rgba(241, 245, 249, 0.48)'
+          : 'rgba(6, 9, 16, 0.56)',
+        transition: reduceMotion ? 'opacity 240ms ease-out' : undefined,
       }}
     >
       <canvas
@@ -258,17 +291,22 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({
       <h1
         ref={textRef}
         data-testid="welcome-animation-text"
-        className="relative z-10 px-6 max-w-3xl text-center font-bold tracking-tight text-white"
+        className={`relative z-10 px-6 max-w-3xl text-center font-extrabold tracking-tight ${
+          isLight ? 'text-slate-900' : 'text-white'
+        }`}
         style={{
           fontSize: 'clamp(1.75rem, 4.2vw, 3.35rem)',
           lineHeight: 1.12,
           textWrap: 'balance',
+          textShadow: isLight
+            ? '0 4px 24px rgba(255, 255, 255, 0.7)'
+            : '0 8px 32px rgba(0, 0, 0, 0.45)',
           opacity: textVisible ? 1 : 0,
-          transform: textVisible ? 'scale(1)' : 'scale(1.03)',
-          filter: textVisible ? 'blur(0px)' : 'blur(4px)',
-          transition: prefersReducedMotion
+          transform: textVisible ? 'scale(1)' : 'scale(1.04)',
+          filter: textVisible ? 'blur(0px)' : 'blur(6px)',
+          transition: reduceMotion
             ? 'opacity 220ms ease-out'
-            : 'opacity 240ms cubic-bezier(0.16, 1, 0.3, 1), transform 260ms cubic-bezier(0.16, 1, 0.3, 1), filter 260ms ease-out',
+            : 'opacity 260ms cubic-bezier(0.16, 1, 0.3, 1), transform 280ms cubic-bezier(0.16, 1, 0.3, 1), filter 260ms ease-out',
         }}
       >
         {message}

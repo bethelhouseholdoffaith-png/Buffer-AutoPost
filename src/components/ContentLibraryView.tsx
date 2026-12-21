@@ -126,7 +126,7 @@ export const ContentLibraryView: React.FC<ContentLibraryViewProps> = ({
       });
   }, [posts, activeCategory, selectedChannelFilter, searchQuery, sortBy]);
 
-  const getStatusBadge = (status?: string) => {
+  const getStatusBadge = (status?: string, isImported?: boolean) => {
     const s = (status || 'scheduled').toLowerCase();
     if (s === 'draft') {
       return (
@@ -140,7 +140,7 @@ export const ContentLibraryView: React.FC<ContentLibraryViewProps> = ({
       return (
         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
           <CheckCircle2 className="w-2.5 h-2.5" />
-          <span>Published</span>
+          <span>{isImported ? 'Published · Imported' : 'Published'}</span>
         </span>
       );
     }
@@ -161,11 +161,11 @@ export const ContentLibraryView: React.FC<ContentLibraryViewProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden bg-black font-sans pb-[env(safe-area-inset-bottom)]">
+    <div className="flex-1 flex flex-col h-full overflow-hidden font-sans pb-24 md:pb-4">
       {/* Header toolbar */}
       <div
-        className={`px-4 md:px-8 py-5 border-b shrink-0 ${
-          isLight ? 'bg-white border-neutral-200' : 'bg-[#0b0c10] border-[#1c1e24]'
+        className={`px-4 md:px-8 py-5 border-b shrink-0 backdrop-blur-xl ${
+          isLight ? 'bg-white/45 border-slate-900/10 text-slate-900' : 'bg-white/[0.04] border-white/10 text-white'
         }`}
       >
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -240,8 +240,8 @@ export const ContentLibraryView: React.FC<ContentLibraryViewProps> = ({
 
       {/* Filter and Search Bar */}
       <div
-        className={`px-4 md:px-8 py-3 border-b flex flex-col md:flex-row md:items-center justify-between gap-3 shrink-0 ${
-          isLight ? 'bg-neutral-50 border-neutral-200' : 'bg-[#0e1014] border-[#181a20]'
+        className={`px-4 md:px-8 py-3 border-b flex flex-col md:flex-row md:items-center justify-between gap-3 shrink-0 backdrop-blur-xl ${
+          isLight ? 'bg-white/30 border-slate-900/10' : 'bg-white/[0.02] border-white/10'
         }`}
       >
         <div className="flex items-center gap-2.5 flex-1 min-w-0">
@@ -410,7 +410,7 @@ export const ContentLibraryView: React.FC<ContentLibraryViewProps> = ({
                     </div>
 
                     <div className="absolute top-2.5 right-2.5">
-                      {getStatusBadge(post.status)}
+                      {getStatusBadge(post.status, post.isImported)}
                     </div>
                   </div>
 
@@ -506,7 +506,7 @@ export const ContentLibraryView: React.FC<ContentLibraryViewProps> = ({
 
                   <div className="min-w-0 space-y-1">
                     <div className="flex items-center gap-2">
-                      {getStatusBadge(post.status)}
+                      {getStatusBadge(post.status, post.isImported)}
                       <span className="text-[11px] text-[#717684] truncate">
                         {post.channelName} ({post.service})
                       </span>

@@ -1,21 +1,27 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
-import { Menu, Upload, AlertCircle, X, Shield } from 'lucide-react';
+import { Menu, Upload, AlertCircle, X, Shield, Sparkles } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import { CalendarGrid, ScheduledPostItem } from './components/CalendarGrid';
 import { UploadWizardModal } from './components/UploadWizardModal';
 import { SettingsModal, AppSettings } from './components/SettingsModal';
 import { EditPostModal } from './components/EditPostModal';
 import { OnboardingModal } from './features/onboarding/OnboardingModal';
+import { AppleOnboardingWizard } from './features/onboarding/AppleOnboardingWizard';
 import { WelcomeAnimation } from './components/WelcomeAnimation';
 import { InstallPwaModal } from './components/InstallPwaModal';
 import { MobileBottomNav, StudioTab } from './components/MobileBottomNav';
 import { LiquidGlassButton } from './components/LiquidGlassButton';
+import { LiquidGlassSurface } from './components/LiquidGlassSurface';
+import { HomeDashboardView } from './components/HomeDashboardView';
 import { ContentLibraryView } from './components/ContentLibraryView';
 import { AnalyticsView } from './components/AnalyticsView';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { AdminDashboard } from './features/admin/AdminDashboard';
+import { AppearanceProvider, useAppearance } from './context/AppearanceContext';
+import { DEFAULT_APPEARANCE_SETTINGS, toStudioTheme } from './styles/appearanceTheme';
 import {
+  AppearanceSettings,
   AuthSnapshot,
   AuthUser,
   BufferChannel,
@@ -30,6 +36,7 @@ import {
   deleteBufferPostRemote,
   deleteCloudPost,
   fetchCurrentSession,
+  importBufferMonthlyHistory,
   loadBufferBootstrap as fetchBufferBootstrap,
   logoutSession,
   markWelcomeAnimationSeen,
@@ -44,7 +51,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   appSubtitle: 'Video Schedule Studio',
   avatarUrl: '',
   theme: 'black',
-  liquidGlass: false,
+  liquidGlass: true,
 };
 
 function isAdminRoutePath(): boolean {
@@ -70,13 +77,36 @@ function readResetTokenFromUrl(): string | null {
 }
 
 export default function App() {
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [cloudAppearance, setCloudAppearance] = useState<AppearanceSettings | undefined>(undefined);
+
+  return (
+    <AppearanceProvider userId={authUser?.id} initialAppearance={cloudAppearance}>
+      <AppWorkspace
+        authUser={authUser}
+        setAuthUser={setAuthUser}
+        setCloudAppearance={setCloudAppearance}
+      />
+    </AppearanceProvider>
+  );
+}
+
+interface AppWorkspaceProps {
+  authUser: AuthUser | null;
+  setAuthUser: React.Dispatch<React.SetStateAction<AuthUser | null>>;
+  setCloudAppearance: React.Dispatch<React.SetStateAction<AppearanceSettings | undefined>>;
+}
+
+function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspaceProps) {
   const prefersReducedMotion = useReducedMotion();
+  const { appearance, isLight, setSavedAppearance } = useAppearance();
+  const glassEnabled = appearance.enableLiquidGlass;
+  const studioTheme = toStudioTheme(appearance.appearanceMode);
 
   // Authentication & Routing State
   const [authLoaded, setAuthLoaded] = useState(false);
   const [backendReachable, setBackendReachable] = useState(true);
   const [needsAdminBootstrap, setNeedsAdminBootstrap] = useState(false);
-  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [initialResetToken, setInitialResetToken] = useState<string | null>(() =>
     readResetTokenFromUrl()
   );
@@ -106,22 +136,12 @@ export default function App() {
   const [bufferPlan] = useState<BufferPlanTier>('free');
   const [rateLimit, setRateLimit] = useState<BufferRateLimitInfo>({});
   const [isRefreshingChannels, setIsRefreshingChannels] = useState(false);
+  const [isSyncingHistory, setIsSyncingHistory] = useState(false);
   const [appBanner, setAppBanner] = useState<string | null>(null);
 
   // Selected Channel Filter & Unified 8-View Navigation Tab
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>('all');
   const [activeTab, setActiveTab] = useState<StudioTab>('home');
-
-  const handleSelectTab = (tab: StudioTab) => {
-    setActiveTab(tab);
-    if (tab === 'settings') {
-      setIsSettingsOpen(true);
-    } else if (tab === 'create-post') {
-      setTargetDateKey(nextOpenSpot.dateKey);
-      setTargetTime(undefined);
-      setIsUploadWizardOpen(true);
-    }
-  };
 
   // Modals & Drawers
   const [isKeyModalOpen, setIsKeyModalOpen] = useState(false);
@@ -144,11 +164,6 @@ export default function App() {
   useEffect(() => {
     scrubLegacyBrowserSecrets();
   }, []);
-
-  // Sync Tailwind dark class with theme
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', settings.theme !== 'light');
-  }, [settings.theme]);
 
   // Listen for browser back/forward navigation between Studio and /admin
   useEffect(() => {
@@ -198,16 +213,30 @@ export default function App() {
 
       if (snapshot.preferences) {
         setSettings({
-          appName: snapshot.preferences.appName || DEFAULT_SETTINGS.appName,
+          appName:
+            snapshot.preferences.appName || snapshot.user.companyName || DEFAULT_SETTINGS.appName,
           appSubtitle: snapshot.preferences.appSubtitle || DEFAULT_SETTINGS.appSubtitle,
           avatarUrl: snapshot.preferences.avatarUrl || '',
           theme: snapshot.preferences.theme || 'black',
-          liquidGlass: Boolean(snapshot.preferences.liquidGlass),
+          liquidGlass: snapshot.preferences.liquidGlass ?? true,
         });
         setIsSidebarCollapsed(Boolean(snapshot.preferences.sidebarCollapsed));
+
+        if (snapshot.preferences.appearance) {
+          setCloudAppearance(snapshot.preferences.appearance);
+          setSavedAppearance(snapshot.preferences.appearance);
+        } else {
+          setCloudAppearance(DEFAULT_APPEARANCE_SETTINGS);
+          setSavedAppearance(DEFAULT_APPEARANCE_SETTINGS);
+        }
       } else {
-        setSettings(DEFAULT_SETTINGS);
+        setSettings({
+          ...DEFAULT_SETTINGS,
+          appName: snapshot.user.companyName || DEFAULT_SETTINGS.appName,
+        });
         setIsSidebarCollapsed(false);
+        setCloudAppearance(DEFAULT_APPEARANCE_SETTINGS);
+        setSavedAppearance(DEFAULT_APPEARANCE_SETTINGS);
       }
 
       const nextKeyStatus = snapshot.keyStatus || { hasBufferKey: false, hasGeminiKey: false };
@@ -226,7 +255,8 @@ export default function App() {
         setInitialResetToken(null);
       }
 
-      if (options?.triggerWelcome !== false) {
+      const needsOnboarding = snapshot.user.onboardingCompleted === false;
+      if (!needsOnboarding && options?.triggerWelcome !== false) {
         setWelcomeState({
           active: true,
           isNewUser: Boolean(snapshot.isNewUser || !snapshot.user.hasSeenWelcome),
@@ -237,7 +267,7 @@ export default function App() {
         loadBufferBootstrap(false);
       }
     },
-    [loadBufferBootstrap]
+    [loadBufferBootstrap, setAuthUser, setCloudAppearance, setSavedAppearance]
   );
 
   const bootSession = useCallback(async () => {
@@ -249,9 +279,10 @@ export default function App() {
       hydrateAuthenticatedSnapshot(snap, { triggerWelcome: true });
     } else {
       setAuthUser(null);
+      setCloudAppearance(undefined);
     }
     setAuthLoaded(true);
-  }, [hydrateAuthenticatedSnapshot]);
+  }, [hydrateAuthenticatedSnapshot, setAuthUser, setCloudAppearance]);
 
   useEffect(() => {
     bootSession();
@@ -260,6 +291,7 @@ export default function App() {
   const handleLogout = async () => {
     await logoutSession();
     setAuthUser(null);
+    setCloudAppearance(undefined);
     setChannels([]);
     setScheduledPosts([]);
     setKeyStatus({ hasBufferKey: false, hasGeminiKey: false });
@@ -275,7 +307,7 @@ export default function App() {
       markWelcomeAnimationSeen();
       setAuthUser((prev) => (prev ? { ...prev, hasSeenWelcome: true } : prev));
     }
-  }, [authUser]);
+  }, [authUser, setAuthUser]);
 
   const handleSaveSettings = async (newSettings: AppSettings) => {
     setSettings(newSettings);
@@ -293,6 +325,20 @@ export default function App() {
   const nextOpenSpot = useMemo(() => {
     return findNextBufferSpot(channels, selectedChannelId, scheduledPosts);
   }, [channels, selectedChannelId, scheduledPosts]);
+
+  const handleSelectTab = (tab: StudioTab) => {
+    if (tab === 'settings') {
+      setIsSettingsOpen(true);
+      return;
+    }
+    if (tab === 'create-post') {
+      setTargetDateKey(nextOpenSpot.dateKey);
+      setTargetTime(undefined);
+      setIsUploadWizardOpen(true);
+      return;
+    }
+    setActiveTab(tab);
+  };
 
   const weeklyPostCounts = useMemo(() => {
     const now = new Date();
@@ -351,6 +397,44 @@ export default function App() {
     handleKeyCleared(target, updatedStatus);
   };
 
+  const handleSyncMonthHistory = async () => {
+    if (!keyStatus.hasBufferKey || isSyncingHistory) return;
+    setIsSyncingHistory(true);
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      const res = await importBufferMonthlyHistory(tz);
+      if (res.rateLimit) setRateLimit(res.rateLimit);
+      if (res.posts) {
+        setScheduledPosts(res.posts);
+      }
+      if (!res.success) {
+        setAppBanner(res.error || 'Could not import Buffer history.');
+      } else if (res.partial) {
+        setAppBanner(
+          `Imported ${res.importedCount} posts (stopped early due to Buffer rate limits${
+            res.retryAfterSeconds ? `; retry in ${res.retryAfterSeconds}s` : ''
+          }).`
+        );
+      } else if (res.importedCount > 0) {
+        setAppBanner(
+          `Imported ${res.importedCount} published post${
+            res.importedCount === 1 ? '' : 's'
+          } for ${res.monthLabel || 'this month'} using verified sentAt timestamps.`
+        );
+      } else {
+        setAppBanner(
+          `Monthly history up to date (${res.skippedCount} already synced for ${
+            res.monthLabel || 'this month'
+          }).`
+        );
+      }
+    } catch {
+      setAppBanner('Could not reach Buffer history sync endpoint.');
+    } finally {
+      setIsSyncingHistory(false);
+    }
+  };
+
   const handleOpenUploadForDate = (dateKey: string, time?: string) => {
     setTargetDateKey(dateKey);
     setTargetTime(time);
@@ -369,6 +453,10 @@ export default function App() {
   };
 
   const handleDeletePost = async (post: ScheduledPostItem) => {
+    if (post.isImported) {
+      setAppBanner('Imported published posts are read-only history and cannot be deleted from Buffer here.');
+      return;
+    }
     const bufferIds = post.bufferPostIds ? Object.values(post.bufferPostIds) : [];
     setScheduledPosts((prev) => prev.filter((p) => p.id !== post.id));
     await deleteCloudPost(post.id);
@@ -385,6 +473,7 @@ export default function App() {
   };
 
   const handleSaveEditedPost = async (updated: ScheduledPostItem) => {
+    if (updated.isImported || updated.status === 'published') return;
     const bufferIds = updated.bufferPostIds ? Object.values(updated.bufferPostIds) : [];
 
     if (keyStatus.hasBufferKey && bufferIds.length > 0) {
@@ -422,6 +511,8 @@ export default function App() {
       id: `draft-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
       title: `${post.title} (Draft Copy)`,
       status: 'draft',
+      isImported: false,
+      bufferPostId: undefined,
       bufferPostIds: undefined,
       createdAt: Date.now(),
     };
@@ -429,19 +520,12 @@ export default function App() {
     await createCloudPost(duplicated);
   };
 
-  const themeClasses =
-    settings.theme === 'light'
-      ? 'bg-[#ffffff] text-[#111111]'
-      : settings.theme === 'charcoal'
-      ? 'bg-[#0f1015] text-[#e5e5e5]'
-      : 'bg-[#000000] text-[#e5e5e5]';
-
-  const isLight = settings.theme === 'light';
-
   if (!authLoaded) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-[#000000] text-[#e5e5e5] font-sans">
-        <span className="text-xs font-medium opacity-70">Loading studio...</span>
+      <div className="h-screen w-screen flex items-center justify-center font-sans">
+        <LiquidGlassSurface enabled={glassEnabled} isLight={isLight} className="px-6 py-4">
+          <span className="text-xs font-bold tracking-tight">Loading studio...</span>
+        </LiquidGlassSurface>
       </div>
     );
   }
@@ -454,14 +538,47 @@ export default function App() {
         needsAdminBootstrap={needsAdminBootstrap}
         initialResetToken={initialResetToken}
         onBackendConnected={bootSession}
-        onAuthenticated={(snapshot) => hydrateAuthenticatedSnapshot(snapshot, { triggerWelcome: true })}
+        onAuthenticated={(snapshot) =>
+          hydrateAuthenticatedSnapshot(snapshot, { triggerWelcome: true })
+        }
+      />
+    );
+  }
+
+  // Resume incomplete multi-step Apple Onboarding across refreshes or new devices
+  if (authUser.onboardingCompleted === false) {
+    return (
+      <AppleOnboardingWizard
+        existingUser={authUser}
+        existingKeyStatus={keyStatus}
+        existingChannels={channels}
+        onCompleteOnboarding={({
+          user,
+          appearance: nextApp,
+          keyStatus: nextKeys,
+          channels: nextChannels,
+          importedPosts,
+        }) => {
+          setAuthUser(user);
+          setCloudAppearance(nextApp);
+          setSavedAppearance(nextApp);
+          setKeyStatus(nextKeys);
+          if (nextChannels) setChannels(nextChannels);
+          if (importedPosts) setScheduledPosts(importedPosts);
+          setSettings((prev) => ({
+            ...prev,
+            appName: user.companyName || prev.appName,
+            theme: toStudioTheme(nextApp.appearanceMode),
+            liquidGlass: nextApp.enableLiquidGlass,
+          }));
+        }}
       />
     );
   }
 
   return (
-    <div className={`min-h-screen w-screen relative ${themeClasses}`}>
-      {/* Full-Screen Monochrome Welcome Animation on Every Open / Refresh / Login */}
+    <div className={`min-h-screen w-screen relative ${isLight ? 'text-slate-900' : 'text-white'}`}>
+      {/* Full-Screen Theme-Matched Liquid Glass Bubble Welcome Transition */}
       {welcomeState.active && (
         <WelcomeAnimation
           displayName={authUser.displayName}
@@ -478,17 +595,15 @@ export default function App() {
           onLogout={handleLogout}
         />
       ) : (
-        <div
-          className={`h-screen w-screen flex flex-col md:flex-row font-sans overflow-hidden select-none transition-colors duration-200 ${themeClasses}`}
-        >
-          {/* Integration Key Modal (Buffer / Gemini) */}
+        <div className="h-screen w-screen flex flex-col md:flex-row font-sans overflow-hidden select-none">
+          {/* Quick API Key Modal (when triggered later from settings/banner) */}
           <OnboardingModal
             isOpen={isKeyModalOpen}
             isFirstVisitBlocking={false}
             initialStep={keyModalInitialStep}
             keyStatus={keyStatus}
-            theme={settings.theme}
-            liquidGlass={settings.liquidGlass}
+            theme={studioTheme}
+            liquidGlass={glassEnabled}
             onClose={() => setIsKeyModalOpen(false)}
             onBufferConnected={handleBufferConnected}
             onGeminiConnected={handleGeminiConnected}
@@ -501,88 +616,79 @@ export default function App() {
             transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
             className="flex-1 flex flex-col md:flex-row h-full w-full overflow-hidden"
           >
-            {/* Mobile Top Navigation Bar */}
-            <header
-              className={`md:hidden flex items-center justify-between px-4 py-3 border-b shrink-0 z-30 ${
-                isLight
-                  ? 'bg-[#f7f7f8] border-neutral-200 text-neutral-900'
-                  : 'bg-[#0d0e12] border-[#1c1e24] text-white'
-              }`}
-            >
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setIsMobileSidebarOpen(true)}
-                  className={`p-1.5 rounded-lg border cursor-pointer ${
-                    isLight
-                      ? 'border-neutral-300 text-neutral-900 hover:bg-neutral-200'
-                      : 'border-[#282b33] text-white hover:bg-[#161820]'
-                  }`}
-                  aria-label="Open Platforms Menu"
-                >
-                  <Menu className="w-5 h-5" />
-                </button>
-                <div className="flex items-center gap-2">
-                  <div
-                    className={`w-7 h-7 rounded-xl font-black flex items-center justify-center text-xs overflow-hidden ${
-                      isLight ? 'bg-black text-white' : 'bg-white text-black'
-                    }`}
-                  >
-                    {settings.avatarUrl ? (
-                      <img
-                        src={settings.avatarUrl}
-                        alt="Logo"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <span>{settings.appName.charAt(0) || 'B'}</span>
-                    )}
-                  </div>
-                  <span
-                    className={`font-extrabold text-sm ${
-                      isLight ? 'text-neutral-900' : 'text-white'
-                    }`}
-                  >
-                    {settings.appName}
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                {authUser.role === 'admin' && (
+            {/* Mobile Top Liquid Glass Bar */}
+            <header className="md:hidden px-3 pt-safe shrink-0 z-30">
+              <LiquidGlassSurface
+                enabled={glassEnabled}
+                isLight={isLight}
+                elevated
+                className="px-3.5 py-2.5 flex items-center justify-between gap-2"
+              >
+                <div className="flex items-center gap-2.5">
                   <button
                     type="button"
-                    onClick={navigateToAdmin}
-                    aria-label="Open Admin Console"
-                    className={`p-2 rounded-lg border cursor-pointer ${
+                    onClick={() => setIsMobileSidebarOpen(true)}
+                    className={`p-2 rounded-xl border cursor-pointer ${
                       isLight
-                        ? 'border-neutral-300 text-neutral-900'
-                        : 'border-[#282b33] text-white'
+                        ? 'border-slate-900/15 text-slate-900 hover:bg-white/70'
+                        : 'border-white/20 text-white hover:bg-white/10'
                     }`}
+                    aria-label="Open Platforms Menu"
                   >
-                    <Shield className="w-4 h-4" />
+                    <Menu className="w-4 h-4" />
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTargetDateKey(nextOpenSpot.dateKey);
-                    setTargetTime(undefined);
-                    setIsUploadWizardOpen(true);
-                  }}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold transition shadow-sm flex items-center gap-1.5 cursor-pointer ${
-                    isLight
-                      ? 'bg-black text-white hover:bg-neutral-800'
-                      : 'bg-white text-black hover:bg-neutral-200'
-                  }`}
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Upload</span>
-                </button>
-              </div>
+                  <div className="flex items-center gap-2">
+                    <div
+                      className={`w-7 h-7 rounded-xl font-black flex items-center justify-center text-xs overflow-hidden ${
+                        isLight ? 'bg-slate-900 text-white' : 'bg-white text-slate-950'
+                      }`}
+                    >
+                      {settings.avatarUrl ? (
+                        <img
+                          src={settings.avatarUrl}
+                          alt="Logo"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span>{settings.appName.charAt(0) || 'B'}</span>
+                      )}
+                    </div>
+                    <span className="font-extrabold text-sm">{settings.appName}</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {authUser.role === 'admin' && (
+                    <button
+                      type="button"
+                      onClick={navigateToAdmin}
+                      aria-label="Open Admin Console"
+                      className={`p-2 rounded-xl border cursor-pointer ${
+                        isLight ? 'border-slate-900/15' : 'border-white/20'
+                      }`}
+                    >
+                      <Shield className="w-4 h-4" />
+                    </button>
+                  )}
+                  <LiquidGlassButton
+                    size="sm"
+                    variant="primary"
+                    isLight={isLight}
+                    liquidGlass={glassEnabled}
+                    icon={<Upload className="w-3.5 h-3.5" />}
+                    onClick={() => {
+                      setTargetDateKey(nextOpenSpot.dateKey);
+                      setTargetTime(undefined);
+                      setIsUploadWizardOpen(true);
+                    }}
+                  >
+                    Upload
+                  </LiquidGlassButton>
+                </div>
+              </LiquidGlassSurface>
             </header>
 
-            {/* Collapsible Left Sidebar */}
+            {/* Collapsible Floating Liquid Glass Left Sidebar */}
             <Sidebar
               currentUser={authUser}
               channels={channels}
@@ -611,78 +717,97 @@ export default function App() {
               bufferPlan={bufferPlan}
               weeklyPostCounts={weeklyPostCounts}
               rateLimit={rateLimit}
-              theme={settings.theme}
+              theme={studioTheme}
               activeTab={activeTab}
               onSelectTab={handleSelectTab}
             />
 
-            {/* iPhone-First Mobile Bottom Glass Navigation */}
+            {/* Floating Mobile Dock */}
             <MobileBottomNav
               activeTab={activeTab}
               onSelectTab={handleSelectTab}
-              theme={settings.theme}
-              liquidGlass={settings.liquidGlass}
+              onOpenInstall={() => setIsInstallModalOpen(true)}
+              theme={studioTheme}
+              liquidGlass={glassEnabled}
             />
 
-            {/* Middle Calendar */}
+            {/* Main Workspace Viewport */}
             <main className="flex-1 flex flex-col h-full overflow-hidden relative">
-              {!keyStatus.hasBufferKey || !keyStatus.hasGeminiKey ? (
-                <div
-                  className={`px-4 py-2 text-xs border-b flex items-center justify-between gap-3 shrink-0 ${
-                    isLight
-                      ? 'bg-neutral-100 border-neutral-200 text-neutral-900'
-                      : 'bg-[#0e1015] border-[#1c1e24] text-[#d4d4d8]'
-                  }`}
-                >
-                  <span>
-                    {!keyStatus.hasBufferKey && !keyStatus.hasGeminiKey
-                      ? 'Connect your Buffer and Gemini API keys to sync channels and analyze videos.'
-                      : !keyStatus.hasBufferKey
-                      ? 'Connect your Buffer API key to load your channels and schedule.'
-                      : 'Connect your Gemini API key to generate grounded video titles automatically.'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenKeyModal(!keyStatus.hasBufferKey ? 1 : 2)}
-                    className={`px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer shrink-0 ${
-                      isLight ? 'bg-black text-white' : 'bg-white text-black'
-                    }`}
+              {(!keyStatus.hasBufferKey || !keyStatus.hasGeminiKey) && (
+                <div className="px-4 sm:px-7 pt-3 shrink-0">
+                  <LiquidGlassSurface
+                    enabled={glassEnabled}
+                    isLight={isLight}
+                    className="px-4 py-2.5 text-xs flex items-center justify-between gap-3"
                   >
-                    Connect Keys
-                  </button>
-                </div>
-              ) : null}
-
-              {appBanner && (
-                <div
-                  role="status"
-                  className={`px-4 py-2 text-xs border-b flex items-center justify-between gap-3 shrink-0 ${
-                    isLight
-                      ? 'bg-amber-50 border-amber-200 text-amber-900'
-                      : 'bg-amber-950/35 border-amber-500/25 text-amber-200'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>{appBanner}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setAppBanner(null)}
-                    aria-label="Dismiss notice"
-                    className="p-0.5 rounded hover:bg-black/10 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
+                    <span className="opacity-90">
+                      {!keyStatus.hasBufferKey && !keyStatus.hasGeminiKey
+                        ? 'Connect your Buffer and Gemini API keys to sync channels and analyze videos.'
+                        : !keyStatus.hasBufferKey
+                        ? 'Connect your Buffer API key to load your channels and schedule.'
+                        : 'Connect your Gemini API key to generate grounded video titles automatically.'}
+                    </span>
+                    <LiquidGlassButton
+                      size="sm"
+                      variant="primary"
+                      isLight={isLight}
+                      liquidGlass={glassEnabled}
+                      onClick={() => handleOpenKeyModal(!keyStatus.hasBufferKey ? 1 : 2)}
+                    >
+                      Connect Keys
+                    </LiquidGlassButton>
+                  </LiquidGlassSurface>
                 </div>
               )}
 
-              {activeTab === 'library' ? (
+              {appBanner && (
+                <div className="px-4 sm:px-7 pt-2 shrink-0">
+                  <LiquidGlassSurface
+                    enabled={glassEnabled}
+                    isLight={isLight}
+                    className="px-4 py-2.5 text-xs flex items-center justify-between gap-3 border-amber-400/35"
+                  >
+                    <div className="flex items-center gap-2 text-amber-200">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                      <span>{appBanner}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAppBanner(null)}
+                      aria-label="Dismiss notice"
+                      className="p-1 rounded-lg hover:bg-white/10 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </LiquidGlassSurface>
+                </div>
+              )}
+
+              {activeTab === 'home' ? (
+                <HomeDashboardView
+                  currentUser={authUser}
+                  appName={settings.appName}
+                  channels={channels}
+                  posts={scheduledPosts}
+                  keyStatus={keyStatus}
+                  rateLimit={rateLimit}
+                  nextOpenTimeLabel={nextOpenSpot.label}
+                  onEditPost={(post) => setEditingPost(post)}
+                  onOpenUpload={() => {
+                    setTargetDateKey(nextOpenSpot.dateKey);
+                    setTargetTime(undefined);
+                    setIsUploadWizardOpen(true);
+                  }}
+                  onOpenSettings={() => setIsSettingsOpen(true)}
+                  onOpenKeyModal={handleOpenKeyModal}
+                  onNavigateTab={handleSelectTab}
+                />
+              ) : activeTab === 'library' ? (
                 <ContentLibraryView
                   posts={scheduledPosts}
                   channels={channels}
-                  theme={settings.theme}
-                  liquidGlass={settings.liquidGlass}
+                  theme={studioTheme}
+                  liquidGlass={glassEnabled}
                   onEditPost={(post) => setEditingPost(post)}
                   onDeletePost={handleDeletePost}
                   onDuplicateDraft={handleDuplicateDraft}
@@ -693,71 +818,113 @@ export default function App() {
                   }}
                 />
               ) : activeTab === 'ai-studio' ? (
-                <div className="flex-1 p-6 overflow-y-auto space-y-4 font-sans">
+                <div className="flex-1 p-5 sm:p-8 overflow-y-auto space-y-5 font-sans pb-24 md:pb-8">
                   <div>
-                    <h2 className="text-lg font-extrabold text-white">AI Studio & Video Grounding</h2>
-                    <p className="text-xs text-[#9ea3ae]">Generate grounded video titles, captions, hashtags, and variations using Gemini API.</p>
-                  </div>
-                  <div className="p-6 rounded-2xl border border-amber-500/30 bg-amber-950/20 space-y-3">
-                    <h3 className="text-sm font-bold text-amber-200">Gemini API Integration Status</h3>
-                    <p className="text-xs text-amber-300/80 leading-relaxed">
-                      {keyStatus.hasGeminiKey
-                        ? 'Your Gemini API key is securely configured. Use the Upload Wizard when scheduling videos to automatically run AI video analysis and title generation.'
-                        : 'Gemini API key is not yet connected. Click below to connect your key and unlock automated AI video content generation.'}
+                    <h2 className="text-xl font-extrabold tracking-tight">
+                      AI Studio & Video Grounding
+                    </h2>
+                    <p className="text-xs opacity-75 mt-1">
+                      Generate grounded video titles, captions, hashtags, and variations using Gemini API.
                     </p>
-                    {!keyStatus.hasGeminiKey && (
-                      <LiquidGlassButton
-                        isLight={isLight}
-                        liquidGlass={settings.liquidGlass}
-                        onClick={() => handleOpenKeyModal(2)}
-                      >
-                        Connect Gemini Key
-                      </LiquidGlassButton>
-                    )}
                   </div>
+                  <LiquidGlassSurface
+                    enabled={glassEnabled}
+                    isLight={isLight}
+                    className="p-6 space-y-4 max-w-2xl"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Sparkles className="w-4 h-4 text-amber-400" />
+                      <h3 className="text-sm font-extrabold">Gemini API Integration Status</h3>
+                    </div>
+                    <p className="text-xs opacity-80 leading-relaxed">
+                      {keyStatus.hasGeminiKey
+                        ? 'Your Gemini API key is encrypted and active on the backend. Launch Upload Video anytime to analyze footage and generate grounded titles.'
+                        : 'Gemini API key is not yet connected. Connect your key below to unlock automated AI video inspection and title generation.'}
+                    </p>
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      {!keyStatus.hasGeminiKey ? (
+                        <LiquidGlassButton
+                          isLight={isLight}
+                          liquidGlass={glassEnabled}
+                          onClick={() => handleOpenKeyModal(2)}
+                        >
+                          Connect Gemini Key
+                        </LiquidGlassButton>
+                      ) : (
+                        <LiquidGlassButton
+                          isLight={isLight}
+                          liquidGlass={glassEnabled}
+                          onClick={() => {
+                            setTargetDateKey(nextOpenSpot.dateKey);
+                            setTargetTime(undefined);
+                            setIsUploadWizardOpen(true);
+                          }}
+                        >
+                          Analyze & Schedule Video
+                        </LiquidGlassButton>
+                      )}
+                    </div>
+                  </LiquidGlassSurface>
                 </div>
               ) : activeTab === 'analytics' ? (
                 <AnalyticsView
                   channels={channels}
                   keyStatus={keyStatus}
-                  theme={settings.theme}
-                  liquidGlass={settings.liquidGlass}
+                  theme={studioTheme}
+                  liquidGlass={glassEnabled}
                   onOpenKeyModal={handleOpenKeyModal}
                 />
               ) : activeTab === 'social' ? (
-                <div className="flex-1 p-6 overflow-y-auto space-y-4 font-sans">
+                <div className="flex-1 p-5 sm:p-8 overflow-y-auto space-y-5 font-sans pb-24 md:pb-8">
                   <div>
-                    <h2 className="text-lg font-extrabold text-white">Connected Social Accounts</h2>
-                    <p className="text-xs text-[#9ea3ae]">Manage your Buffer-connected channels and platforms.</p>
+                    <h2 className="text-xl font-extrabold tracking-tight">
+                      Connected Social Accounts
+                    </h2>
+                    <p className="text-xs opacity-75 mt-1">
+                      Manage your Buffer-connected channels and platforms.
+                    </p>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {channels.length === 0 ? (
-                      <div className="p-6 rounded-2xl border border-[#22242c] bg-[#111318] text-center space-y-3 col-span-full">
-                        <p className="text-xs text-[#7b808c]">No social channels connected via Buffer yet.</p>
+                      <LiquidGlassSurface
+                        enabled={glassEnabled}
+                        isLight={isLight}
+                        className="p-8 text-center space-y-3 col-span-full"
+                      >
+                        <p className="text-xs opacity-75">
+                          No social channels connected via Buffer yet.
+                        </p>
                         <LiquidGlassButton
                           isLight={isLight}
-                          liquidGlass={settings.liquidGlass}
+                          liquidGlass={glassEnabled}
                           onClick={() => handleOpenKeyModal(1)}
                         >
                           Connect Buffer Account
                         </LiquidGlassButton>
-                      </div>
+                      </LiquidGlassSurface>
                     ) : (
                       channels.map((ch) => (
-                        <div key={ch.id} className="p-4 rounded-2xl border border-[#22242c] bg-[#111318] flex items-center justify-between">
-                          <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center font-bold text-white">
+                        <LiquidGlassSurface
+                          key={ch.id}
+                          enabled={glassEnabled}
+                          isLight={isLight}
+                          className="p-4 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-10 h-10 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center font-bold shrink-0">
                               {ch.service.charAt(0).toUpperCase()}
                             </div>
-                            <div>
-                              <p className="text-xs font-bold text-white">{ch.name}</p>
-                              <p className="text-[10px] text-[#7b808c] capitalize">{ch.service}</p>
+                            <div className="min-w-0">
+                              <p className="text-xs font-extrabold truncate">{ch.name}</p>
+                              <p className="text-[11px] opacity-70 capitalize truncate">
+                                {ch.service} {ch.isQueuePaused ? '· Paused' : ''}
+                              </p>
                             </div>
                           </div>
-                          <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                          <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-400/30 shrink-0">
                             Connected
                           </span>
-                        </div>
+                        </LiquidGlassSurface>
                       ))
                     )}
                   </div>
@@ -792,9 +959,12 @@ export default function App() {
                   onOpenUploadForDate={handleOpenUploadForDate}
                   onEditPost={(post) => setEditingPost(post)}
                   onDeletePost={handleDeletePost}
+                  onSyncMonthHistory={handleSyncMonthHistory}
+                  isSyncingHistory={isSyncingHistory}
+                  hasBufferKey={keyStatus.hasBufferKey}
                   channels={channels}
                   selectedChannelId={selectedChannelId}
-                  theme={settings.theme}
+                  theme={studioTheme}
                 />
               )}
             </main>
@@ -809,22 +979,22 @@ export default function App() {
               defaultDateKey={targetDateKey || nextOpenSpot.dateKey}
               defaultTime={targetTime || nextOpenSpot.time}
               keyStatus={keyStatus}
-              theme={settings.theme}
-              liquidGlass={settings.liquidGlass}
+              theme={studioTheme}
+              liquidGlass={glassEnabled}
               onPostQueued={handlePostQueued}
               onOpenKeyModal={handleOpenKeyModal}
             />
 
-            {/* Right-Click Edit Post Modal */}
+            {/* Edit Scheduled Post / Read-Only Historical Post Modal */}
             <EditPostModal
               post={editingPost}
-              theme={settings.theme}
-              liquidGlass={settings.liquidGlass}
+              theme={studioTheme}
+              liquidGlass={glassEnabled}
               onClose={() => setEditingPost(null)}
               onSave={handleSaveEditedPost}
             />
 
-            {/* Account & Studio Settings Modal */}
+            {/* Account & Live Appearance Studio Settings Modal */}
             <SettingsModal
               isOpen={isSettingsOpen}
               onClose={() => setIsSettingsOpen(false)}
@@ -846,8 +1016,8 @@ export default function App() {
             <InstallPwaModal
               isOpen={isInstallModalOpen}
               onClose={() => setIsInstallModalOpen(false)}
-              theme={settings.theme}
-              liquidGlass={settings.liquidGlass}
+              theme={studioTheme}
+              liquidGlass={glassEnabled}
             />
           </motion.div>
         </div>

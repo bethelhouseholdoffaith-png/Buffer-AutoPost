@@ -1,4 +1,6 @@
+import crypto from 'crypto';
 import type { Express, NextFunction, Request, Response } from 'express';
+import multer from 'multer';
 import {
   clearSessionCookie,
   getSessionTokenFromReq,
@@ -15,12 +17,14 @@ import {
   createSession,
   createUser,
   deleteUserScheduledPost,
+  deleteUserWallpaper,
   getUserByEmail,
   getUserById,
   getUserChannels,
   getUserCredentials,
   getUserPreferences,
   getUserScheduledPosts,
+  getUserWallpaper,
   getUserWithPasswordById,
   initDatabase,
   listUserSessions,
@@ -32,12 +36,56 @@ import {
   revokeAllUserSessions,
   revokeSessionById,
   saveUserPreferences,
+  saveUserWallpaper,
   updateLastLogin,
+  updateUserOnboarding,
   updateUserPassword,
   updateUserProfile,
   upsertUserScheduledPost,
   type DbUser,
 } from './db.js';
+
+const WALLPAPER_MAX_BYTES = 1024 * 1024; // Strict 1 MB Turso BLOB comfort cap
+
+const wallpaperUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: WALLPAPER_MAX_BYTES },
+});
+
+function detectImageMimeFromMagicBytes(buf: Buffer): 'image/png' | 'image/jpeg' | 'image/webp' | null {
+  if (!buf || buf.length < 12) return null;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // WebP: RIFF....WEBP
+  if (
+    buf[0] === 0x52 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x46 &&
+    buf[8] === 0x57 &&
+    buf[9] === 0x45 &&
+    buf[10] === 0x42 &&
+    buf[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
 
 declare global {
   namespace Express {
@@ -223,8 +271,11 @@ export function registerAuthRoutes(app: Express) {
       const user = await createUser({
         email,
         displayName,
+        companyName: String(req.body?.companyName || '').trim() || 'AutoBuffer',
         password,
         role: 'admin',
+        onboardingCompleted: true,
+        onboardingStep: 7,
       });
 
       const session = await createSession({
@@ -288,12 +339,16 @@ export function registerAuthRoutes(app: Express) {
         });
       }
 
+      const companyName = String(req.body?.companyName || '').trim();
       // Explicitly force standard 'user' role regardless of any client payload
       const user = await createUser({
         email,
         displayName,
+        companyName,
         password,
         role: 'user',
+        onboardingCompleted: false,
+        onboardingStep: 5,
       });
 
       const session = await createSession({
@@ -604,12 +659,129 @@ export function registerAuthRoutes(app: Express) {
     return res.json({ success: revoked });
   });
 
+  app.patch('/api/account/onboarding', requireAuth, async (req, res) => {
+    try {
+      const stepRaw = req.body?.step;
+      const completedRaw = req.body?.completed;
+      const companyNameRaw = req.body?.companyName;
+
+      const updatedUser = await updateUserOnboarding(req.authUser!.id, {
+        onboardingStep: stepRaw !== undefined ? Number(stepRaw) : undefined,
+        onboardingCompleted: completedRaw !== undefined ? Boolean(completedRaw) : undefined,
+        companyName: companyNameRaw !== undefined ? String(companyNameRaw) : undefined,
+        advanceOnly: Boolean(req.body?.advanceOnly),
+      });
+      const preferences = await getUserPreferences(req.authUser!.id);
+      return res.json({ success: true, user: updatedUser, preferences });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || 'Failed to save onboarding progress.',
+      });
+    }
+  });
+
   app.put('/api/account/preferences', requireAuth, async (req, res) => {
     try {
       const updated = await saveUserPreferences(req.authUser!.id, req.body || {});
       return res.json({ success: true, preferences: updated });
     } catch {
       return res.status(500).json({ success: false, error: 'Failed to save preferences.' });
+    }
+  });
+
+  app.post('/api/account/wallpaper', requireAuth, (req, res) => {
+    wallpaperUpload.single('wallpaper')(req, res, async (uploadErr: any) => {
+      if (uploadErr) {
+        if (uploadErr.code === 'LIMIT_FILE_SIZE') {
+          return res.status(413).json({
+            success: false,
+            error: 'Wallpaper exceeds the 1 MB limit after compression. Choose a slightly smaller image.',
+          });
+        }
+        return res.status(400).json({
+          success: false,
+          error: uploadErr.message || 'Could not process wallpaper upload.',
+        });
+      }
+
+      if (!req.file || !req.file.buffer || req.file.buffer.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'No wallpaper image file was provided.',
+        });
+      }
+
+      if (req.file.buffer.length > WALLPAPER_MAX_BYTES) {
+        return res.status(413).json({
+          success: false,
+          error: 'Wallpaper must be 1 MB or smaller.',
+        });
+      }
+
+      const detectedMime = detectImageMimeFromMagicBytes(req.file.buffer);
+      if (!detectedMime) {
+        return res.status(415).json({
+          success: false,
+          error: 'Unsupported wallpaper format. Please upload a valid PNG, JPEG, or WebP image.',
+        });
+      }
+
+      try {
+        const sha256 = crypto.createHash('sha256').update(req.file.buffer).digest('hex');
+        const saved = await saveUserWallpaper(req.authUser!.id, {
+          mimeType: detectedMime,
+          data: new Uint8Array(req.file.buffer),
+          sha256,
+        });
+        return res.json({
+          success: true,
+          version: saved.sha256,
+          mimeType: saved.mimeType,
+          sizeBytes: saved.sizeBytes,
+          updatedAt: saved.updatedAt,
+          preferences: saved.preferences,
+        });
+      } catch (err: any) {
+        return res.status(500).json({
+          success: false,
+          error: err?.message || 'Failed to store custom wallpaper in cloud database.',
+        });
+      }
+    });
+  });
+
+  app.get('/api/account/wallpaper', requireAuth, async (req, res) => {
+    try {
+      const record = await getUserWallpaper(req.authUser!.id);
+      if (!record) {
+        return res.status(404).json({ success: false, error: 'No custom wallpaper stored.' });
+      }
+
+      const etag = `"${record.sha256}"`;
+      const ifNoneMatch = String(req.headers['if-none-match'] || '').trim();
+      res.setHeader('ETag', etag);
+      res.setHeader('X-Wallpaper-Version', record.sha256);
+      res.setHeader('Cache-Control', 'private, max-age=0, must-revalidate');
+
+      if (ifNoneMatch === etag || ifNoneMatch === record.sha256) {
+        return res.status(304).end();
+      }
+
+      res.setHeader('Content-Type', record.mimeType);
+      res.setHeader('Content-Length', String(record.data.byteLength));
+      return res.send(Buffer.from(record.data));
+    } catch {
+      return res.status(500).json({ success: false, error: 'Failed to retrieve custom wallpaper.' });
+    }
+  });
+
+  app.delete('/api/account/wallpaper', requireAuth, async (req, res) => {
+    try {
+      const preferences = await deleteUserWallpaper(req.authUser!.id);
+      return res.json({ success: true, preferences });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Failed to remove custom wallpaper.' });
     }
   });
 
