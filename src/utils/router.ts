@@ -13,6 +13,7 @@ export type DashboardTab =
 
 export type AppRoute =
   | { kind: 'public'; slug: WebsitePageSlug }
+  | { kind: 'legal'; page: 'privacy' | 'terms' }
   | { kind: 'login' }
   | { kind: 'register' }
   | { kind: 'invite'; code: string }
@@ -52,6 +53,8 @@ export function parseRoute(pathname: string): AppRoute {
   if (clean === '/features') return { kind: 'public', slug: 'features' };
   if (clean === '/pricing') return { kind: 'public', slug: 'pricing' };
   if (clean === '/contact') return { kind: 'public', slug: 'contact' };
+  if (clean === '/privacy' || clean === '/privacy-policy') return { kind: 'legal', page: 'privacy' };
+  if (clean === '/terms' || clean === '/terms-of-service') return { kind: 'legal', page: 'terms' };
   if (clean === '/login' || clean === '/signin') return { kind: 'login' };
   if (clean === '/register' || clean === '/signup' || clean === '/onboarding') {
     return { kind: 'register' };
@@ -97,6 +100,8 @@ export function routeToPath(route: AppRoute): string {
   switch (route.kind) {
     case 'public':
       return route.slug === 'home' ? '/' : `/${route.slug}`;
+    case 'legal':
+      return `/${route.page}`;
     case 'login':
       return '/login';
     case 'register':

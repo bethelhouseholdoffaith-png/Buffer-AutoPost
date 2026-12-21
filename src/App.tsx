@@ -21,8 +21,11 @@ import { AnalyticsView } from './components/AnalyticsView';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { AdminDashboard } from './features/admin/AdminDashboard';
 import { PublicWebsite } from './features/website/PublicWebsite';
+import { LegalPage } from './features/legal/LegalPage';
 import { InviteAcceptPage } from './features/organizations/InviteAcceptPage';
 import { OrganizationSettingsModal } from './features/organizations/OrganizationSettingsModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { usePWAInstall } from './hooks/usePWAInstall';
 import { AppearanceProvider, useAppearance } from './context/AppearanceContext';
 import { DEFAULT_APPEARANCE_SETTINGS, toStudioTheme } from './styles/appearanceTheme';
 import {
@@ -139,6 +142,7 @@ interface AppWorkspaceProps {
 
 function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspaceProps) {
   const { appearance, isLight, effectiveReduceMotion, setSavedAppearance } = useAppearance();
+  const pwa = usePWAInstall();
   const glassEnabled = appearance.enableLiquidGlass;
   const studioTheme = toStudioTheme(appearance.appearanceMode);
 
@@ -693,6 +697,27 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
     );
   }
 
+  // Legal pages (/privacy, /terms) accessible whether signed in or signed out
+  if (route.kind === 'legal' && !initialResetToken) {
+    return (
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={`route-legal-${route.page}`}
+          initial={effectiveReduceMotion ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
+          transition={{ duration: effectiveReduceMotion ? 0.1 : 0.48, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <LegalPage
+            page={route.page}
+            isAuthenticated={Boolean(authUser)}
+            onNavigate={navigateToPath}
+          />
+        </motion.div>
+      </AnimatePresence>
+    );
+  }
+
   // Public marketing website (/, /about, /features, /pricing, /contact)
   if (route.kind === 'public' && !initialResetToken) {
     return (
@@ -702,7 +727,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
           initial={effectiveReduceMotion ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
-          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: effectiveReduceMotion ? 0.1 : 0.52, ease: [0.22, 1, 0.36, 1] }}
         >
           <PublicWebsite
             slug={route.slug}
@@ -931,7 +956,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
               }}
               onOpenKeyModal={handleOpenKeyModal}
               onOpenSettings={() => setIsSettingsOpen(true)}
-              onOpenInstall={() => setIsInstallModalOpen(true)}
+              onOpenInstall={pwa.isInstalled ? undefined : () => setIsInstallModalOpen(true)}
               onOpenAdmin={authUser.role === 'admin' ? navigateToAdmin : undefined}
               onLogout={handleLogout}
               onRefreshChannels={() => loadBufferBootstrap(true)}
@@ -959,7 +984,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
             <MobileBottomNav
               activeTab={activeTab}
               onSelectTab={handleSelectTab}
-              onOpenInstall={() => setIsInstallModalOpen(true)}
+              onOpenInstall={pwa.isInstalled ? undefined : () => setIsInstallModalOpen(true)}
               theme={studioTheme}
               liquidGlass={glassEnabled}
             />
@@ -1020,15 +1045,21 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                 </div>
               )}
 
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={`tab-${activeTab}`}
-                  initial={effectiveReduceMotion ? false : { opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={effectiveReduceMotion ? undefined : { opacity: 0, y: -4 }}
-                  transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                  className="flex-1 flex flex-col min-h-0 overflow-hidden"
-                >
+              <ErrorBoundary
+                inline
+                fallbackTitle="Workspace view unavailable"
+                fallbackMessage="This section encountered an error while rendering. Return to Home or try again."
+                onGoHome={() => handleSelectTab('home')}
+              >
+                <AnimatePresence mode="wait">
+                  <motion.div
+                    key={`tab-${activeTab}`}
+                    initial={effectiveReduceMotion ? false : { opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={effectiveReduceMotion ? undefined : { opacity: 0, y: -6 }}
+                    transition={{ duration: effectiveReduceMotion ? 0.1 : 0.48, ease: [0.22, 1, 0.36, 1] }}
+                    className="flex-1 flex flex-col min-h-0 overflow-hidden"
+                  >
                   {activeTab === 'home' ? (
                     <HomeDashboardView
                       currentUser={authUser}
@@ -1244,55 +1275,77 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                   )}
                 </motion.div>
               </AnimatePresence>
+              </ErrorBoundary>
             </main>
 
             {/* 4-Step Upload Wizard Modal */}
-            <UploadWizardModal
-              isOpen={isUploadWizardOpen}
+            <ErrorBoundary
+              fallbackTitle="Upload wizard unavailable"
+              fallbackMessage="We safely stopped the upload wizard after an unexpected error. Your existing posts are safe."
               onClose={() => setIsUploadWizardOpen(false)}
-              channels={channels}
-              selectedChannelId={selectedChannelId}
-              nextBufferSpotLabel={nextOpenSpot.label}
-              defaultDateKey={targetDateKey || nextOpenSpot.dateKey}
-              defaultTime={targetTime || nextOpenSpot.time}
-              keyStatus={keyStatus}
-              theme={studioTheme}
-              liquidGlass={glassEnabled}
-              onPostQueued={handlePostQueued}
-              onOpenKeyModal={handleOpenKeyModal}
-            />
+              onGoHome={() => {
+                setIsUploadWizardOpen(false);
+                handleSelectTab('home');
+              }}
+            >
+              <UploadWizardModal
+                isOpen={isUploadWizardOpen}
+                onClose={() => setIsUploadWizardOpen(false)}
+                channels={channels}
+                selectedChannelId={selectedChannelId}
+                nextBufferSpotLabel={nextOpenSpot.label}
+                defaultDateKey={targetDateKey || nextOpenSpot.dateKey}
+                defaultTime={targetTime || nextOpenSpot.time}
+                keyStatus={keyStatus}
+                theme={studioTheme}
+                liquidGlass={glassEnabled}
+                onPostQueued={handlePostQueued}
+                onOpenKeyModal={handleOpenKeyModal}
+              />
+            </ErrorBoundary>
 
             {/* Edit Scheduled Post / Read-Only Historical Post Modal */}
-            <EditPostModal
-              post={editingPost}
-              theme={studioTheme}
-              liquidGlass={glassEnabled}
+            <ErrorBoundary
+              fallbackTitle="Post editor unavailable"
               onClose={() => setEditingPost(null)}
-              onSave={handleSaveEditedPost}
-            />
+            >
+              <EditPostModal
+                post={editingPost}
+                theme={studioTheme}
+                liquidGlass={glassEnabled}
+                onClose={() => setEditingPost(null)}
+                onSave={handleSaveEditedPost}
+              />
+            </ErrorBoundary>
 
             {/* Account & Live Appearance Studio Settings Modal */}
-            <SettingsModal
-              isOpen={isSettingsOpen}
+            <ErrorBoundary
+              fallbackTitle="Settings unavailable"
               onClose={() => setIsSettingsOpen(false)}
-              currentUser={authUser}
-              onUserUpdated={(updated) => setAuthUser(updated)}
-              onLogout={handleLogout}
-              settings={settings}
-              onSaveSettings={handleSaveSettings}
-              keyStatus={keyStatus}
-              channels={channels}
-              onChannelsUpdated={(next) => setChannels(next)}
-              rateLimit={rateLimit}
-              onOpenKeyOnboarding={handleOpenKeyModal}
-              onClearIntegrationKey={handleClearIntegrationKey}
-              onRuntimeChanged={bootSession}
-            />
+            >
+              <SettingsModal
+                isOpen={isSettingsOpen}
+                onClose={() => setIsSettingsOpen(false)}
+                currentUser={authUser}
+                onUserUpdated={(updated) => setAuthUser(updated)}
+                onLogout={handleLogout}
+                settings={settings}
+                onSaveSettings={handleSaveSettings}
+                keyStatus={keyStatus}
+                channels={channels}
+                onChannelsUpdated={(next) => setChannels(next)}
+                rateLimit={rateLimit}
+                onOpenKeyOnboarding={handleOpenKeyModal}
+                onClearIntegrationKey={handleClearIntegrationKey}
+                onRuntimeChanged={bootSession}
+              />
+            </ErrorBoundary>
 
             {/* Install PWA Modal */}
             <InstallPwaModal
               isOpen={isInstallModalOpen}
               onClose={() => setIsInstallModalOpen(false)}
+              pwa={pwa}
               theme={studioTheme}
               liquidGlass={glassEnabled}
             />

@@ -269,6 +269,20 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                 {link.label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => go('/privacy')}
+              className="text-xs font-medium text-white/55 hover:text-white transition-colors cursor-pointer"
+            >
+              Privacy Policy
+            </button>
+            <button
+              type="button"
+              onClick={() => go('/terms')}
+              className="text-xs font-medium text-white/55 hover:text-white transition-colors cursor-pointer"
+            >
+              Terms of Service
+            </button>
           </div>
         </div>
       </footer>

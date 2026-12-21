@@ -273,7 +273,11 @@ export async function registerAccount(
   email: string,
   password: string,
   companyName?: string,
-  options?: { skipPersonalOrg?: boolean }
+  options?: {
+    skipPersonalOrg?: boolean;
+    acceptedTermsVersion?: string;
+    acceptedPrivacyVersion?: string;
+  }
 ): Promise<AuthSnapshot & { success: boolean; error?: string; status?: number }> {
   const data = await apiFetch<AuthSnapshot>('/api/auth/register', {
     method: 'POST',
@@ -283,6 +287,8 @@ export async function registerAccount(
       password,
       companyName,
       skipPersonalOrg: options?.skipPersonalOrg,
+      acceptedTermsVersion: options?.acceptedTermsVersion,
+      acceptedPrivacyVersion: options?.acceptedPrivacyVersion,
     }),
   });
   return {

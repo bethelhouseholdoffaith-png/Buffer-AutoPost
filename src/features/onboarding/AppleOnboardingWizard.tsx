@@ -58,6 +58,8 @@ import {
   searchOrganizationsPublic,
   updateOnboardingProgress,
 } from '../../services/studioApi';
+import { LEGAL_POLICY_VERSION } from '../legal/legalContent';
+import { navigateToPath } from '../../utils/router';
 
 const SESSION_DRAFT_KEY = 'autobuffer_onboarding_draft_v1';
 
@@ -372,6 +374,8 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
           ? await bootstrapFirstAdmin(displayName.trim(), email.trim(), password, cleanedCompany || 'AutoBuffer')
           : await registerAccount(displayName.trim(), email.trim(), password, cleanedCompany, {
               skipPersonalOrg: usingInvite,
+              acceptedTermsVersion: LEGAL_POLICY_VERSION,
+              acceptedPrivacyVersion: LEGAL_POLICY_VERSION,
             });
 
         if (!res.success || !res.user) {
@@ -1330,8 +1334,29 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
         </div>
       </main>
 
-      <footer className="max-w-3xl w-full mx-auto text-center text-[11px] opacity-60 pb-safe">
-        AutoBuffer Studio · Apple-Inspired Liquid Glass Workspace
+      <footer className="max-w-3xl w-full mx-auto text-center text-[11px] opacity-70 pb-safe space-y-1">
+        {!authedUser && (
+          <p>
+            By creating an account, you agree to the{' '}
+            <button
+              type="button"
+              onClick={() => navigateToPath('/terms')}
+              className="underline hover:opacity-100 cursor-pointer"
+            >
+              Terms of Service
+            </button>{' '}
+            and{' '}
+            <button
+              type="button"
+              onClick={() => navigateToPath('/privacy')}
+              className="underline hover:opacity-100 cursor-pointer"
+            >
+              Privacy Policy
+            </button>
+            .
+          </p>
+        )}
+        <p className="opacity-75">AutoBuffer Studio · Apple-Inspired Liquid Glass Workspace</p>
       </footer>
     </motion.div>
   );

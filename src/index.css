@@ -8,13 +8,16 @@
   --font-apple: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", sans-serif;
   --font-mono-apple: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Motion — calm, spring-damped Apple curves */
+  /* Motion — calm, fluid, slower Apple curves */
   --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --motion-ease-standard: cubic-bezier(0.25, 0.1, 0.25, 1);
   --motion-spring: cubic-bezier(0.32, 0.72, 0, 1);
   --motion-scale: 1;
-  --motion-duration-fast: calc(150ms * var(--motion-scale));
-  --motion-duration-medium: calc(260ms * var(--motion-scale));
+  --motion-duration-fast: calc(240ms * var(--motion-scale));
+  --motion-duration-medium: calc(380ms * var(--motion-scale));
+  --motion-duration-panel: calc(560ms * var(--motion-scale));
+  --motion-duration-slow: calc(740ms * var(--motion-scale));
+  --motion-duration-page: calc(820ms * var(--motion-scale));
 
   /* Backdrop & Scrim */
   --bg-wallpaper: #0e1420;
@@ -471,6 +474,45 @@ input[type="range"].lg-slider::-moz-range-thumb {
   outline-offset: 2px;
 }
 
+/* ========================================================================== */
+/* Loading Skeletons & Truthful Indeterminate Progress                        */
+/* ========================================================================== */
+@keyframes lg-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.lg-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--control-bg) 25%,
+    var(--control-bg-hover) 50%,
+    var(--control-bg) 75%
+  );
+  background-size: 200% 100%;
+  animation: lg-shimmer 2.1s var(--motion-ease-standard) infinite;
+}
+
+@keyframes lg-indeterminate {
+  0% {
+    transform: translateX(-110%);
+  }
+  50% {
+    transform: translateX(120%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.lg-indeterminate-bar {
+  animation: lg-indeterminate 1.9s var(--motion-ease-standard) infinite;
+}
+
 /* Reduced motion honors both OS preference and user Appearance toggle */
 .reduce-motion *,
 .reduce-motion *::before,
@@ -480,6 +522,11 @@ input[type="range"].lg-slider::-moz-range-thumb {
   transition-duration: 0.01ms !important;
 }
 
+.reduce-motion .lg-skeleton,
+.reduce-motion .lg-indeterminate-bar {
+  animation: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -487,5 +534,9 @@ input[type="range"].lg-slider::-moz-range-thumb {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  .lg-skeleton,
+  .lg-indeterminate-bar {
+    animation: none !important;
   }
 }

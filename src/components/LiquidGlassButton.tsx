@@ -60,7 +60,7 @@ export const LiquidGlassButton: React.FC<LiquidGlassButtonProps> = ({
     <button
       type={type}
       disabled={disabled}
-      className={`relative inline-flex items-center justify-center whitespace-nowrap shrink-0 tracking-[-0.011em] transition-[background-color,border-color,color,transform,filter,opacity] duration-150 ease-out cursor-pointer select-none border disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+      className={`relative inline-flex items-center justify-center whitespace-nowrap shrink-0 tracking-[-0.011em] transition-[background-color,border-color,color,transform,filter,opacity,box-shadow] duration-260 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer select-none border disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
         !prefersReducedMotion ? 'active:scale-[0.97]' : ''
       } ${sizeClasses} ${variantClasses()} ${className}`}
       {...props}

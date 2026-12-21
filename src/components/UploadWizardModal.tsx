@@ -164,9 +164,24 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
   );
 
   const [scheduledLocallyOnly, setScheduledLocallyOnly] = useState(false);
+  const [isPolishingText, setIsPolishingText] = useState(false);
+  const [polishError, setPolishError] = useState<string | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
+
+  const revokePreviewUrl = () => {
+    if (previewUrlRef.current) {
+      try {
+        URL.revokeObjectURL(previewUrlRef.current);
+      } catch {
+        // ignore revoke failures
+      }
+      previewUrlRef.current = null;
+    }
+  };
 
   useEffect(() => {
     if (isOpen) {
+      revokePreviewUrl();
       setStep(1);
       setDirection('left');
       setVideoMetadata(null);
@@ -188,6 +203,8 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
       setPostingError(null);
       setCreatedBufferIds({});
       setScheduledLocallyOnly(false);
+      setIsPolishingText(false);
+      setPolishError(null);
       setTargetChannelId(
         selectedChannelId && selectedChannelId !== 'all' ? selectedChannelId : 'all'
       );
@@ -200,8 +217,19 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
         activeXhrRef.current.abort();
         activeXhrRef.current = null;
       }
+      revokePreviewUrl();
     }
   }, [isOpen, selectedChannelId, defaultDateKey, defaultTime]);
+
+  useEffect(() => {
+    return () => {
+      if (activeXhrRef.current) {
+        activeXhrRef.current.abort();
+        activeXhrRef.current = null;
+      }
+      revokePreviewUrl();
+    };
+  }, []);
 
   if (!isOpen) return null;
 
@@ -214,8 +242,40 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
     activeChannels.some((c) => c.service.toLowerCase().includes(keyword));
 
   // Upload once & analyze via studioApi (express proxy in backend mode, direct Gemini Files API in static GitHub Pages mode)
+  const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
   const handleFileSelect = async (file: File) => {
-    const localUrl = URL.createObjectURL(file);
+    if (
+      analysisPhase === 'uploading' ||
+      analysisPhase === 'processing' ||
+      analysisPhase === 'analyzing' ||
+      analysisPhase === 'generating'
+    ) {
+      return;
+    }
+
+    if (file.type && !file.type.startsWith('video/')) {
+      setAnalysisPhase('error');
+      setAnalysisErrorCode('UNSUPPORTED_VIDEO_FORMAT');
+      setAnalysisError('Please select a valid video file (MP4, MOV, WebM, or M4V).');
+      return;
+    }
+
+    if (file.size > MAX_VIDEO_BYTES) {
+      setAnalysisPhase('error');
+      setAnalysisErrorCode('FILE_TOO_LARGE');
+      setAnalysisError('This file exceeds the 200 MB upload limit. Choose a smaller video.');
+      return;
+    }
+
+    revokePreviewUrl();
+    let localUrl = '';
+    try {
+      localUrl = URL.createObjectURL(file);
+      previewUrlRef.current = localUrl;
+    } catch {
+      localUrl = '';
+    }
+
     setVideoMetadata({
       file,
       filename: file.name,
@@ -238,46 +298,54 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
     setUploadByteProgress(0);
     setAnalysisPhase('uploading');
 
-    const data = await uploadAndAnalyzeVideo({
-      file,
-      hasGeminiKey: keyStatus.hasGeminiKey,
-      onUploadProgress: (pct) => setUploadByteProgress(pct),
-      onPhaseChange: (phase) => setAnalysisPhase(phase),
-      registerXhr: (xhr) => {
-        activeXhrRef.current = xhr;
-      },
-    });
+    try {
+      const data = await uploadAndAnalyzeVideo({
+        file,
+        hasGeminiKey: keyStatus.hasGeminiKey,
+        onUploadProgress: (pct) => setUploadByteProgress(pct),
+        onPhaseChange: (phase) => setAnalysisPhase(phase),
+        registerXhr: (xhr) => {
+          activeXhrRef.current = xhr;
+        },
+      });
 
-    if (data.uploadId) setUploadId(data.uploadId);
-    if (data.publicVideoUrl) setPublicVideoUrl(data.publicVideoUrl);
+      if (data.uploadId) setUploadId(data.uploadId);
+      if (data.publicVideoUrl) setPublicVideoUrl(data.publicVideoUrl);
 
-    if (data.success) {
-      if (keyStatus.hasGeminiKey && data.title) {
-        setActiveTitle(data.title);
-        setAlternatives(Array.isArray(data.alternatives) ? data.alternatives : []);
-        setContentSummary(data.content_summary || '');
-        setAnalysisPhase('ready');
-        setDirection('left');
-        setStep(2);
+      if (data.success) {
+        if (keyStatus.hasGeminiKey && data.title) {
+          setActiveTitle(data.title);
+          setAlternatives(Array.isArray(data.alternatives) ? data.alternatives : []);
+          setContentSummary(data.content_summary || '');
+          setAnalysisPhase('ready');
+          setDirection('left');
+          setStep(2);
+        } else {
+          setRequiresGeminiConnect(true);
+          setAnalysisErrorCode('INVALID_API_KEY');
+          setAnalysisPhase('error');
+          setAnalysisError(
+            'Gemini API key is not connected. Connect Gemini to analyze the video, or enter a manual title below.'
+          );
+          setDirection('left');
+          setStep(2);
+        }
       } else {
-        setRequiresGeminiConnect(true);
-        setAnalysisErrorCode('INVALID_API_KEY');
+        setRequiresGeminiConnect(Boolean(data.requiresGeminiKey || !keyStatus.hasGeminiKey));
+        setAnalysisErrorCode(data.errorCode || 'UNKNOWN_ERROR');
         setAnalysisPhase('error');
-        setAnalysisError(
-          'Gemini API key is not connected. Connect Gemini to analyze the video, or enter a manual title below.'
-        );
-        setDirection('left');
-        setStep(2);
+        setAnalysisError(data.error || 'Gemini analysis failed. Please retry.');
+        if (data.uploadId) {
+          setDirection('left');
+          setStep(2);
+        }
       }
-    } else {
-      setRequiresGeminiConnect(Boolean(data.requiresGeminiKey || !keyStatus.hasGeminiKey));
-      setAnalysisErrorCode(data.errorCode || 'UNKNOWN_ERROR');
+    } catch {
       setAnalysisPhase('error');
-      setAnalysisError(data.error || 'Gemini analysis failed. Please retry.');
-      if (data.uploadId) {
-        setDirection('left');
-        setStep(2);
-      }
+      setAnalysisErrorCode('UPLOAD_ERROR');
+      setAnalysisError('Upload failed unexpectedly. Please check your connection and try again.');
+    } finally {
+      activeXhrRef.current = null;
     }
   };
 
@@ -332,9 +400,6 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
 
   const handleRetryAnalysis = () => runExistingVideoAnalysis(false);
   const handleRegenerateTitle = () => runExistingVideoAnalysis(true);
-
-  const [isPolishingText, setIsPolishingText] = useState(false);
-  const [polishError, setPolishError] = useState<string | null>(null);
 
   const handlePolishTitleText = async () => {
     if (!activeTitle.trim() || isPolishingText) return;
@@ -423,66 +488,50 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
       }
     }
 
-    const bufferRequestPromise = scheduleBufferPosts({
-      channelIds: targetIds,
-      channelServices,
-      text: activeTitle.trim(),
-      uploadId,
-      thumbnailOffset: thumbnailOffsetMs,
-      schedulingType: scheduleMode === 'custom' ? 'custom' : 'automatic',
-      dueAt: dueAtIso,
-      platformOptions,
-    });
+    try {
+      const bufferData = await scheduleBufferPosts({
+        channelIds: targetIds,
+        channelServices,
+        text: activeTitle.trim(),
+        uploadId,
+        thumbnailOffset: thumbnailOffsetMs,
+        schedulingType: scheduleMode === 'custom' ? 'custom' : 'automatic',
+        dueAt: dueAtIso,
+        platformOptions,
+      });
 
-    // Exact 0.25s delay before progress advances
-    setTimeout(() => {
-      const startTime = performance.now();
-      const duration = 1400;
+      setIsSubmittingToBuffer(false);
 
-      const tick = async (nowTime: number) => {
-        const ratio = Math.min((nowTime - startTime) / duration, 1);
-        const eased = Math.round((1 - Math.pow(1 - ratio, 3)) * 100);
-        setScheduleProgress(eased);
+      if (!bufferData || !bufferData.success) {
+        setScheduleProgress(0);
+        setPostingError(
+          bufferData?.error ||
+            'The post was not scheduled. Review the channel and time, then try again.'
+        );
+        return;
+      }
 
-        if (ratio < 1) {
-          requestAnimationFrame(tick);
-        } else {
-          try {
-            const bufferData = await bufferRequestPromise;
-            setIsSubmittingToBuffer(false);
-
-            if (!bufferData || !bufferData.success) {
-              setPostingError(
-                bufferData?.error ||
-                  'The post was not scheduled. Review the channel and time, then try again.'
-              );
-              return;
-            }
-
-            const idsMap: Record<string, string> = {};
-            for (const r of bufferData.results || []) {
-              if (r.success && r.post?.id) {
-                idsMap[r.channelId] = r.post.id;
-              }
-            }
-            setCreatedBufferIds(idsMap);
-            setLatestRateLimit(bufferData.rateLimit);
-            setScheduledLocallyOnly(Boolean(bufferData.localOnlyStatic));
-
-            setTimeout(() => {
-              setStep('success');
-            }, 140);
-          } catch {
-            setIsSubmittingToBuffer(false);
-            setPostingError(
-              'The post was not scheduled. Review the channel and time, then try again.'
-            );
-          }
+      const idsMap: Record<string, string> = {};
+      for (const r of bufferData.results || []) {
+        if (r.success && r.post?.id) {
+          idsMap[r.channelId] = r.post.id;
         }
-      };
+      }
+      setCreatedBufferIds(idsMap);
+      setLatestRateLimit(bufferData.rateLimit);
+      setScheduledLocallyOnly(Boolean(bufferData.localOnlyStatic));
+      setScheduleProgress(100);
 
-      requestAnimationFrame(tick);
-    }, 250);
+      setTimeout(() => {
+        setStep('success');
+      }, prefersReducedMotion ? 80 : 280);
+    } catch {
+      setIsSubmittingToBuffer(false);
+      setScheduleProgress(0);
+      setPostingError(
+        'The post was not scheduled. Review the channel and time, then try again.'
+      );
+    }
   };
 
   const handleAnimationComplete = () => {
@@ -527,21 +576,32 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
 
   const slideVariants = {
     initial: (dir: 'left' | 'right') =>
-      prefersReducedMotion ? { opacity: 0 } : { x: dir === 'left' ? 40 : -40, opacity: 0 },
+      prefersReducedMotion ? { opacity: 0 } : { x: dir === 'left' ? 32 : -32, opacity: 0, scale: 0.985 },
     animate: {
       x: 0,
       opacity: 1,
-      transition: { duration: prefersReducedMotion ? 0.12 : 0.26, ease: [0.16, 1, 0.3, 1] as const },
+      scale: 1,
+      transition: { duration: prefersReducedMotion ? 0.12 : 0.56, ease: [0.22, 1, 0.36, 1] as const },
     },
     exit: (dir: 'left' | 'right') =>
       prefersReducedMotion
         ? { opacity: 0 }
-        : { x: dir === 'left' ? -40 : 40, opacity: 0, transition: { duration: 0.2 } },
+        : { x: dir === 'left' ? -28 : 28, opacity: 0, scale: 0.99, transition: { duration: 0.32, ease: [0.22, 1, 0.36, 1] as const } },
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/80 backdrop-blur-md flex items-center justify-center p-4 select-none">
-      <div className="w-full max-w-xl">
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: prefersReducedMotion ? 0.12 : 0.42, ease: [0.22, 1, 0.36, 1] }}
+      className="fixed inset-0 z-50 overflow-y-auto bg-black/75 backdrop-blur-md flex items-center justify-center p-4 select-none"
+    >
+      <motion.div
+        initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 18, scale: 0.97 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: prefersReducedMotion ? 0.12 : 0.62, ease: [0.22, 1, 0.36, 1] }}
+        className="w-full max-w-xl"
+      >
         <LiquidGlassSurface
           enabled={liquidGlass}
           isLight={isLight}
@@ -1481,19 +1541,28 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
                       </div>
                       <div className="w-full max-w-sm space-y-1.5">
                         <div
-                          className={`h-1.5 w-full rounded-full overflow-hidden ${
+                          className={`h-1.5 w-full rounded-full overflow-hidden relative ${
                             isLight ? 'bg-neutral-200' : 'bg-[#1c1f26]'
                           }`}
                         >
-                          <div
-                            className={`h-full transition-all duration-75 ${
-                              isLight ? 'bg-black' : 'bg-white'
-                            }`}
-                            style={{ width: `${scheduleProgress}%` }}
-                          />
+                          {scheduleProgress === 100 ? (
+                            <div
+                              className={`h-full w-full transition-all duration-500 ${
+                                isLight ? 'bg-black' : 'bg-white'
+                              }`}
+                            />
+                          ) : (
+                            <div
+                              className={`lg-indeterminate-bar absolute inset-y-0 left-0 w-2/5 rounded-full ${
+                                isLight ? 'bg-black' : 'bg-white'
+                              }`}
+                            />
+                          )}
                         </div>
-                        <p className="text-xs font-mono tabular-nums text-[#8e929c]">
-                          {scheduleProgress}%
+                        <p className="text-xs font-medium text-[#8e929c]">
+                          {scheduleProgress === 100
+                            ? 'Confirmed by Buffer'
+                            : 'Waiting for Buffer confirmation…'}
                         </p>
                       </div>
                     </>
@@ -1527,7 +1596,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
             </AnimatePresence>
           </div>
         </LiquidGlassSurface>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 };

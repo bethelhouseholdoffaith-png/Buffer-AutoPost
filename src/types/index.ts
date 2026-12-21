@@ -127,6 +127,9 @@ export interface AuthUser {
   hasSeenWelcome: boolean;
   onboardingCompleted?: boolean;
   onboardingStep?: number;
+  acceptedTermsVersion?: string | null;
+  acceptedPrivacyVersion?: string | null;
+  policyAcceptedAt?: number | null;
   createdAt: number;
   updatedAt: number;
   lastLoginAt: number | null;

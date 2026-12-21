@@ -28,6 +28,7 @@ import {
 } from '../../components/LiquidGlassPrimitives';
 import { AppleOnboardingWizard } from '../onboarding/AppleOnboardingWizard';
 import { toStudioTheme } from '../../styles/appearanceTheme';
+import { navigateToPath } from '../../utils/router';
 
 type AuthMode = 'login' | 'register' | 'forgot' | 'reset';
 
@@ -547,8 +548,23 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         </div>
       </main>
 
-      <footer className="max-w-5xl w-full mx-auto text-center text-[11px] opacity-55 pb-safe">
-        AutoBuffer Video Studio
+      <footer className="max-w-5xl w-full mx-auto flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] opacity-65 pb-safe">
+        <span>AutoBuffer Video Studio</span>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
+          onClick={() => navigateToPath('/privacy')}
+          className="hover:underline cursor-pointer"
+        >
+          Privacy Policy
+        </button>
+        <button
+          type="button"
+          onClick={() => navigateToPath('/terms')}
+          className="hover:underline cursor-pointer"
+        >
+          Terms of Service
+        </button>
       </footer>
     </div>
   );

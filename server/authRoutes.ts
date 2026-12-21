@@ -390,6 +390,14 @@ export function registerAuthRoutes(app: Express) {
 
       const companyName = String(req.body?.companyName || '').trim();
       const skipPersonalOrg = Boolean(req.body?.skipPersonalOrg);
+      const acceptedTermsVersion =
+        typeof req.body?.acceptedTermsVersion === 'string'
+          ? req.body.acceptedTermsVersion.trim().slice(0, 64)
+          : null;
+      const acceptedPrivacyVersion =
+        typeof req.body?.acceptedPrivacyVersion === 'string'
+          ? req.body.acceptedPrivacyVersion.trim().slice(0, 64)
+          : null;
       // Explicitly force standard 'user' role regardless of any client payload
       const user = await createUser({
         email,
@@ -399,6 +407,8 @@ export function registerAuthRoutes(app: Express) {
         role: 'user',
         onboardingCompleted: false,
         onboardingStep: 5,
+        acceptedTermsVersion,
+        acceptedPrivacyVersion,
       });
 
       if (!skipPersonalOrg) {

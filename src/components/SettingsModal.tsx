@@ -37,6 +37,7 @@ import {
 } from './LiquidGlassPrimitives';
 import { PlatformIcon } from './PlatformIcon';
 import { useAppearance } from '../context/AppearanceContext';
+import { navigateToPath } from '../utils/router';
 import {
   APPEARANCE_PRESETS,
   BUILTIN_WALLPAPERS,
@@ -1446,7 +1447,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               Log Out
             </LiquidGlassButton>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-3 flex-wrap">
+              <div className="hidden sm:flex items-center gap-3 text-[11.5px] opacity-70 mr-1">
+                <a
+                  href="/privacy"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    handleCloseDiscardPreview();
+                    navigateToPath('/privacy');
+                  }}
+                  className="hover:underline hover:opacity-100"
+                >
+                  Privacy
+                </a>
+                <a
+                  href="/terms"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    handleCloseDiscardPreview();
+                    navigateToPath('/terms');
+                  }}
+                  className="hover:underline hover:opacity-100"
+                >
+                  Terms
+                </a>
+              </div>
               <LiquidGlassButton
                 variant="ghost"
                 size="sm"

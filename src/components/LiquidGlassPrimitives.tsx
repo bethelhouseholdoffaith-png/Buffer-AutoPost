@@ -110,7 +110,7 @@ export const LiquidGlassToggle: React.FC<LiquidGlassToggleProps> = ({
           transition={
             prefersReducedMotion
               ? { duration: 0.01 }
-              : { type: 'spring', stiffness: 520, damping: 34 }
+              : { type: 'spring', stiffness: 340, damping: 32 }
           }
           className="inline-block h-[20px] w-[20px] rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.28)]"
           style={{
@@ -235,7 +235,7 @@ export function LiquidGlassSegmentedControl<T extends string>({
                 transition={
                   prefersReducedMotion
                     ? { duration: 0.01 }
-                    : { type: 'spring', stiffness: 460, damping: 36 }
+                    : { type: 'spring', stiffness: 310, damping: 32 }
                 }
                 className={`absolute inset-0 rounded-[8px] border ${
                   isLight
@@ -329,10 +329,10 @@ export function LiquidGlassDropdown<T extends string>({
       <AnimatePresence>
         {open && (
           <motion.div
-            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98 }}
+            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98 }}
-            transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: prefersReducedMotion ? 0.08 : 0.34, ease: [0.22, 1, 0.36, 1] }}
             className="absolute left-0 right-0 mt-1.5 z-50"
           >
             <LiquidGlassSurface
@@ -419,15 +419,15 @@ export const LiquidGlassDialog: React.FC<LiquidGlassDialogProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.16 }}
+          transition={{ duration: prefersReducedMotion ? 0.1 : 0.42, ease: [0.22, 1, 0.36, 1] }}
           onClick={onClose}
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-md"
         >
           <motion.div
-            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97, y: 10 }}
+            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 16 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.98, y: 6 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97, y: 10 }}
+            transition={{ duration: prefersReducedMotion ? 0.1 : 0.56, ease: [0.22, 1, 0.36, 1] }}
             onClick={(e) => e.stopPropagation()}
             className={`w-full ${maxWidthClass} max-h-[90vh] flex flex-col`}
           >

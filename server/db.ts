@@ -79,6 +79,9 @@ export interface DbUser {
   hasSeenWelcome: boolean;
   onboardingCompleted: boolean;
   onboardingStep: number;
+  acceptedTermsVersion?: string | null;
+  acceptedPrivacyVersion?: string | null;
+  policyAcceptedAt?: number | null;
   createdAt: number;
   updatedAt: number;
   lastLoginAt: number | null;
@@ -471,6 +474,9 @@ export async function initDatabase(): Promise<void> {
       `ALTER TABLE users ADD COLUMN onboarding_completed INTEGER NOT NULL DEFAULT 0`,
       `ALTER TABLE users ADD COLUMN onboarding_step INTEGER NOT NULL DEFAULT 1`,
       `ALTER TABLE users ADD COLUMN company_name TEXT NOT NULL DEFAULT ''`,
+      `ALTER TABLE users ADD COLUMN accepted_terms_version TEXT`,
+      `ALTER TABLE users ADD COLUMN accepted_privacy_version TEXT`,
+      `ALTER TABLE users ADD COLUMN policy_accepted_at INTEGER`,
       `ALTER TABLE user_preferences ADD COLUMN appearance_json TEXT`,
       `ALTER TABLE scheduled_posts ADD COLUMN status TEXT DEFAULT 'scheduled'`,
       `ALTER TABLE scheduled_posts ADD COLUMN media_type TEXT DEFAULT 'video'`,
@@ -595,6 +601,9 @@ function mapUserRow(row: any): DbUser {
     onboardingCompleted:
       row.onboarding_completed !== undefined ? Boolean(row.onboarding_completed) : true,
     onboardingStep: clampInt(row.onboarding_step, 1, 7, 7),
+    acceptedTermsVersion: row.accepted_terms_version ? String(row.accepted_terms_version) : null,
+    acceptedPrivacyVersion: row.accepted_privacy_version ? String(row.accepted_privacy_version) : null,
+    policyAcceptedAt: row.policy_accepted_at != null ? Number(row.policy_accepted_at) : null,
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
     lastLoginAt: row.last_login_at != null ? Number(row.last_login_at) : null,
@@ -654,6 +663,9 @@ export async function createUser(params: {
   role?: UserRole;
   onboardingCompleted?: boolean;
   onboardingStep?: number;
+  acceptedTermsVersion?: string | null;
+  acceptedPrivacyVersion?: string | null;
+  policyAcceptedAt?: number | null;
 }): Promise<DbUser> {
   await initDatabase();
   const db = getDb();
@@ -664,10 +676,22 @@ export async function createUser(params: {
   const companyName = (params.companyName || '').trim().slice(0, 80);
   const onboardingCompleted = params.onboardingCompleted === true ? 1 : 0;
   const onboardingStep = clampInt(params.onboardingStep, 1, 7, onboardingCompleted ? 7 : 5);
+  const acceptedTermsVersion = params.acceptedTermsVersion
+    ? String(params.acceptedTermsVersion).trim().slice(0, 64)
+    : null;
+  const acceptedPrivacyVersion = params.acceptedPrivacyVersion
+    ? String(params.acceptedPrivacyVersion).trim().slice(0, 64)
+    : null;
+  const policyAcceptedAt =
+    acceptedTermsVersion || acceptedPrivacyVersion
+      ? Number.isFinite(Number(params.policyAcceptedAt))
+        ? Number(params.policyAcceptedAt)
+        : now
+      : null;
 
   await db.execute({
-    sql: `INSERT INTO users (id, email, display_name, company_name, password_hash, role, status, has_seen_welcome, onboarding_completed, onboarding_step, created_at, updated_at, last_login_at)
-          VALUES (?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, ?, ?, ?)`,
+    sql: `INSERT INTO users (id, email, display_name, company_name, password_hash, role, status, has_seen_welcome, onboarding_completed, onboarding_step, accepted_terms_version, accepted_privacy_version, policy_accepted_at, created_at, updated_at, last_login_at)
+          VALUES (?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       id,
       normalizedEmail,
@@ -677,6 +701,9 @@ export async function createUser(params: {
       role,
       onboardingCompleted,
       onboardingStep,
+      acceptedTermsVersion,
+      acceptedPrivacyVersion,
+      policyAcceptedAt,
       now,
       now,
       now,
