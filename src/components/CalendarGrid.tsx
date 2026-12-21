@@ -8,9 +8,7 @@ import {
   Trash2,
   PauseCircle,
   X,
-  History,
   RefreshCw,
-  CheckCircle2,
   Eye,
 } from 'lucide-react';
 import { BufferChannel, PlatformPostOptions } from '../types';
@@ -89,7 +87,6 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
   const daysOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const shortDaysOfWeek = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-  // Right-click (and touch long-press) context menu state
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -167,44 +164,33 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
   const weekRows = Math.ceil(cells.length / 7);
 
   return (
-    <div className="flex-1 flex flex-col h-full font-sans overflow-hidden relative p-2 sm:p-4 pb-24 md:pb-4">
+    <div className="flex-1 flex flex-col h-full overflow-hidden relative p-3 sm:p-5 pb-24 md:pb-5">
       <LiquidGlassSurface
+        material="frosted"
         enabled={glassEnabled}
         isLight={isLight}
         className="flex-1 flex flex-col h-full overflow-hidden"
       >
-        {/* Calendar Navigation Header */}
-        <div
-          className={`px-3 sm:px-5 py-3 border-b flex items-center justify-between flex-wrap gap-2 shrink-0 ${
-            isLight ? 'border-slate-900/10 bg-white/30' : 'border-white/10 bg-white/[0.03]'
-          }`}
-        >
-          <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+        {/* Header Bar */}
+        <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--divider-subtle)] flex items-center justify-between flex-wrap gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={onPrevMonth}
-                className={`p-1.5 rounded-xl border transition cursor-pointer ${
-                  isLight
-                    ? 'border-slate-900/15 hover:bg-white/70 text-slate-800'
-                    : 'border-white/15 hover:bg-white/15 text-slate-200'
-                }`}
+                className="w-8 h-8 rounded-[9px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--control-bg-hover)] transition-colors cursor-pointer"
                 title="Previous Month"
                 aria-label="Previous Month"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-              <h2 className="text-sm sm:text-base font-extrabold tracking-tight px-2 tabular-nums">
+              <h2 className="text-[16px] sm:text-[18px] apple-section-title px-2 tabular-nums text-[var(--text-primary)] min-w-[140px] text-center">
                 {monthName}
               </h2>
               <button
                 type="button"
                 onClick={onNextMonth}
-                className={`p-1.5 rounded-xl border transition cursor-pointer ${
-                  isLight
-                    ? 'border-slate-900/15 hover:bg-white/70 text-slate-800'
-                    : 'border-white/15 hover:bg-white/15 text-slate-200'
-                }`}
+                className="w-8 h-8 rounded-[9px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--control-bg-hover)] transition-colors cursor-pointer"
                 title="Next Month"
                 aria-label="Next Month"
               >
@@ -214,7 +200,7 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
 
             <LiquidGlassButton
               size="sm"
-              variant={isViewingCurrentMonth ? 'primary' : 'secondary'}
+              variant={isViewingCurrentMonth ? 'secondary' : 'ghost'}
               isLight={isLight}
               liquidGlass={glassEnabled}
               onClick={onToday}
@@ -236,36 +222,31 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
                   />
                 }
               >
-                {isSyncingHistory ? 'Syncing Month...' : 'Sync Month History'}
+                {isSyncingHistory ? 'Syncing…' : 'Sync Month'}
               </LiquidGlassButton>
             )}
           </div>
 
-          <div className="flex items-center gap-2 text-xs tabular-nums opacity-80">
-            <span>Next Open Spot</span>
-            <span aria-hidden="true">·</span>
-            <strong className="font-bold">{nextOpenTimeLabel}</strong>
+          <div className="text-[12px] tabular-nums text-[var(--text-secondary)]">
+            Next open slot ·{' '}
+            <strong className="font-medium text-[var(--text-primary)]">{nextOpenTimeLabel}</strong>
           </div>
         </div>
 
-        {/* Paused Queue Feedback Notice */}
+        {/* Paused Queue Notice */}
         {pausedNotice && (
           <div
             role="status"
-            className={`px-4 py-2 border-b flex items-center justify-between text-xs shrink-0 ${
-              isLight
-                ? 'bg-amber-50/75 border-amber-300/40 text-amber-950'
-                : 'bg-amber-500/10 border-amber-400/25 text-amber-100'
-            }`}
+            className="px-4 py-2 border-b border-[var(--divider-subtle)] bg-[var(--semantic-amber-soft)] text-[var(--text-primary)] flex items-center justify-between text-[12px] shrink-0"
           >
             <span className="flex items-center gap-2">
-              <PauseCircle className="w-3.5 h-3.5 shrink-0 opacity-75" />
+              <PauseCircle className="w-3.5 h-3.5 shrink-0 text-[var(--semantic-amber)]" />
               <span>{pausedNotice}</span>
             </span>
             <button
               type="button"
               onClick={() => setPausedNotice(null)}
-              className="p-0.5 rounded hover:bg-white/10 cursor-pointer"
+              className="w-6 h-6 rounded-full flex items-center justify-center hover:bg-[var(--control-bg-hover)] cursor-pointer"
               aria-label="Dismiss notice"
             >
               <X className="w-3.5 h-3.5" />
@@ -273,18 +254,12 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
           </div>
         )}
 
-        {/* Weekday Column Headers */}
-        <div
-          className={`grid grid-cols-7 border-b text-[11px] font-bold tracking-wide shrink-0 ${
-            isLight ? 'border-slate-900/10 bg-white/25' : 'border-white/10 bg-white/[0.02]'
-          }`}
-        >
+        {/* Weekday Headers */}
+        <div className="grid grid-cols-7 border-b border-[var(--divider-subtle)] text-[11px] font-medium text-[var(--text-tertiary)] shrink-0">
           {daysOfWeek.map((day, idx) => (
             <div
               key={day}
-              className={`py-2 text-center border-r last:border-r-0 opacity-70 ${
-                isLight ? 'border-slate-900/10' : 'border-white/10'
-              }`}
+              className="py-2 text-center border-r last:border-r-0 border-[var(--divider-subtle)]"
             >
               <span className="hidden md:inline">{day}</span>
               <span className="md:hidden">{shortDaysOfWeek[idx]}</span>
@@ -292,7 +267,7 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
           ))}
         </div>
 
-        {/* Dynamic Viewport Grid */}
+        {/* Calendar Grid */}
         <div
           className="flex-1 grid grid-cols-7 overflow-y-auto"
           style={{
@@ -304,10 +279,8 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
               return (
                 <div
                   key={cell.key}
-                  className={`min-w-0 border-r border-b ${
-                    isLight
-                      ? 'border-slate-900/10 bg-slate-900/[0.03]'
-                      : 'border-white/10 bg-black/15'
+                  className={`min-w-0 border-r border-b border-[var(--divider-subtle)] ${
+                    isLight ? 'bg-slate-900/[0.025]' : 'bg-black/[0.12]'
                   }`}
                 />
               );
@@ -323,7 +296,6 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
             const occupiedTimes = new Set(
               postsForDate.map((p) => p.time.trim().replace(/^0/, '').toUpperCase())
             );
-
             const remainingSlots = scheduleSlots.filter(
               (slot) => !occupiedTimes.has(slot.formattedTime.replace(/^0/, '').toUpperCase())
             );
@@ -331,39 +303,28 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
             return (
               <div
                 key={cell.key}
-                className={`min-w-0 p-1.5 sm:p-2 border-r border-b flex flex-col justify-between gap-1.5 transition group/cell relative ${
-                  isLight ? 'border-slate-900/10' : 'border-white/10'
-                } ${
+                className={`min-w-0 p-1.5 sm:p-2 border-r border-b border-[var(--divider-subtle)] flex flex-col justify-between gap-1.5 transition-colors group/cell relative ${
                   cell.isToday
-                    ? isLight
-                      ? 'ring-2 ring-inset ring-slate-900/70 bg-white/45'
-                      : 'ring-2 ring-inset ring-white/80 bg-white/[0.09]'
+                    ? 'bg-[var(--control-bg-hover)]'
                     : isNextSpotDay
-                    ? isLight
-                      ? 'ring-1 ring-inset ring-sky-500/45 bg-sky-50/40'
-                      : 'ring-1 ring-inset ring-sky-400/45 bg-sky-400/[0.06]'
-                    : isLight
-                    ? 'hover:bg-white/35'
-                    : 'hover:bg-white/[0.04]'
+                    ? 'bg-[var(--accent-soft)]'
+                    : 'hover:bg-[var(--control-bg)]'
                 }`}
               >
-                {/* Day Header */}
-                <div className="flex items-center justify-between gap-1 text-xs min-w-0">
+                {/* Day Number Header */}
+                <div className="flex items-center justify-between gap-1 min-w-0">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span
-                      className={`font-bold tabular-nums shrink-0 ${
+                      className={`tabular-nums shrink-0 ${
                         cell.isToday
-                          ? isLight
-                            ? 'px-1.5 py-0.5 rounded-md bg-slate-900 text-white text-[11px] leading-none'
-                            : 'px-1.5 py-0.5 rounded-md bg-white text-slate-950 text-[11px] leading-none'
-                          : 'text-[11px] sm:text-xs opacity-90'
+                          ? 'w-6 h-6 rounded-full bg-[var(--accent)] text-white text-[11px] font-semibold flex items-center justify-center'
+                          : 'text-[11.5px] font-medium text-[var(--text-secondary)] pl-0.5'
                       }`}
                     >
                       {cell.dayNumber}
                     </span>
-
-                    {isNextSpotDay && (
-                      <span className="hidden md:inline-block text-[10px] font-bold text-sky-400 truncate">
+                    {isNextSpotDay && !cell.isToday && (
+                      <span className="hidden md:inline-block text-[10px] font-medium text-[var(--accent)] truncate">
                         Next
                       </span>
                     )}
@@ -374,17 +335,13 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
                     onClick={() => onOpenUploadForDate(cell.dateKey)}
                     title={`Schedule post for ${cell.dateKey}`}
                     aria-label={`Schedule post for ${cell.dateKey}`}
-                    className={`opacity-0 group-hover/cell:opacity-100 focus:opacity-100 p-1 rounded-lg transition cursor-pointer shrink-0 ${
-                      isLight
-                        ? 'bg-slate-900/10 hover:bg-slate-900 hover:text-white text-slate-700'
-                        : 'bg-white/10 hover:bg-white hover:text-slate-950 text-slate-200'
-                    }`}
+                    className="opacity-0 group-hover/cell:opacity-100 focus:opacity-100 w-6 h-6 rounded-[7px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--control-bg-active)] transition-all cursor-pointer shrink-0"
                   >
-                    <Plus className="w-3 h-3 stroke-[2.5]" />
+                    <Plus className="w-3.5 h-3.5" strokeWidth={2} />
                   </button>
                 </div>
 
-                {/* Scheduled & Imported Published Posts */}
+                {/* Posts */}
                 <div className="space-y-1 flex-1 min-w-0">
                   {postsForDate.map((post) => {
                     const isPublished =
@@ -421,58 +378,46 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
                         }}
                         title={
                           isPublished
-                            ? 'Imported published post · Click to view details'
-                            : 'Click or right-click to Edit / Delete'
+                            ? 'Published post · Click to inspect'
+                            : 'Click to edit or right-click for actions'
                         }
-                        className={`min-w-0 p-1.5 rounded-xl border transition cursor-pointer space-y-0.5 backdrop-blur-md ${
+                        className={`min-w-0 p-1.5 rounded-[10px] border transition-colors cursor-pointer space-y-0.5 ${
                           isPublished
-                            ? isLight
-                              ? 'border-emerald-500/35 bg-emerald-500/12 hover:border-emerald-600/60'
-                              : 'border-emerald-400/30 bg-emerald-500/12 hover:border-emerald-300/60'
-                            : isLight
-                            ? 'border-white/80 bg-white/65 hover:border-slate-900/40'
-                            : 'border-white/15 bg-white/[0.08] hover:border-white/45'
+                            ? 'border-[color-mix(in_srgb,var(--semantic-green)_24%,transparent)] bg-[var(--semantic-green-soft)] hover:brightness-105'
+                            : 'border-[var(--divider-subtle)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)]'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-1 text-[9px] sm:text-[10px] min-w-0">
+                        <div className="flex items-center justify-between gap-1 text-[9.5px] min-w-0">
                           <div className="flex items-center gap-1 min-w-0">
                             {post.channelId === 'all' ? (
-                              <Globe className="w-2.5 h-2.5 sm:w-3 sm:h-3 shrink-0" />
+                              <Globe className="w-2.5 h-2.5 shrink-0 text-[var(--text-secondary)]" />
                             ) : (
-                              <PlatformIcon service={post.service} size={12} />
+                              <PlatformIcon service={post.service} size={11} />
                             )}
-                            <span className="font-bold truncate">{post.channelName}</span>
+                            <span className="font-medium truncate text-[var(--text-primary)]">
+                              {post.channelName}
+                            </span>
                           </div>
-                          <span className="font-mono tabular-nums shrink-0 text-[8px] sm:text-[9px] opacity-80">
+                          <span className="tabular-nums shrink-0 text-[9px] text-[var(--text-tertiary)]">
                             {post.time}
                           </span>
                         </div>
 
-                        <p className="text-[10px] sm:text-[11px] font-semibold whitespace-normal break-words leading-snug line-clamp-2">
+                        <p className="text-[10.5px] font-medium whitespace-normal break-words leading-snug line-clamp-2 text-[var(--text-primary)]">
                           {post.title}
                         </p>
 
                         {isPublished && (
-                          <div className="flex items-center gap-1 text-[9px] font-bold text-emerald-400 pt-0.5">
-                            {post.isImported ? (
-                              <>
-                                <History className="w-2.5 h-2.5 shrink-0" />
-                                <span className="truncate">Imported · Sent</span>
-                              </>
-                            ) : (
-                              <>
-                                <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
-                                <span>Published</span>
-                              </>
-                            )}
-                          </div>
+                          <p className="text-[9px] font-medium text-[var(--semantic-green)] truncate">
+                            {post.isImported ? 'Imported · Sent' : 'Published'}
+                          </p>
                         )}
                       </div>
                     );
                   })}
                 </div>
 
-                {/* Active & Paused Buffer Posting Schedule Slots */}
+                {/* Queue Slots */}
                 {remainingSlots.length > 0 && (
                   <div className="pt-0.5 flex flex-wrap gap-1 min-w-0">
                     {remainingSlots.map((slot) => {
@@ -489,18 +434,13 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
                             type="button"
                             onClick={() =>
                               setPausedNotice(
-                                `${cell.dateKey} at ${slot.formattedTime} is paused in Buffer. Unpause this day or channel queue in Buffer to schedule into it.`
+                                `${cell.dateKey} at ${slot.formattedTime} is paused in Buffer.`
                               )
                             }
                             title={`Paused in Buffer (${slot.formattedTime})`}
-                            aria-label={`${slot.formattedTime} Paused`}
-                            className={`text-[8px] sm:text-[10px] font-medium tabular-nums px-1.5 py-0.5 rounded-lg border border-dashed opacity-50 transition cursor-not-allowed flex items-center gap-1 ${
-                              isLight ? 'border-slate-900/25' : 'border-white/20'
-                            }`}
+                            className="text-[9px] sm:text-[10px] font-normal tabular-nums px-1.5 py-0.5 rounded-[7px] border border-dashed border-[var(--divider-subtle)] text-[var(--text-tertiary)] opacity-60 cursor-not-allowed"
                           >
-                            <span>{slot.formattedTime}</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-semibold">Paused</span>
+                            {slot.formattedTime}
                           </button>
                         );
                       }
@@ -510,15 +450,11 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
                           key={slot.rawTime}
                           type="button"
                           onClick={() => onOpenUploadForDate(cell.dateKey, slot.formattedTime)}
-                          title={`Queue into Buffer ${slot.formattedTime} schedule slot`}
-                          className={`text-[8px] sm:text-[10px] font-semibold tabular-nums px-1.5 py-0.5 rounded-lg border transition cursor-pointer ${
+                          title={`Queue into Buffer ${slot.formattedTime} slot`}
+                          className={`text-[9px] sm:text-[10px] font-medium tabular-nums px-1.5 py-0.5 rounded-[7px] border transition-colors cursor-pointer ${
                             isExactNextSlot
-                              ? isLight
-                                ? 'border-slate-900/50 bg-slate-900 text-white'
-                                : 'border-sky-300/60 bg-sky-400/20 text-sky-200 hover:bg-sky-400 hover:text-slate-950'
-                              : isLight
-                              ? 'border-slate-900/15 bg-white/50 text-slate-700 hover:bg-slate-900 hover:text-white'
-                              : 'border-white/15 bg-white/[0.05] text-slate-300 hover:bg-white hover:text-slate-950'
+                              ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white'
+                              : 'border-[var(--divider-subtle)] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--control-bg-hover)]'
                           }`}
                         >
                           {slot.formattedTime}
@@ -533,7 +469,7 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
         </div>
       </LiquidGlassSurface>
 
-      {/* Right-Click Context Menu */}
+      {/* Floating Liquid Context Menu */}
       {contextMenu && (
         <div
           onClick={(e) => e.stopPropagation()}
@@ -543,7 +479,14 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
           }}
           className="fixed z-50 w-44"
         >
-          <LiquidGlassSurface enabled={glassEnabled} isLight={isLight} elevated className="py-1.5">
+          <LiquidGlassSurface
+            material="liquid"
+            enabled={glassEnabled}
+            isLight={isLight}
+            elevated
+            className="p-1.5 rounded-[14px]"
+            style={{ borderRadius: '14px' }}
+          >
             {contextMenu.post.isImported || contextMenu.post.status === 'published' ? (
               <button
                 type="button"
@@ -552,12 +495,10 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
                   setContextMenu(null);
                   onEditPost(target);
                 }}
-                className={`w-full px-3.5 py-2 flex items-center gap-2.5 text-xs font-semibold text-left cursor-pointer ${
-                  isLight ? 'hover:bg-slate-900 hover:text-white' : 'hover:bg-white hover:text-slate-950'
-                }`}
+                className="w-full px-3 py-2 rounded-[9px] flex items-center gap-2.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--control-bg-hover)] text-left cursor-pointer"
               >
                 <Eye className="w-3.5 h-3.5" />
-                <span>View Post Details</span>
+                <span>View Details</span>
               </button>
             ) : (
               <>
@@ -568,11 +509,7 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
                     setContextMenu(null);
                     onEditPost(target);
                   }}
-                  className={`w-full px-3.5 py-2 flex items-center gap-2.5 text-xs font-semibold text-left cursor-pointer ${
-                    isLight
-                      ? 'hover:bg-slate-900 hover:text-white'
-                      : 'hover:bg-white hover:text-slate-950'
-                  }`}
+                  className="w-full px-3 py-2 rounded-[9px] flex items-center gap-2.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--control-bg-hover)] text-left cursor-pointer"
                 >
                   <Edit3 className="w-3.5 h-3.5" />
                   <span>Edit Post</span>
@@ -584,7 +521,7 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
                     setContextMenu(null);
                     onDeletePost(target);
                   }}
-                  className="w-full px-3.5 py-2 flex items-center gap-2.5 text-xs font-semibold text-rose-400 hover:bg-rose-500 hover:text-white transition text-left cursor-pointer"
+                  className="w-full px-3 py-2 rounded-[9px] flex items-center gap-2.5 text-[12.5px] font-medium text-[var(--semantic-red)] hover:bg-[var(--semantic-red-soft)] transition-colors text-left cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Delete Post</span>

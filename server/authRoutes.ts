@@ -41,9 +41,11 @@ import {
   updateUserOnboarding,
   updateUserPassword,
   updateUserProfile,
+  getDb,
   upsertUserScheduledPost,
   type DbUser,
 } from './db.js';
+import { ensurePersonalOrganization, getUserOrgMembership } from './organizationRoutes.js';
 
 const WALLPAPER_MAX_BYTES = 1024 * 1024; // Strict 1 MB Turso BLOB comfort cap
 
@@ -189,16 +191,54 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction) {
   return next();
 }
 
+async function listOrganizationsForSnapshot(userId: string) {
+  try {
+    const db = getDb();
+    const res = await db.execute({
+      sql: `SELECT o.id, o.name, o.slug, o.description, o.logo_url, o.logo_blob IS NOT NULL AS has_blob,
+                   o.created_at, o.updated_at, m.role,
+                   (SELECT COUNT(*) FROM organization_members m2 WHERE m2.organization_id = o.id) AS member_count
+            FROM organization_members m
+            JOIN organizations o ON o.id = m.organization_id
+            WHERE m.user_id = ?
+            ORDER BY o.created_at ASC`,
+      args: [userId],
+    });
+    return res.rows.map((r) => ({
+      id: String(r.id),
+      name: String(r.name),
+      slug: String(r.slug),
+      description: String(r.description || ''),
+      logoUrl: Boolean(r.has_blob)
+        ? `/api/organizations/${encodeURIComponent(String(r.id))}/logo`
+        : String(r.logo_url || ''),
+      role: String(r.role) as 'owner' | 'admin' | 'editor' | 'viewer',
+      memberCount: Number(r.member_count || 1),
+      createdAt: Number(r.created_at),
+      updatedAt: Number(r.updated_at),
+    }));
+  } catch {
+    return [];
+  }
+}
+
 async function buildAccountSnapshot(user: DbUser) {
-  const [preferences, creds, channels, scheduledPosts] = await Promise.all([
+  const [preferences, creds, channels, scheduledPosts, organizations] = await Promise.all([
     getUserPreferences(user.id),
     getUserCredentials(user.id),
     getUserChannels(user.id),
     getUserScheduledPosts(user.id),
+    listOrganizationsForSnapshot(user.id),
   ]);
 
+  const activeOrg =
+    organizations.find((o) => o.id === user.activeOrgId) || organizations[0] || null;
+
   return {
-    user,
+    user: {
+      ...user,
+      activeOrgId: activeOrg?.id || user.activeOrgId || null,
+    },
     preferences,
     keyStatus: {
       hasBufferKey: Boolean(creds.bufferToken),
@@ -206,6 +246,9 @@ async function buildAccountSnapshot(user: DbUser) {
     },
     channels,
     scheduledPosts,
+    organizations,
+    activeOrgId: activeOrg?.id || null,
+    activeOrgRole: activeOrg?.role || null,
   };
 }
 
@@ -278,6 +321,8 @@ export function registerAuthRoutes(app: Express) {
         onboardingStep: 7,
       });
 
+      await ensurePersonalOrganization(user.id, user.companyName || 'AutoBuffer');
+
       const session = await createSession({
         userId: user.id,
         userAgent: req.headers['user-agent'],
@@ -340,6 +385,7 @@ export function registerAuthRoutes(app: Express) {
       }
 
       const companyName = String(req.body?.companyName || '').trim();
+      const skipPersonalOrg = Boolean(req.body?.skipPersonalOrg);
       // Explicitly force standard 'user' role regardless of any client payload
       const user = await createUser({
         email,
@@ -350,6 +396,10 @@ export function registerAuthRoutes(app: Express) {
         onboardingCompleted: false,
         onboardingStep: 5,
       });
+
+      if (!skipPersonalOrg) {
+        await ensurePersonalOrganization(user.id, companyName || `${displayName}'s Workspace`);
+      }
 
       const session = await createSession({
         userId: user.id,
@@ -812,6 +862,16 @@ export function registerAuthRoutes(app: Express) {
 
   app.post('/api/posts', requireAuth, async (req, res) => {
     try {
+      if (req.authUser!.activeOrgId) {
+        const membership = await getUserOrgMembership(req.authUser!.id, req.authUser!.activeOrgId);
+        if (membership && membership.role === 'viewer') {
+          return res.status(403).json({
+            success: false,
+            errorCode: 'FORBIDDEN',
+            error: 'Viewer role cannot create scheduled posts in this organization.',
+          });
+        }
+      }
       const post = req.body;
       if (!post?.id || !post?.title || !post?.dateKey) {
         return res.status(400).json({ success: false, error: 'Missing required post fields.' });
@@ -825,6 +885,16 @@ export function registerAuthRoutes(app: Express) {
 
   app.patch('/api/posts/:id', requireAuth, async (req, res) => {
     try {
+      if (req.authUser!.activeOrgId) {
+        const membership = await getUserOrgMembership(req.authUser!.id, req.authUser!.activeOrgId);
+        if (membership && membership.role === 'viewer') {
+          return res.status(403).json({
+            success: false,
+            errorCode: 'FORBIDDEN',
+            error: 'Viewer role cannot edit posts in this organization.',
+          });
+        }
+      }
       const postId = String(req.params.id || '');
       const existing = (await getUserScheduledPosts(req.authUser!.id)).find((p) => p.id === postId);
       if (!existing) {
@@ -842,6 +912,16 @@ export function registerAuthRoutes(app: Express) {
   });
 
   app.delete('/api/posts/:id', requireAuth, async (req, res) => {
+    if (req.authUser!.activeOrgId) {
+      const membership = await getUserOrgMembership(req.authUser!.id, req.authUser!.activeOrgId);
+      if (membership && membership.role === 'viewer') {
+        return res.status(403).json({
+          success: false,
+          errorCode: 'FORBIDDEN',
+          error: 'Viewer role cannot delete posts in this organization.',
+        });
+      }
+    }
     await deleteUserScheduledPost(req.authUser!.id, String(req.params.id || ''));
     return res.json({ success: true });
   });

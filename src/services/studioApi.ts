@@ -11,9 +11,20 @@ import {
   CloudScheduledPost,
   BufferAnalyticsData,
   KeyStatus,
+  OrganizationInvitation,
+  OrganizationInvitationPreview,
+  OrganizationMember,
+  OrganizationPublicMatch,
+  OrganizationRole,
+  OrganizationSummary,
   PlatformPostOptions,
   SessionInfo,
   UserPreferences,
+  WebsiteAssetItem,
+  WebsitePageContent,
+  WebsitePageSlug,
+  WebsiteSiteSettings,
+  WebsiteVersionSummary,
 } from '../types';
 
 export type RuntimeMode = 'backend' | 'unconfigured';
@@ -62,6 +73,17 @@ export function getRuntimeInfo(): { mode: RuntimeMode; backendUrl: string; hasEn
 
 function apiUrl(path: string): string {
   return `${currentApiBase}${path}`;
+}
+
+export function resolveBackendAssetUrl(rawUrl?: string | null): string {
+  if (!rawUrl) return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/api/')) {
+    const base = currentApiBase || getSavedBackendUrl() || ENV_API_BASE || '';
+    return `${base}${trimmed}`;
+  }
+  return trimmed;
 }
 
 async function probeHealth(baseUrl: string): Promise<boolean> {
@@ -218,6 +240,9 @@ export async function fetchCurrentSession(): Promise<AuthSnapshot & { backendRea
       keyStatus: data.keyStatus,
       channels: data.channels,
       scheduledPosts: data.scheduledPosts,
+      organizations: data.organizations,
+      activeOrgId: data.activeOrgId,
+      activeOrgRole: data.activeOrgRole,
     };
   } catch {
     return { backendReachable: false, authenticated: false };
@@ -243,11 +268,18 @@ export async function registerAccount(
   displayName: string,
   email: string,
   password: string,
-  companyName?: string
+  companyName?: string,
+  options?: { skipPersonalOrg?: boolean }
 ): Promise<AuthSnapshot & { success: boolean; error?: string; status?: number }> {
   const data = await apiFetch<AuthSnapshot>('/api/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ displayName, email, password, companyName }),
+    body: JSON.stringify({
+      displayName,
+      email,
+      password,
+      companyName,
+      skipPersonalOrg: options?.skipPersonalOrg,
+    }),
   });
   return {
     ...data,
@@ -877,3 +909,305 @@ export async function adminDeleteUser(
     method: 'DELETE',
   });
 }
+
+// ==========================================
+// Public Website CMS & Admin Website Builder
+// ==========================================
+
+export interface AdminWebsitePageBundle {
+  slug: WebsitePageSlug;
+  draft: WebsitePageContent;
+  published: WebsitePageContent;
+  currentVersion: number;
+  hasUnpublishedChanges: boolean;
+  updatedAt: number;
+  publishedAt: number;
+}
+
+export interface ContactSubmissionItem {
+  id: string;
+  name: string;
+  email: string;
+  company: string;
+  message: string;
+  createdAt: number;
+}
+
+export async function fetchPublicWebsiteNav(): Promise<{
+  success: boolean;
+  settings?: WebsiteSiteSettings;
+  publishedAt?: number;
+}> {
+  if (currentRuntimeMode !== 'backend' && !ENV_API_BASE && !getSavedBackendUrl()) {
+    return { success: false };
+  }
+  return await apiFetch('/api/public/website-nav');
+}
+
+export async function fetchPublicWebsitePage(slug: WebsitePageSlug): Promise<{
+  success: boolean;
+  page?: WebsitePageContent;
+  settings?: WebsiteSiteSettings;
+  version?: number;
+  publishedAt?: number;
+}> {
+  if (currentRuntimeMode !== 'backend' && !ENV_API_BASE && !getSavedBackendUrl()) {
+    return { success: false };
+  }
+  return await apiFetch(`/api/public/website/${encodeURIComponent(slug)}`);
+}
+
+export async function submitContactForm(payload: {
+  name: string;
+  email: string;
+  company?: string;
+  message: string;
+}): Promise<{ success: boolean; message?: string; error?: string }> {
+  return await apiFetch('/api/public/contact', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchAdminWebsiteData(): Promise<{
+  success: boolean;
+  pages?: AdminWebsitePageBundle[];
+  settings?: {
+    draft: WebsiteSiteSettings;
+    published: WebsiteSiteSettings;
+    hasUnpublishedChanges: boolean;
+  };
+  assets?: WebsiteAssetItem[];
+  contactSubmissions?: ContactSubmissionItem[];
+  error?: string;
+}> {
+  return await apiFetch('/api/admin/website/pages');
+}
+
+export async function saveWebsiteDraft(
+  slug: WebsitePageSlug,
+  page: WebsitePageContent
+): Promise<{ success: boolean; page?: WebsitePageContent; error?: string }> {
+  return await apiFetch(`/api/admin/website/pages/${encodeURIComponent(slug)}/draft`, {
+    method: 'PUT',
+    body: JSON.stringify({ page }),
+  });
+}
+
+export async function publishWebsitePage(
+  slug: WebsitePageSlug,
+  page?: WebsitePageContent,
+  summary?: string
+): Promise<{ success: boolean; page?: WebsitePageContent; version?: number; error?: string }> {
+  return await apiFetch(`/api/admin/website/pages/${encodeURIComponent(slug)}/publish`, {
+    method: 'POST',
+    body: JSON.stringify({ page, summary }),
+  });
+}
+
+export async function fetchWebsiteVersions(
+  slug: WebsitePageSlug
+): Promise<{ success: boolean; versions?: WebsiteVersionSummary[]; error?: string }> {
+  return await apiFetch(`/api/admin/website/pages/${encodeURIComponent(slug)}/versions`);
+}
+
+export async function restoreWebsiteVersion(
+  slug: WebsitePageSlug,
+  versionId: string
+): Promise<{ success: boolean; page?: WebsitePageContent; version?: number; error?: string }> {
+  return await apiFetch(
+    `/api/admin/website/pages/${encodeURIComponent(slug)}/versions/${encodeURIComponent(versionId)}/restore`,
+    { method: 'POST', body: '{}' }
+  );
+}
+
+export async function saveWebsiteSettings(
+  settings: WebsiteSiteSettings,
+  publish = false
+): Promise<{ success: boolean; settings?: WebsiteSiteSettings; published?: boolean; error?: string }> {
+  return await apiFetch('/api/admin/website/settings', {
+    method: 'PUT',
+    body: JSON.stringify({ settings, publish }),
+  });
+}
+
+export async function uploadWebsiteAsset(
+  file: Blob,
+  filename = 'image.webp'
+): Promise<{ success: boolean; asset?: WebsiteAssetItem; error?: string }> {
+  const form = new FormData();
+  form.append('image', file, filename);
+  return await apiFetch('/api/admin/website/assets', {
+    method: 'POST',
+    body: form,
+  });
+}
+
+export async function deleteWebsiteAsset(assetId: string): Promise<{ success: boolean; error?: string }> {
+  return await apiFetch(`/api/admin/website/assets/${encodeURIComponent(assetId)}`, {
+    method: 'DELETE',
+  });
+}
+
+// ==========================================
+// Email Check, Organizations, Roles & Invites
+// ==========================================
+
+export async function checkEmailAvailability(email: string): Promise<{
+  success: boolean;
+  valid?: boolean;
+  available?: boolean;
+  normalizedEmail?: string;
+  error?: string;
+}> {
+  return await apiFetch('/api/auth/check-email', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function searchOrganizationsPublic(query: string): Promise<{
+  success: boolean;
+  organizations?: OrganizationPublicMatch[];
+  error?: string;
+}> {
+  const qs = new URLSearchParams({ q: query });
+  return await apiFetch(`/api/organizations/search?${qs.toString()}`);
+}
+
+export async function previewInvitation(
+  code: string
+): Promise<{ success: boolean } & OrganizationInvitationPreview> {
+  return await apiFetch(`/api/invitations/preview/${encodeURIComponent(code)}`);
+}
+
+export async function acceptInvitation(
+  code: string,
+  organizationId?: string
+): Promise<{
+  success: boolean;
+  organizationId?: string;
+  organizationName?: string;
+  role?: OrganizationRole;
+  error?: string;
+}> {
+  return await apiFetch('/api/invitations/accept', {
+    method: 'POST',
+    body: JSON.stringify({ code, organizationId }),
+  });
+}
+
+export async function fetchOrganizations(): Promise<{
+  success: boolean;
+  organizations?: OrganizationSummary[];
+  activeOrgId?: string | null;
+  error?: string;
+}> {
+  return await apiFetch('/api/organizations');
+}
+
+export async function createOrganization(payload: {
+  name: string;
+  description?: string;
+  logoUrl?: string;
+}): Promise<{ success: boolean; organization?: OrganizationSummary; error?: string }> {
+  return await apiFetch('/api/organizations', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function switchOrganization(
+  orgId: string
+): Promise<{ success: boolean; activeOrgId?: string; role?: OrganizationRole; error?: string }> {
+  return await apiFetch(`/api/organizations/${encodeURIComponent(orgId)}/switch`, {
+    method: 'POST',
+    body: '{}',
+  });
+}
+
+export async function updateOrganization(
+  orgId: string,
+  payload: { name?: string; description?: string; logoUrl?: string }
+): Promise<{ success: boolean; organization?: OrganizationSummary; error?: string }> {
+  return await apiFetch(`/api/organizations/${encodeURIComponent(orgId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function uploadOrganizationLogo(
+  orgId: string,
+  blob: Blob,
+  filename = 'logo.webp'
+): Promise<{ success: boolean; logoUrl?: string; error?: string }> {
+  const form = new FormData();
+  form.append('logo', blob, filename);
+  return await apiFetch(`/api/organizations/${encodeURIComponent(orgId)}/logo`, {
+    method: 'POST',
+    body: form,
+  });
+}
+
+export async function deleteOrganization(orgId: string): Promise<{ success: boolean; error?: string }> {
+  return await apiFetch(`/api/organizations/${encodeURIComponent(orgId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function fetchOrgMembers(
+  orgId: string
+): Promise<{ success: boolean; members?: OrganizationMember[]; error?: string }> {
+  return await apiFetch(`/api/organizations/${encodeURIComponent(orgId)}/members`);
+}
+
+export async function updateOrgMemberRole(
+  orgId: string,
+  userId: string,
+  role: OrganizationRole
+): Promise<{ success: boolean; role?: OrganizationRole; error?: string }> {
+  return await apiFetch(
+    `/api/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ role }),
+    }
+  );
+}
+
+export async function removeOrgMember(
+  orgId: string,
+  userId: string
+): Promise<{ success: boolean; error?: string }> {
+  return await apiFetch(
+    `/api/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(userId)}`,
+    { method: 'DELETE' }
+  );
+}
+
+export async function fetchOrgInvitations(
+  orgId: string
+): Promise<{ success: boolean; invitations?: OrganizationInvitation[]; error?: string }> {
+  return await apiFetch(`/api/organizations/${encodeURIComponent(orgId)}/invitations`);
+}
+
+export async function createOrgInvitation(
+  orgId: string,
+  payload: { role: 'admin' | 'editor' | 'viewer'; maxUses: number; expiresDays: number | null }
+): Promise<{ success: boolean; invitation?: OrganizationInvitation; error?: string }> {
+  return await apiFetch(`/api/organizations/${encodeURIComponent(orgId)}/invitations`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function revokeOrgInvitation(
+  orgId: string,
+  inviteId: string
+): Promise<{ success: boolean; error?: string }> {
+  return await apiFetch(
+    `/api/organizations/${encodeURIComponent(orgId)}/invitations/${encodeURIComponent(inviteId)}/revoke`,
+    { method: 'POST', body: '{}' }
+  );
+}
+

@@ -1,127 +1,90 @@
-import React, { useId, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import { useReducedMotion } from 'motion/react';
 import { supportsChromiumBackdropSvgFilter } from '../styles/appearanceTheme';
 
+export type MaterialVariant = 'liquid' | 'frosted' | 'translucent' | 'solid';
+
 export interface LiquidGlassSurfaceProps extends React.HTMLAttributes<HTMLDivElement> {
+  /** Selects the material tier: liquid (floating chrome/popovers), frosted (cards/content), translucent (sidebars/toolbars), solid (tables/editors). */
+  material?: MaterialVariant;
+  /** When false, falls back cleanly to the solid surface tier. */
   enabled?: boolean;
+  /** Optional explicit theme polarity override (text follows CSS variables automatically). */
   isLight?: boolean;
+  /** Slightly raises elevation and tint strength for overlays, dialogs, and popovers. */
   elevated?: boolean;
+  /** Kept for backward compatibility. */
   noPadding?: boolean;
   className?: string;
   children: React.ReactNode;
 }
 
 /**
- * Reusable Liquid Glass Surface driven by global CSS tokens (--glass-*).
- * - Progressive Chromium SVG displacement rim refraction (`supportsChromiumBackdropSvgFilter`).
- * - Clean cross-browser CSS backdrop-filter fallback for Safari & Firefox.
- * - Honors `prefers-reduced-motion` and `.reduce-motion`.
+ * Reusable Apple Material Surface driven by centralized CSS tokens.
+ * - Uses the single global `#glass-refraction` SVG filter mounted in AppearanceProvider
+ *   only on Chromium liquid surfaces when motion is permitted.
+ * - Clean optical blur fallback for Safari, Firefox, and older browsers.
  */
 export const LiquidGlassSurface: React.FC<LiquidGlassSurfaceProps> = ({
+  material = 'frosted',
   enabled = true,
-  isLight = false,
+  isLight: _isLight,
   elevated = false,
+  noPadding: _noPadding,
   className = '',
   style,
   children,
   ...rest
 }) => {
-  const rawId = useId();
-  const filterId = `lg-disp-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const prefersReducedMotion = useReducedMotion();
+
+  const resolvedMaterial: MaterialVariant = !enabled ? 'solid' : material;
   const allowSvgRefraction = useMemo(
-    () => Boolean(enabled && !prefersReducedMotion && supportsChromiumBackdropSvgFilter()),
-    [enabled, prefersReducedMotion]
+    () =>
+      Boolean(
+        enabled &&
+          resolvedMaterial === 'liquid' &&
+          !prefersReducedMotion &&
+          supportsChromiumBackdropSvgFilter()
+      ),
+    [enabled, resolvedMaterial, prefersReducedMotion]
   );
 
-  const displacementDataUri = useMemo(() => {
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><defs><radialGradient id="g" cx="50%" cy="50%" r="50%"><stop offset="68%" stop-color="#808080"/><stop offset="93%" stop-color="#a8a8ff"/><stop offset="100%" stop-color="#5858a8"/></radialGradient></defs><rect width="256" height="256" fill="url(#g)"/></svg>`;
-    return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-  }, []);
-
-  if (!enabled) {
-    return (
-      <div
-        className={`relative border shadow-xl transition-colors duration-200 ${
-          isLight
-            ? 'bg-white border-neutral-200 text-neutral-900'
-            : 'bg-[#0c0d12] border-[#222530] text-[#f0f2f6]'
-        } ${className}`}
-        style={{
-          borderRadius: 'var(--glass-radius, 20px)',
-          ...style,
-        }}
-        {...rest}
-      >
-        {children}
-      </div>
-    );
-  }
+  const surfaceClass =
+    resolvedMaterial === 'liquid'
+      ? `liquid-glass ${elevated ? 'liquid-glass-elevated' : ''}`
+      : resolvedMaterial === 'frosted'
+      ? 'frosted-glass'
+      : resolvedMaterial === 'translucent'
+      ? 'translucent-surface'
+      : `solid-surface ${elevated ? 'solid-surface-elevated' : ''}`;
 
   return (
     <div
-      className={`relative overflow-hidden transition-[background-color,border-color,box-shadow,border-radius] duration-200 lg-specular-edge ${
-        elevated ? 'lg-glass-elevated' : 'lg-glass-panel'
-      } ${isLight ? 'text-slate-900' : 'text-[#f4f6fa]'} ${className}`}
+      className={`relative overflow-hidden text-[var(--text-primary)] ${surfaceClass} ${className}`}
       style={{
         borderRadius: 'var(--glass-radius, 22px)',
         ...style,
       }}
       {...rest}
     >
-      {allowSvgRefraction && (
-        <svg className="absolute w-0 h-0 pointer-events-none" aria-hidden="true">
-          <defs>
-            <filter
-              id={filterId}
-              x="0%"
-              y="0%"
-              width="100%"
-              height="100%"
-              colorInterpolationFilters="sRGB"
-            >
-              <feImage
-                href={displacementDataUri}
-                x="0"
-                y="0"
-                width="100%"
-                height="100%"
-                preserveAspectRatio="none"
-                result="dispMap"
-              />
-              <feDisplacementMap
-                in="SourceGraphic"
-                in2="dispMap"
-                scale="8"
-                xChannelSelector="R"
-                yChannelSelector="G"
-                result="displaced"
-              />
-              <feGaussianBlur in="displaced" stdDeviation="0.35" result="blurred" />
-              <feBlend in="SourceGraphic" in2="blurred" mode="normal" />
-            </filter>
-          </defs>
-        </svg>
+      {(resolvedMaterial === 'liquid' || resolvedMaterial === 'frosted') && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-[inherit]"
+          style={{
+            background:
+              resolvedMaterial === 'liquid'
+                ? 'linear-gradient(140deg, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0.03) 34%, transparent 62%, rgba(255,255,255,0.05) 100%)'
+                : 'linear-gradient(150deg, rgba(255,255,255,0.11) 0%, transparent 40%, rgba(255,255,255,0.02) 100%)',
+            opacity:
+              resolvedMaterial === 'liquid'
+                ? 'var(--refraction-opacity, 0.5)'
+                : 'calc(0.45 + var(--glass-refraction, 0.14) * 1.1)',
+            ...(allowSvgRefraction ? { filter: 'url(#glass-refraction)' } : null),
+          }}
+        />
       )}
-
-      {/* Subtle internal specular sheen */}
-      <div
-        aria-hidden="true"
-        className={`pointer-events-none absolute inset-0 rounded-[inherit] ${
-          isLight
-            ? 'bg-gradient-to-br from-white/55 via-transparent to-slate-900/[0.03]'
-            : 'bg-gradient-to-br from-white/[0.11] via-transparent to-black/[0.12]'
-        }`}
-        style={
-          allowSvgRefraction
-            ? {
-                filter: `url(#${filterId})`,
-                opacity: 'var(--refraction-opacity, 0.55)',
-              }
-            : { opacity: 'var(--refraction-opacity, 0.45)' }
-        }
-      />
-
       <div className="relative z-10 h-full w-full">{children}</div>
     </div>
   );

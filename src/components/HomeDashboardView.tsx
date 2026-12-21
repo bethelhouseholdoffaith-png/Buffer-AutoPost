@@ -1,18 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowUpRight,
-  BarChart3,
   Bell,
   Calendar,
-  CheckCircle2,
-  Clock,
   FolderOpen,
-  History,
   Plus,
   Search,
-  Sparkles,
-  Users,
   Video,
 } from 'lucide-react';
 import {
@@ -114,7 +107,6 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
     };
   }, [keyStatus.hasBufferKey, chartWindow]);
 
-  // Compute real studio KPIs
   const now = new Date();
   const currentMonthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
@@ -133,12 +125,12 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
 
     const primaryMetric = impressionsMetric || viewsMetric || likesMetric || null;
     const primaryMetricLabel = impressionsMetric
-      ? 'Impressions (Buffer)'
+      ? 'Impressions'
       : viewsMetric
-      ? 'Video Views (Buffer)'
+      ? 'Video Views'
       : likesMetric
-      ? 'Reactions (Buffer)'
-      : 'Buffer Reach / Engagement';
+      ? 'Reactions'
+      : 'Reach & Views';
 
     return {
       scheduledCount,
@@ -149,7 +141,6 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
     };
   }, [posts, channels, analytics, currentMonthPrefix]);
 
-  // Real alerts/activity feed derived strictly from application state
   const alerts = useMemo(() => {
     const list: Array<{
       id: string;
@@ -194,7 +185,7 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
         id: 'missing-gemini',
         severity: 'info',
         title: 'Gemini AI disconnected',
-        detail: 'Connect Gemini to unlock automated video inspection and title generation.',
+        detail: 'Connect Gemini to unlock automated video analysis.',
         actionLabel: 'Connect',
         onAction: () => {
           setIsAlertsOpen(false);
@@ -212,7 +203,7 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
         id: 'rate-limit',
         severity: 'warn',
         title: 'Buffer rate limit running low',
-        detail: `${rateLimit.remaining15m} of ${rateLimit.limit15m} requests left in the 15-min window.`,
+        detail: `${rateLimit.remaining15m} of ${rateLimit.limit15m} requests left.`,
       });
     }
 
@@ -221,7 +212,7 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
         id: 'upcoming-queue',
         severity: 'info',
         title: `${kpis.scheduledCount} queued video${kpis.scheduledCount === 1 ? '' : 's'}`,
-        detail: `Next open publishing spot: ${nextOpenTimeLabel}`,
+        detail: `Next open spot: ${nextOpenTimeLabel}`,
         actionLabel: 'Calendar',
         onAction: () => {
           setIsAlertsOpen(false);
@@ -233,7 +224,6 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
     return list;
   }, [posts, keyStatus, rateLimit, kpis.scheduledCount, nextOpenTimeLabel, onNavigateTab, onOpenKeyModal]);
 
-  // Daily posting activity series from real posts across last 7d or 30d
   const timelineBuckets = useMemo(() => {
     const days = chartWindow === '7d' ? 7 : 14;
     const buckets: Array<{ dateKey: string; label: string; scheduled: number; published: number }> = [];
@@ -261,14 +251,11 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
       }
     }
 
-    const maxVal = Math.max(
-      1,
-      ...buckets.map((b) => b.scheduled + b.published)
-    );
-    return { buckets, maxVal };
+    const hasAnyActivity = buckets.some((b) => b.scheduled + b.published > 0);
+    const maxVal = Math.max(1, ...buckets.map((b) => b.scheduled + b.published));
+    return { buckets, maxVal, hasAnyActivity };
   }, [posts, chartWindow]);
 
-  // Filter posts + channels by Home search bar
   const filteredRecentPosts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = q
@@ -300,32 +287,32 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
   }, [channels, searchQuery]);
 
   return (
-    <div className="flex-1 h-full overflow-y-auto px-4 sm:px-7 py-5 sm:py-7 pb-28 md:pb-10 space-y-6 select-none">
-      {/* Top Floating Header Row: Greeting + Search + Alerts + Profile */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+    <div className="flex-1 h-full overflow-y-auto px-4 sm:px-7 py-5 sm:py-7 pb-28 md:pb-10 space-y-6">
+      {/* Header Row */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div className="space-y-1">
-          <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-sky-400">
-            <span>{appName}</span>
-            <span aria-hidden="true">·</span>
-            <span>{new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+          <p className="text-[12px] font-medium text-[var(--text-tertiary)]">
+            {appName} ·{' '}
+            {new Date().toLocaleDateString(undefined, {
+              weekday: 'long',
+              month: 'long',
+              day: 'numeric',
+            })}
+          </p>
+          <h1 className="text-[28px] sm:text-[32px] apple-title text-[var(--text-primary)]">
             Welcome back, {currentUser.displayName}
           </h1>
-          <p className={`text-xs ${isLight ? 'text-slate-600' : 'text-slate-300/80'}`}>
-            Overview of your publishing pipeline, Buffer channel health, and current-month output.
-          </p>
         </div>
 
-        <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap">
+        <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
           <LiquidGlassInput
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search posts or channels..."
+            placeholder="Search posts or channels"
             isLight={isLight}
             liquidGlass={glassEnabled}
             leadingIcon={<Search className="w-3.5 h-3.5" />}
-            containerClassName="w-full sm:w-64"
+            containerClassName="w-full sm:w-56"
           />
 
           {/* Alerts Popover Trigger */}
@@ -334,60 +321,57 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
               type="button"
               onClick={() => setIsAlertsOpen((v) => !v)}
               aria-label="Workspace alerts"
-              className={`relative min-h-[40px] min-w-[40px] rounded-2xl border flex items-center justify-center transition cursor-pointer ${
-                glassEnabled
-                  ? isLight
-                    ? 'bg-white/65 border-white/80 text-slate-800 hover:bg-white/90 backdrop-blur-xl'
-                    : 'bg-white/[0.08] border-white/18 text-white hover:bg-white/[0.14] backdrop-blur-xl'
-                  : isLight
-                  ? 'bg-white border-neutral-300 text-neutral-800'
-                  : 'bg-[#141720] border-[#262936] text-white'
-              }`}
+              className="relative w-10 h-10 rounded-[12px] border border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer backdrop-blur-xl"
             >
-              <Bell className="w-4 h-4" />
+              <Bell className="w-[16px] h-[16px]" strokeWidth={1.8} />
               {alerts.length > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-sky-400 text-slate-950 text-[10px] font-black flex items-center justify-center tabular-nums shadow">
-                  {alerts.length}
-                </span>
+                <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[var(--accent)]" />
               )}
             </button>
 
             {isAlertsOpen && (
-              <div className="absolute right-0 mt-2 w-80 z-50">
+              <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] z-50">
                 <LiquidGlassSurface
+                  material="liquid"
                   enabled={glassEnabled}
                   isLight={isLight}
                   elevated
                   className="p-4 space-y-3"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-extrabold">Activity & Alerts</span>
-                    <span className="text-[10px] opacity-70 tabular-nums">
-                      {alerts.length} item{alerts.length === 1 ? '' : 's'}
+                    <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                      Activity
+                    </span>
+                    <span className="text-[11px] text-[var(--text-tertiary)] tabular-nums">
+                      {alerts.length} {alerts.length === 1 ? 'item' : 'items'}
                     </span>
                   </div>
                   {alerts.length === 0 ? (
-                    <p className="text-xs opacity-70 py-2">
-                      Everything looks healthy across your connected channels.
+                    <p className="text-[12.5px] text-[var(--text-secondary)] py-2">
+                      Everything is healthy across your connected channels.
                     </p>
                   ) : (
-                    <div className="space-y-2 max-h-64 overflow-y-auto">
+                    <div className="space-y-2 max-h-64 overflow-y-auto no-scrollbar">
                       {alerts.map((al) => (
                         <div
                           key={al.id}
-                          className={`p-2.5 rounded-xl border flex items-start justify-between gap-2 text-xs ${
-                            al.severity === 'error'
-                              ? 'border-rose-400/35 bg-rose-500/10'
-                              : al.severity === 'warn'
-                              ? 'border-amber-400/35 bg-amber-500/10'
-                              : isLight
-                              ? 'border-slate-900/10 bg-white/60'
-                              : 'border-white/12 bg-white/[0.05]'
-                          }`}
+                          className="p-3 rounded-[12px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] flex items-start justify-between gap-2"
                         >
                           <div className="min-w-0">
-                            <p className="font-bold leading-snug">{al.title}</p>
-                            <p className="text-[11px] opacity-75 mt-0.5 leading-snug">{al.detail}</p>
+                            <p
+                              className={`text-[12.5px] font-medium leading-snug ${
+                                al.severity === 'error'
+                                  ? 'text-[var(--semantic-red)]'
+                                  : al.severity === 'warn'
+                                  ? 'text-[var(--semantic-amber)]'
+                                  : 'text-[var(--text-primary)]'
+                              }`}
+                            >
+                              {al.title}
+                            </p>
+                            <p className="text-[11.5px] text-[var(--text-secondary)] mt-0.5 leading-snug">
+                              {al.detail}
+                            </p>
                           </div>
                           {al.actionLabel && al.onAction && (
                             <LiquidGlassButton
@@ -410,130 +394,132 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
           </div>
 
           <LiquidGlassButton
-            variant="primary"
+            variant="accent"
             size="md"
             isLight={isLight}
             liquidGlass={glassEnabled}
-            icon={<Plus className="w-4 h-4" />}
+            icon={<Plus className="w-4 h-4" strokeWidth={2} />}
             onClick={onOpenUpload}
           >
             New Post
           </LiquidGlassButton>
 
-          {/* Profile Trigger */}
           <button
             type="button"
             onClick={onOpenSettings}
             title="Account & Appearance Studio"
-            className={`min-h-[40px] px-3 rounded-2xl border flex items-center gap-2 transition cursor-pointer ${
-              glassEnabled
-                ? isLight
-                  ? 'bg-white/65 border-white/80 text-slate-900 hover:bg-white/90 backdrop-blur-xl'
-                  : 'bg-white/[0.08] border-white/18 text-white hover:bg-white/[0.14] backdrop-blur-xl'
-                : isLight
-                ? 'bg-white border-neutral-300 text-neutral-900'
-                : 'bg-[#141720] border-[#262936] text-white'
-            }`}
+            aria-label="Open Account and Appearance Settings"
+            className="h-10 px-2.5 rounded-[12px] border border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] text-[var(--text-primary)] flex items-center gap-2 transition-colors cursor-pointer backdrop-blur-xl"
           >
             <span
-              className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-black ${
-                isLight ? 'bg-slate-900 text-white' : 'bg-white text-slate-950'
+              className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-semibold ${
+                isLight ? 'bg-[#1d1d1f] text-white' : 'bg-white/90 text-[#0b0d12]'
               }`}
             >
               {(currentUser.displayName || 'U').charAt(0).toUpperCase()}
-            </span>
-            <span className="hidden sm:inline text-xs font-bold max-w-[110px] truncate">
-              {currentUser.displayName}
             </span>
           </button>
         </div>
       </div>
 
-      {/* 4 Floating Liquid Glass KPI Cards */}
+      {/* 4 Frosted KPI Cards — layered glass depth */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <LiquidGlassSurface enabled={glassEnabled} isLight={isLight} className="p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider opacity-70">
-              Connected Channels
-            </span>
-            <Users className="w-4 h-4 text-sky-400" />
-          </div>
-          <div className="mt-3 text-3xl font-extrabold tabular-nums tracking-tight">
+        <LiquidGlassSurface
+          material="frosted"
+          enabled={glassEnabled}
+          isLight={isLight}
+          className="p-5 hover:-translate-y-0.5 transition-transform duration-200"
+        >
+          <p className="text-[12px] font-medium text-[var(--text-secondary)]">
+            Connected Channels
+          </p>
+          <div className="mt-2.5 text-[32px] font-semibold tabular-nums tracking-[-0.03em] leading-none text-[var(--text-primary)]">
             {channels.length}
           </div>
-          <p className="mt-1.5 text-[11px] opacity-75">
+          <p className="mt-2 text-[12px] text-[var(--text-tertiary)]">
             {keyStatus.hasBufferKey
               ? kpis.pausedChannels > 0
-                ? `${kpis.pausedChannels} queue paused in Buffer`
+                ? `${kpis.pausedChannels} queue paused`
                 : 'All queues active'
-              : 'Buffer key not connected'}
+              : 'Buffer not connected'}
           </p>
         </LiquidGlassSurface>
 
-        <LiquidGlassSurface enabled={glassEnabled} isLight={isLight} className="p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider opacity-70">
-              Queued Upcoming
-            </span>
-            <Clock className="w-4 h-4 text-cyan-400" />
-          </div>
-          <div className="mt-3 text-3xl font-extrabold tabular-nums tracking-tight">
+        <LiquidGlassSurface
+          material="frosted"
+          enabled={glassEnabled}
+          isLight={isLight}
+          className="p-5 hover:-translate-y-0.5 transition-transform duration-200"
+        >
+          <p className="text-[12px] font-medium text-[var(--text-secondary)]">
+            Queued Upcoming
+          </p>
+          <div className="mt-2.5 text-[32px] font-semibold tabular-nums tracking-[-0.03em] leading-none text-[var(--text-primary)]">
             {kpis.scheduledCount}
           </div>
-          <p className="mt-1.5 text-[11px] opacity-75 truncate">
-            Next open slot: {nextOpenTimeLabel}
+          <p className="mt-2 text-[12px] text-[var(--text-tertiary)] truncate">
+            Next slot · {nextOpenTimeLabel}
           </p>
         </LiquidGlassSurface>
 
-        <LiquidGlassSurface enabled={glassEnabled} isLight={isLight} className="p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider opacity-70">
-              Published This Month
-            </span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-          </div>
-          <div className="mt-3 text-3xl font-extrabold tabular-nums tracking-tight">
+        <LiquidGlassSurface
+          material="frosted"
+          enabled={glassEnabled}
+          isLight={isLight}
+          className="p-5 hover:-translate-y-0.5 transition-transform duration-200"
+        >
+          <p className="text-[12px] font-medium text-[var(--text-secondary)]">
+            Published This Month
+          </p>
+          <div className="mt-2.5 text-[32px] font-semibold tabular-nums tracking-[-0.03em] leading-none text-[var(--text-primary)]">
             {kpis.publishedThisMonth}
           </div>
-          <p className="mt-1.5 text-[11px] opacity-75">
-            Verified via Buffer sentAt timestamps
+          <p className="mt-2 text-[12px] text-[var(--text-tertiary)]">
+            Verified sentAt timestamps
           </p>
         </LiquidGlassSurface>
 
-        <LiquidGlassSurface enabled={glassEnabled} isLight={isLight} className="p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider opacity-70">
-              {kpis.primaryMetricLabel}
-            </span>
-            <BarChart3 className="w-4 h-4 text-amber-400" />
-          </div>
-          <div className="mt-3 text-3xl font-extrabold tabular-nums tracking-tight">
+        <LiquidGlassSurface
+          material="frosted"
+          enabled={glassEnabled}
+          isLight={isLight}
+          className="p-5 hover:-translate-y-0.5 transition-transform duration-200"
+        >
+          <p className="text-[12px] font-medium text-[var(--text-secondary)]">
+            {kpis.primaryMetricLabel}
+          </p>
+          <div className="mt-2.5 text-[32px] font-semibold tabular-nums tracking-[-0.03em] leading-none text-[var(--text-primary)]">
             {loadingAnalytics
-              ? '...'
+              ? '—'
               : kpis.primaryMetric && typeof kpis.primaryMetric.value === 'number'
               ? new Intl.NumberFormat().format(kpis.primaryMetric.value)
-              : '--'}
+              : '—'}
           </div>
-          <p className="mt-1.5 text-[11px] opacity-75">
+          <p className="mt-2 text-[12px] text-[var(--text-tertiary)]">
             {!keyStatus.hasBufferKey
-              ? 'Connect Buffer to sync metrics'
+              ? 'Connect Buffer to sync'
               : kpis.primaryMetric
-              ? `Synced from Buffer (${chartWindow.toUpperCase()})`
-              : 'Unavailable for current channels via Buffer API'}
+              ? `Last ${chartWindow === '7d' ? '7' : '30'} days`
+              : 'Unavailable via Buffer API'}
           </p>
         </LiquidGlassSurface>
       </div>
 
-      {/* Main Content Row: Primary Timeline Chart + Secondary Channel Breakdown */}
+      {/* Main Content Row */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-        <LiquidGlassSurface enabled={glassEnabled} isLight={isLight} className="p-5 sm:p-6 xl:col-span-2">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+        <LiquidGlassSurface
+          material="frosted"
+          enabled={glassEnabled}
+          isLight={isLight}
+          className="p-5 sm:p-6 xl:col-span-2"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
             <div>
-              <h2 className="text-sm font-extrabold tracking-tight">
-                Publishing & Queue Activity
+              <h2 className="text-[15px] apple-section-title text-[var(--text-primary)]">
+                Publishing Activity
               </h2>
-              <p className="text-[11px] opacity-75 mt-0.5">
-                Real scheduled and published posts distributed by date.
+              <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+                Scheduled and published posts by date
               </p>
             </div>
             <LiquidGlassSegmentedControl<'7d' | '30d'>
@@ -548,83 +534,93 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
             />
           </div>
 
-          <div className="h-48 flex items-end gap-2 pt-4 pb-2 border-b border-white/10">
-            {timelineBuckets.buckets.map((b) => {
-              const total = b.scheduled + b.published;
-              const pubPct = total > 0 ? Math.round((b.published / timelineBuckets.maxVal) * 100) : 0;
-              const schPct = total > 0 ? Math.round((b.scheduled / timelineBuckets.maxVal) * 100) : 0;
-              return (
-                <div
-                  key={b.dateKey}
-                  className="flex-1 flex flex-col items-center justify-end h-full gap-1.5 group"
-                  title={`${b.label}: ${b.published} published, ${b.scheduled} scheduled`}
-                >
-                  <div className="w-full max-w-[20px] flex-1 flex flex-col justify-end gap-0.5">
-                    {schPct > 0 && (
-                      <div
-                        style={{ height: `${Math.max(8, schPct)}%` }}
-                        className="w-full rounded-t-md bg-sky-400/85 group-hover:bg-sky-300 transition-all"
-                      />
-                    )}
-                    {pubPct > 0 && (
-                      <div
-                        style={{ height: `${Math.max(8, pubPct)}%` }}
-                        className="w-full rounded-t-md bg-emerald-400/85 group-hover:bg-emerald-300 transition-all"
-                      />
-                    )}
-                    {total === 0 && (
-                      <div className="w-full h-1.5 rounded-full bg-white/10" />
-                    )}
+          <div className="h-44 flex items-end gap-2 pt-2 pb-2 border-b border-[var(--divider-subtle)]">
+            {!timelineBuckets.hasAnyActivity ? (
+              <div className="w-full h-full flex items-center justify-center text-[13px] text-[var(--text-tertiary)]">
+                No scheduled or published posts in this window.
+              </div>
+            ) : (
+              timelineBuckets.buckets.map((b) => {
+                const total = b.scheduled + b.published;
+                const pubPct = total > 0 ? Math.round((b.published / timelineBuckets.maxVal) * 100) : 0;
+                const schPct = total > 0 ? Math.round((b.scheduled / timelineBuckets.maxVal) * 100) : 0;
+                return (
+                  <div
+                    key={b.dateKey}
+                    className="flex-1 flex flex-col items-center justify-end h-full gap-1.5 group"
+                    title={`${b.label}: ${b.published} published, ${b.scheduled} scheduled`}
+                  >
+                    <div className="w-full max-w-[18px] flex-1 flex flex-col justify-end gap-[2px]">
+                      {schPct > 0 && (
+                        <div
+                          style={{ height: `${Math.max(8, schPct)}%` }}
+                          className="w-full rounded-[4px] bg-[var(--accent)] opacity-85 group-hover:opacity-100 transition-opacity"
+                        />
+                      )}
+                      {pubPct > 0 && (
+                        <div
+                          style={{ height: `${Math.max(8, pubPct)}%` }}
+                          className="w-full rounded-[4px] bg-[var(--semantic-green)] opacity-85 group-hover:opacity-100 transition-opacity"
+                        />
+                      )}
+                      {total === 0 && (
+                        <div className="w-full h-[2px] rounded-full bg-[var(--divider-subtle)]" />
+                      )}
+                    </div>
+                    <span className="text-[10px] text-[var(--text-tertiary)] tabular-nums hidden sm:block truncate max-w-full">
+                      {b.label.split(' ')[1]}
+                    </span>
                   </div>
-                  <span className="text-[9px] opacity-60 tabular-nums hidden sm:block truncate max-w-full">
-                    {b.label.split(' ')[1]}
-                  </span>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
 
-          <div className="flex items-center justify-between pt-3 text-[11px] opacity-75">
-            <div className="flex items-center gap-4">
+          <div className="flex items-center justify-between pt-3.5 text-[12px]">
+            <div className="flex items-center gap-4 text-[var(--text-secondary)]">
               <span className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
+                <span className="w-2 h-2 rounded-full bg-[var(--semantic-green)]" />
                 Published
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-sky-400" />
+                <span className="w-2 h-2 rounded-full bg-[var(--accent)]" />
                 Scheduled
               </span>
             </div>
             <button
               type="button"
               onClick={() => onNavigateTab('analytics')}
-              className="font-bold text-sky-400 hover:underline flex items-center gap-1 cursor-pointer"
+              className="font-medium text-[var(--accent)] hover:underline flex items-center gap-0.5 cursor-pointer"
             >
-              <span>Full Analytics</span>
+              <span>Analytics</span>
               <ArrowUpRight className="w-3.5 h-3.5" />
             </button>
           </div>
         </LiquidGlassSurface>
 
-        {/* Secondary Channel Output Breakdown */}
-        <LiquidGlassSurface enabled={glassEnabled} isLight={isLight} className="p-5 sm:p-6 flex flex-col justify-between">
+        {/* Channel Distribution */}
+        <LiquidGlassSurface
+          material="frosted"
+          enabled={glassEnabled}
+          isLight={isLight}
+          className="p-5 sm:p-6 flex flex-col justify-between"
+        >
           <div>
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h2 className="text-sm font-extrabold tracking-tight">Channel Distribution</h2>
-                <p className="text-[11px] opacity-75 mt-0.5">
-                  Posts tracked per connected platform
-                </p>
-              </div>
-              <Sparkles className="w-4 h-4 text-amber-400" />
+            <div className="mb-5">
+              <h2 className="text-[15px] apple-section-title text-[var(--text-primary)]">
+                Channels
+              </h2>
+              <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+                Posts tracked per connected platform
+              </p>
             </div>
 
             {filteredChannels.length === 0 ? (
               <div className="py-8 text-center space-y-3">
-                <p className="text-xs opacity-70">
+                <p className="text-[13px] text-[var(--text-secondary)]">
                   {channels.length === 0
                     ? 'No channels connected yet.'
-                    : 'No channels match your search filter.'}
+                    : 'No channels match your search.'}
                 </p>
                 {channels.length === 0 && (
                   <LiquidGlassButton
@@ -639,27 +635,28 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
                 )}
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="space-y-3.5">
                 {filteredChannels.slice(0, 5).map((ch) => {
                   const count = posts.filter(
                     (p) => p.channelId === ch.id || p.channelId === 'all'
                   ).length;
-                  const ratio = posts.length > 0 ? Math.min(100, Math.round((count / posts.length) * 100)) : 0;
+                  const ratio =
+                    posts.length > 0 ? Math.min(100, Math.round((count / posts.length) * 100)) : 0;
                   return (
                     <div key={ch.id} className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="flex items-center gap-2 min-w-0 font-semibold">
-                          <PlatformIcon service={ch.service} size={14} />
+                      <div className="flex items-center justify-between text-[13px]">
+                        <span className="flex items-center gap-2 min-w-0 font-medium text-[var(--text-primary)]">
+                          <PlatformIcon service={ch.service} size={15} />
                           <span className="truncate">{ch.name}</span>
                         </span>
-                        <span className="tabular-nums font-bold opacity-85 shrink-0">
-                          {count} post{count === 1 ? '' : 's'}
+                        <span className="tabular-nums text-[12px] text-[var(--text-secondary)] shrink-0">
+                          {count}
                         </span>
                       </div>
-                      <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                      <div className="h-[4px] rounded-full bg-[var(--control-bg-active)] overflow-hidden">
                         <div
-                          className="h-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-300"
-                          style={{ width: `${Math.max(4, ratio)}%` }}
+                          className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
+                          style={{ width: `${count > 0 ? Math.max(6, ratio) : 0}%` }}
                         />
                       </div>
                     </div>
@@ -669,12 +666,12 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
             )}
           </div>
 
-          <div className="pt-4 mt-4 border-t border-white/10 flex items-center justify-between text-[11px] opacity-75">
-            <span>Lifetime followers: Unavailable via Buffer API</span>
+          <div className="pt-4 mt-5 border-t border-[var(--divider-subtle)] flex items-center justify-between text-[12px] text-[var(--text-tertiary)]">
+            <span>Lifetime totals unavailable</span>
             <button
               type="button"
               onClick={() => onNavigateTab('calendar')}
-              className="font-bold hover:underline flex items-center gap-1 cursor-pointer"
+              className="font-medium text-[var(--text-primary)] hover:text-[var(--accent)] flex items-center gap-1 transition-colors cursor-pointer"
             >
               <Calendar className="w-3.5 h-3.5" />
               <span>Calendar</span>
@@ -683,13 +680,15 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
         </LiquidGlassSurface>
       </div>
 
-      {/* Recent Posts Table */}
-      <LiquidGlassSurface enabled={glassEnabled} isLight={isLight} className="p-5 sm:p-6">
+      {/* Recent Posts List */}
+      <LiquidGlassSurface material="frosted" enabled={glassEnabled} isLight={isLight} className="p-5 sm:p-6">
         <div className="flex items-center justify-between gap-3 mb-4">
           <div>
-            <h2 className="text-sm font-extrabold tracking-tight">Recent Studio & Buffer Posts</h2>
-            <p className="text-[11px] opacity-75 mt-0.5">
-              Click any item to edit scheduled posts or inspect imported published posts.
+            <h2 className="text-[15px] apple-section-title text-[var(--text-primary)]">
+              Recent Posts
+            </h2>
+            <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+              Select a post to edit or inspect imported history
             </p>
           </div>
           <LiquidGlassButton
@@ -700,79 +699,66 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
             icon={<FolderOpen className="w-3.5 h-3.5" />}
             onClick={() => onNavigateTab('library')}
           >
-            Open Library
+            Library
           </LiquidGlassButton>
         </div>
 
         {filteredRecentPosts.length === 0 ? (
-          <div className="py-10 text-center space-y-3">
-            <Video className="w-8 h-8 mx-auto opacity-45" />
-            <p className="text-xs opacity-75">
+          <div className="py-10 text-center space-y-2">
+            <Video className="w-7 h-7 mx-auto text-[var(--text-tertiary)]" strokeWidth={1.6} />
+            <p className="text-[13px] text-[var(--text-secondary)]">
               {searchQuery
                 ? `No posts matched "${searchQuery}".`
-                : 'No posts yet. Upload a video or connect Buffer to import this month’s history.'}
+                : 'No posts yet. Upload a video or sync history from Buffer.'}
             </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-left text-[13px]">
               <thead>
-                <tr className={`border-b text-[11px] font-bold opacity-65 ${isLight ? 'border-slate-900/10' : 'border-white/10'}`}>
-                  <th className="pb-2.5 pr-4">Title / Caption</th>
-                  <th className="pb-2.5 pr-4">Channel</th>
-                  <th className="pb-2.5 pr-4">Status</th>
-                  <th className="pb-2.5">Date & Time</th>
+                <tr className="border-b border-[var(--divider-subtle)] text-[11.5px] font-medium text-[var(--text-tertiary)]">
+                  <th className="pb-2.5 pr-4 font-medium">Title</th>
+                  <th className="pb-2.5 pr-4 font-medium">Channel</th>
+                  <th className="pb-2.5 pr-4 font-medium">Status</th>
+                  <th className="pb-2.5 font-medium text-right">Date</th>
                 </tr>
               </thead>
-              <tbody className={`divide-y ${isLight ? 'divide-slate-900/10' : 'divide-white/10'}`}>
+              <tbody className="divide-y divide-[var(--divider-subtle)]">
                 {filteredRecentPosts.map((post) => {
                   const st = (post.status || 'scheduled').toLowerCase();
+                  const statusTone =
+                    st === 'published' || st === 'sent'
+                      ? 'text-[var(--semantic-green)]'
+                      : st === 'failed'
+                      ? 'text-[var(--semantic-red)]'
+                      : st === 'draft'
+                      ? 'text-[var(--semantic-amber)]'
+                      : 'text-[var(--accent)]';
                   return (
                     <tr
                       key={post.id}
                       onClick={() => onEditPost(post)}
-                      className={`cursor-pointer transition-colors ${
-                        isLight ? 'hover:bg-slate-900/[0.04]' : 'hover:bg-white/[0.05]'
-                      }`}
+                      className="cursor-pointer transition-colors hover:bg-[var(--control-bg)]"
                     >
-                      <td className="py-3 pr-4 max-w-xs truncate font-semibold">
+                      <td className="py-3 pr-4 max-w-xs truncate font-medium text-[var(--text-primary)]">
                         {post.title || 'Untitled Post'}
                       </td>
                       <td className="py-3 pr-4">
-                        <span className="inline-flex items-center gap-1.5 opacity-90">
+                        <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
                           <PlatformIcon service={post.service} size={14} />
                           <span className="truncate max-w-[140px]">{post.channelName}</span>
                         </span>
                       </td>
                       <td className="py-3 pr-4">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                            st === 'published' || st === 'sent'
-                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
-                              : st === 'failed'
-                              ? 'bg-rose-500/15 text-rose-300 border-rose-400/30'
-                              : st === 'draft'
-                              ? 'bg-amber-500/15 text-amber-300 border-amber-400/30'
-                              : 'bg-sky-500/15 text-sky-300 border-sky-400/30'
-                          }`}
-                        >
-                          {post.isImported ? (
-                            <>
-                              <History className="w-2.5 h-2.5" />
-                              <span>Published · Imported</span>
-                            </>
-                          ) : st === 'failed' ? (
-                            <>
-                              <AlertTriangle className="w-2.5 h-2.5" />
-                              <span>Failed</span>
-                            </>
-                          ) : (
-                            <span className="capitalize">{st}</span>
-                          )}
+                        <span className={`text-[12px] font-medium ${statusTone}`}>
+                          {post.isImported
+                            ? 'Published · Imported'
+                            : st.charAt(0).toUpperCase() + st.slice(1)}
                         </span>
                       </td>
-                      <td className="py-3 tabular-nums opacity-80 whitespace-nowrap">
-                        {post.dateKey} {post.time ? `· ${post.time}` : ''}
+                      <td className="py-3 tabular-nums text-[12px] text-[var(--text-secondary)] whitespace-nowrap text-right">
+                        {post.dateKey}
+                        {post.time ? ` · ${post.time}` : ''}
                       </td>
                     </tr>
                   );

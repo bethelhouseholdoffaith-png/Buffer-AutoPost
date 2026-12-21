@@ -31,6 +31,7 @@ interface AppearanceContextValue {
   savedAppearance: AppearanceSettings;
   isPreviewing: boolean;
   isLight: boolean;
+  effectiveReduceMotion: boolean;
   resolvedWallpaperUrl: string;
   isWallpaperSyncing: boolean;
   setPreviewAppearance: (next: AppearanceSettings | null) => void;
@@ -70,75 +71,172 @@ function applyAppearanceToCssTokens(cfg: AppearanceSettings): void {
   root.classList.toggle('light-appearance', isLight);
   root.classList.toggle('reduce-motion', cfg.reduceMotion);
 
-  const blurPx = glassEnabled ? Math.round((cfg.blur / 100) * 40 + (cfg.glassIntensity / 100) * 10) : 0;
+  const blurPx = glassEnabled
+    ? Math.max(8, Math.round(cfg.blur * 0.9 + (cfg.glassIntensity / 100) * 6))
+    : 0;
+  const frostedBlurPx = glassEnabled ? Math.max(16, Math.round(blurPx * 1.1)) : 0;
+  const translucentBlurPx = glassEnabled ? Math.max(14, Math.round(blurPx * 1.05)) : 0;
   const satPct = glassEnabled ? Math.round(cfg.saturation) : 100;
+  const frostedSatPct = glassEnabled ? Math.max(145, Math.round(satPct * 0.96)) : 100;
 
-  // Higher transparency means lower alpha so wallpaper bleeds through cleanly
-  const alphaRatio = Math.max(0.18, Math.min(0.95, 1 - (cfg.transparency / 100) * 0.65));
-  const elevatedAlpha = Math.max(0.32, Math.min(0.97, alphaRatio + 0.14));
+  // Higher transparency reveals more photographic wallpaper while maintaining crisp legibility
+  const t = Math.max(0, Math.min(1, cfg.transparency / 100));
+  const liquidAlpha = isLight ? 0.62 - t * 0.34 : 0.22 - t * 0.13;
+  const liquidElevatedAlpha = isLight ? 0.74 - t * 0.3 : 0.3 - t * 0.15;
+  const frostedAlpha = isLight ? 0.78 - t * 0.32 : isBlack ? 0.62 - t * 0.32 : 0.56 - t * 0.29;
+  const translucentAlpha = isLight ? 0.7 - t * 0.32 : isBlack ? 0.54 - t * 0.3 : 0.48 - t * 0.27;
 
-  const borderOpacity = (cfg.borderIntensity / 100) * (isLight ? 0.85 : 0.36);
-  const topBorderOpacity = Math.min(0.95, borderOpacity * 1.55);
-  const bottomBorderOpacity = Math.max(0.05, borderOpacity * 0.45);
-  const radiusPx = Math.max(10, Math.min(34, cfg.cornerRoundness));
+  const borderStrength = Math.max(0, Math.min(1, cfg.borderIntensity / 100));
+  const topEdge = isLight ? 0.76 + borderStrength * 0.22 : 0.2 + borderStrength * 0.24;
+  const bottomEdge = isLight ? 0.08 + borderStrength * 0.08 : 0.06 + borderStrength * 0.08;
+  const baseBorder = isLight ? 0.32 + borderStrength * 0.28 : 0.1 + borderStrength * 0.12;
+
+  const radiusPx = Math.max(8, Math.min(30, cfg.cornerRoundness));
   const motionScale = cfg.reduceMotion ? 0 : Math.max(0.2, cfg.animationIntensity / 100);
-  const scrimOpacity = Math.max(0.08, Math.min(0.88, cfg.wallpaper.overlayDarkness / 100));
+  const speedScale = Math.max(0.5, Math.min(2.0, (cfg.animationSpeed ?? 100) / 100));
+  const shadowStrength = Math.max(0, Math.min(1, (cfg.shadowIntensity ?? 72) / 100));
+  const highlightStrength = Math.max(0, Math.min(1, (cfg.highlightIntensity ?? 76) / 100));
+  const scrimOpacity = Math.max(0.04, Math.min(0.85, cfg.wallpaper.overlayDarkness / 100));
+  const refractionAmt = glassEnabled ? (cfg.refractionIntensity / 100) * 0.3 : 0;
 
   if (!glassEnabled) {
     if (isLight) {
+      root.style.setProperty('--bg-wallpaper', '#f2f3f5');
       root.style.setProperty('--glass-tint', '#ffffff');
-      root.style.setProperty('--glass-tint-elevated', '#f8fafc');
-      root.style.setProperty('--glass-border', 'rgba(15, 23, 42, 0.14)');
-      root.style.setProperty('--glass-border-top', 'rgba(15, 23, 42, 0.14)');
-      root.style.setProperty('--glass-border-bottom', 'rgba(15, 23, 42, 0.14)');
-      root.style.setProperty('--glass-shadow', '0 14px 36px rgba(15, 23, 42, 0.08)');
+      root.style.setProperty('--glass-tint-elevated', '#f7f8fa');
+      root.style.setProperty('--frosted-bg', '#ffffff');
+      root.style.setProperty('--translucent-bg', '#f5f6f8');
+      root.style.setProperty('--solid-bg', '#ffffff');
+      root.style.setProperty('--solid-bg-elevated', '#f5f6f8');
+      root.style.setProperty('--glass-border', 'rgba(15, 23, 42, 0.1)');
+      root.style.setProperty('--glass-border-top', 'rgba(15, 23, 42, 0.1)');
+      root.style.setProperty('--glass-border-bottom', 'rgba(15, 23, 42, 0.1)');
+      root.style.setProperty('--frosted-border', 'rgba(15, 23, 42, 0.09)');
+      root.style.setProperty('--frosted-border-top', 'rgba(15, 23, 42, 0.09)');
+      root.style.setProperty('--translucent-border', 'rgba(15, 23, 42, 0.09)');
+      root.style.setProperty('--glass-shadow', '0 8px 24px rgba(15, 23, 42, 0.08)');
+      root.style.setProperty('--frosted-shadow', '0 2px 12px rgba(15, 23, 42, 0.05)');
+      root.style.setProperty('--translucent-shadow', '0 4px 16px rgba(15, 23, 42, 0.06)');
     } else if (isBlack) {
-      root.style.setProperty('--glass-tint', '#090a0e');
-      root.style.setProperty('--glass-tint-elevated', '#11131a');
-      root.style.setProperty('--glass-border', '#232632');
-      root.style.setProperty('--glass-border-top', '#2c303e');
-      root.style.setProperty('--glass-border-bottom', '#1a1c24');
-      root.style.setProperty('--glass-shadow', '0 18px 44px rgba(0, 0, 0, 0.72)');
+      root.style.setProperty('--bg-wallpaper', '#000000');
+      root.style.setProperty('--glass-tint', '#111214');
+      root.style.setProperty('--glass-tint-elevated', '#16171a');
+      root.style.setProperty('--frosted-bg', '#0e0f12');
+      root.style.setProperty('--translucent-bg', '#0a0b0d');
+      root.style.setProperty('--solid-bg', '#0b0c0e');
+      root.style.setProperty('--solid-bg-elevated', '#131418');
+      root.style.setProperty('--glass-border', 'rgba(255, 255, 255, 0.11)');
+      root.style.setProperty('--glass-border-top', 'rgba(255, 255, 255, 0.16)');
+      root.style.setProperty('--glass-border-bottom', 'rgba(255, 255, 255, 0.08)');
+      root.style.setProperty('--frosted-border', 'rgba(255, 255, 255, 0.09)');
+      root.style.setProperty('--frosted-border-top', 'rgba(255, 255, 255, 0.14)');
+      root.style.setProperty('--translucent-border', 'rgba(255, 255, 255, 0.09)');
+      root.style.setProperty('--glass-shadow', '0 14px 36px rgba(0, 0, 0, 0.58)');
+      root.style.setProperty('--frosted-shadow', '0 8px 24px rgba(0, 0, 0, 0.48)');
+      root.style.setProperty('--translucent-shadow', '0 10px 28px rgba(0, 0, 0, 0.52)');
     } else {
-      root.style.setProperty('--glass-tint', '#11131a');
-      root.style.setProperty('--glass-tint-elevated', '#171a24');
-      root.style.setProperty('--glass-border', '#272b38');
-      root.style.setProperty('--glass-border-top', '#313646');
-      root.style.setProperty('--glass-border-bottom', '#1d202a');
-      root.style.setProperty('--glass-shadow', '0 18px 44px rgba(0, 0, 0, 0.6)');
+      root.style.setProperty('--bg-wallpaper', '#11151d');
+      root.style.setProperty('--glass-tint', '#1a202b');
+      root.style.setProperty('--glass-tint-elevated', '#202735');
+      root.style.setProperty('--frosted-bg', '#161c26');
+      root.style.setProperty('--translucent-bg', '#131822');
+      root.style.setProperty('--solid-bg', '#141a24');
+      root.style.setProperty('--solid-bg-elevated', '#1b2230');
+      root.style.setProperty('--glass-border', 'rgba(255, 255, 255, 0.11)');
+      root.style.setProperty('--glass-border-top', 'rgba(255, 255, 255, 0.16)');
+      root.style.setProperty('--glass-border-bottom', 'rgba(255, 255, 255, 0.08)');
+      root.style.setProperty('--frosted-border', 'rgba(255, 255, 255, 0.1)');
+      root.style.setProperty('--frosted-border-top', 'rgba(255, 255, 255, 0.14)');
+      root.style.setProperty('--translucent-border', 'rgba(255, 255, 255, 0.1)');
+      root.style.setProperty('--glass-shadow', '0 12px 32px rgba(0, 0, 0, 0.4)');
+      root.style.setProperty('--frosted-shadow', '0 6px 20px rgba(0, 0, 0, 0.28)');
+      root.style.setProperty('--translucent-shadow', '0 8px 24px rgba(0, 0, 0, 0.34)');
     }
   } else if (isLight) {
-    root.style.setProperty('--glass-tint', `rgba(255, 255, 255, ${alphaRatio.toFixed(3)})`);
-    root.style.setProperty('--glass-tint-elevated', `rgba(255, 255, 255, ${elevatedAlpha.toFixed(3)})`);
-    root.style.setProperty('--glass-border', `rgba(255, 255, 255, ${borderOpacity.toFixed(3)})`);
-    root.style.setProperty('--glass-border-top', `rgba(255, 255, 255, ${topBorderOpacity.toFixed(3)})`);
-    root.style.setProperty('--glass-border-bottom', `rgba(15, 23, 42, ${bottomBorderOpacity.toFixed(3)})`);
+    root.style.setProperty('--bg-wallpaper', '#e9eff7');
+    root.style.setProperty('--glass-tint', `rgba(255, 255, 255, ${Math.max(0.28, liquidAlpha).toFixed(3)})`);
+    root.style.setProperty('--glass-tint-elevated', `rgba(255, 255, 255, ${Math.max(0.4, liquidElevatedAlpha).toFixed(3)})`);
+    root.style.setProperty('--frosted-bg', `rgba(255, 255, 255, ${Math.max(0.44, frostedAlpha).toFixed(3)})`);
+    root.style.setProperty('--translucent-bg', `rgba(248, 251, 255, ${Math.max(0.38, translucentAlpha).toFixed(3)})`);
+    root.style.setProperty('--solid-bg', '#ffffff');
+    root.style.setProperty('--solid-bg-elevated', '#f5f6f8');
+    root.style.setProperty('--glass-border', `rgba(255, 255, 255, ${Math.min(0.92, 0.55 + borderStrength * 0.35).toFixed(3)})`);
+    root.style.setProperty('--glass-border-top', `rgba(255, 255, 255, ${topEdge.toFixed(3)})`);
+    root.style.setProperty('--glass-border-bottom', `rgba(15, 23, 42, ${bottomEdge.toFixed(3)})`);
+    root.style.setProperty('--frosted-border', `rgba(255, 255, 255, ${(0.52 + borderStrength * 0.3).toFixed(3)})`);
+    root.style.setProperty('--frosted-border-top', `rgba(255, 255, 255, ${(0.82 + borderStrength * 0.16).toFixed(3)})`);
+    root.style.setProperty('--translucent-border', `rgba(255, 255, 255, ${(0.48 + borderStrength * 0.28).toFixed(3)})`);
     root.style.setProperty(
       '--glass-shadow',
-      '0 22px 52px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85)'
+      '0 20px 52px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.96), inset 0 -1px 0 rgba(15, 23, 42, 0.05)'
+    );
+    root.style.setProperty(
+      '--frosted-shadow',
+      '0 14px 36px rgba(15, 23, 42, 0.11), 0 2px 8px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.92)'
+    );
+    root.style.setProperty(
+      '--translucent-shadow',
+      '0 16px 42px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9)'
     );
   } else {
-    const baseRgb = isBlack ? '10, 12, 18' : '18, 22, 34';
-    root.style.setProperty('--glass-tint', `rgba(${baseRgb}, ${alphaRatio.toFixed(3)})`);
-    root.style.setProperty('--glass-tint-elevated', `rgba(${baseRgb}, ${elevatedAlpha.toFixed(3)})`);
-    root.style.setProperty('--glass-border', `rgba(255, 255, 255, ${borderOpacity.toFixed(3)})`);
-    root.style.setProperty('--glass-border-top', `rgba(255, 255, 255, ${topBorderOpacity.toFixed(3)})`);
-    root.style.setProperty('--glass-border-bottom', `rgba(255, 255, 255, ${bottomBorderOpacity.toFixed(3)})`);
+    const frostedRgb = isBlack ? '12, 14, 20' : '15, 22, 36';
+    const translucentRgb = isBlack ? '10, 12, 18' : '12, 18, 30';
+    root.style.setProperty('--bg-wallpaper', isBlack ? '#000000' : '#0b1220');
+    root.style.setProperty('--glass-tint', `rgba(255, 255, 255, ${Math.max(0.06, liquidAlpha * 0.9).toFixed(3)})`);
+    root.style.setProperty('--glass-tint-elevated', `rgba(255, 255, 255, ${Math.max(0.11, liquidElevatedAlpha * 0.85).toFixed(3)})`);
+    root.style.setProperty('--frosted-bg', `rgba(${frostedRgb}, ${Math.max(0.24, frostedAlpha).toFixed(3)})`);
+    root.style.setProperty('--translucent-bg', `rgba(${translucentRgb}, ${Math.max(0.18, translucentAlpha).toFixed(3)})`);
+    root.style.setProperty('--solid-bg', isBlack ? '#0b0c0f' : '#141c2b');
+    root.style.setProperty('--solid-bg-elevated', isBlack ? '#13151a' : '#1c2638');
+    root.style.setProperty('--glass-border', `rgba(255, 255, 255, ${baseBorder.toFixed(3)})`);
+    root.style.setProperty('--glass-border-top', `rgba(255, 255, 255, ${topEdge.toFixed(3)})`);
+    root.style.setProperty('--glass-border-bottom', `rgba(255, 255, 255, ${bottomEdge.toFixed(3)})`);
+    root.style.setProperty('--frosted-border', `rgba(255, 255, 255, ${(0.1 + borderStrength * 0.1).toFixed(3)})`);
+    root.style.setProperty('--frosted-border-top', `rgba(255, 255, 255, ${(0.22 + borderStrength * 0.18).toFixed(3)})`);
+    root.style.setProperty('--translucent-border', `rgba(255, 255, 255, ${(0.09 + borderStrength * 0.1).toFixed(3)})`);
     root.style.setProperty(
       '--glass-shadow',
-      '0 24px 60px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.18)'
+      '0 24px 60px rgba(0, 0, 0, 0.44), 0 4px 14px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(255, 255, 255, 0.05)'
+    );
+    root.style.setProperty(
+      '--frosted-shadow',
+      '0 18px 46px rgba(0, 0, 0, 0.36), 0 4px 12px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 -1px 0 rgba(0, 0, 0, 0.18)'
+    );
+    root.style.setProperty(
+      '--translucent-shadow',
+      '0 22px 54px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.22)'
     );
   }
 
   root.style.setProperty('--glass-blur', `${blurPx}px`);
   root.style.setProperty('--glass-saturation', `${satPct}%`);
+  root.style.setProperty('--frosted-blur', `${frostedBlurPx}px`);
+  root.style.setProperty('--frosted-sat', `${frostedSatPct}%`);
+  root.style.setProperty('--translucent-blur', `${translucentBlurPx}px`);
+  root.style.setProperty('--translucent-sat', `${Math.max(125, satPct - 15)}%`);
   root.style.setProperty('--glass-radius', `${radiusPx}px`);
   root.style.setProperty('--motion-scale', String(motionScale));
+  root.style.setProperty('--motion-speed', String(speedScale));
+  root.style.setProperty('--shadow-strength', shadowStrength.toFixed(2));
+  root.style.setProperty('--highlight-strength', highlightStrength.toFixed(2));
   root.style.setProperty('--scrim-opacity', scrimOpacity.toFixed(3));
+  root.style.setProperty('--glass-refraction', refractionAmt.toFixed(3));
   root.style.setProperty(
     '--refraction-opacity',
     glassEnabled ? (cfg.refractionIntensity / 100).toFixed(2) : '0'
   );
+  if (glassEnabled && !isLight) {
+    const shA = (0.18 + shadowStrength * 0.36).toFixed(3);
+    const hiA = (0.08 + highlightStrength * 0.28).toFixed(3);
+    root.style.setProperty(
+      '--glass-shadow',
+      `0 24px 60px rgba(0, 0, 0, ${shA}), 0 4px 14px rgba(0, 0, 0, ${(shadowStrength * 0.34).toFixed(3)}), inset 0 1px 0 rgba(255, 255, 255, ${hiA}), inset 0 -1px 0 rgba(255, 255, 255, 0.05)`
+    );
+    root.style.setProperty(
+      '--frosted-shadow',
+      `0 18px 46px rgba(0, 0, 0, ${(0.14 + shadowStrength * 0.3).toFixed(3)}), 0 4px 12px rgba(0, 0, 0, ${(shadowStrength * 0.26).toFixed(3)}), inset 0 1px 0 rgba(255, 255, 255, ${(0.06 + highlightStrength * 0.22).toFixed(3)}), inset 0 -1px 0 rgba(0, 0, 0, 0.16)`
+    );
+  }
 }
 
 interface AppearanceProviderProps {
@@ -171,10 +269,28 @@ export const AppearanceProvider: React.FC<AppearanceProviderProps> = ({
 
   const activeAppearance = previewAppearance || savedAppearance;
 
+  const [osReduceMotion, setOsReduceMotion] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const handler = (e: MediaQueryListEvent) => setOsReduceMotion(e.matches);
+    mq.addEventListener?.('change', handler);
+    return () => mq.removeEventListener?.('change', handler);
+  }, []);
+
+  const effectiveReduceMotion = activeAppearance.reduceMotion || osReduceMotion;
+
   // Apply live CSS variables on every appearance change (preview or saved)
   useEffect(() => {
-    applyAppearanceToCssTokens(activeAppearance);
-  }, [activeAppearance]);
+    applyAppearanceToCssTokens({
+      ...activeAppearance,
+      reduceMotion: effectiveReduceMotion,
+    });
+  }, [activeAppearance, effectiveReduceMotion]);
 
   const replaceObjectUrl = useCallback((nextBlob?: Blob | null) => {
     if (objectUrlRef.current) {
@@ -385,6 +501,7 @@ export const AppearanceProvider: React.FC<AppearanceProviderProps> = ({
       savedAppearance,
       isPreviewing: previewAppearance !== null,
       isLight: activeAppearance.appearanceMode === 'light',
+      effectiveReduceMotion,
       resolvedWallpaperUrl,
       isWallpaperSyncing,
       setPreviewAppearance,
@@ -398,6 +515,7 @@ export const AppearanceProvider: React.FC<AppearanceProviderProps> = ({
       activeAppearance,
       savedAppearance,
       previewAppearance,
+      effectiveReduceMotion,
       resolvedWallpaperUrl,
       isWallpaperSyncing,
       setSavedAppearance,
@@ -408,8 +526,40 @@ export const AppearanceProvider: React.FC<AppearanceProviderProps> = ({
     ]
   );
 
+  const refractionScale =
+    activeAppearance.enableLiquidGlass && !activeAppearance.reduceMotion
+      ? Math.max(0, Math.min(7, Math.round((activeAppearance.refractionIntensity / 100) * 6)))
+      : 0;
+
   return (
     <AppearanceContext.Provider value={value}>
+      {/* Single shared SVG filter for progressive Chromium Liquid Glass refraction */}
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width="0"
+        height="0"
+        aria-hidden="true"
+        className="fixed w-0 h-0 pointer-events-none"
+      >
+        <defs>
+          <filter id="glass-refraction" x="0%" y="0%" width="100%" height="100%">
+            <feTurbulence
+              type="fractalNoise"
+              baseFrequency="0.014"
+              numOctaves="2"
+              seed="8"
+              result="noise"
+            />
+            <feDisplacementMap
+              in="SourceGraphic"
+              in2="noise"
+              scale={refractionScale}
+              xChannelSelector="R"
+              yChannelSelector="G"
+            />
+          </filter>
+        </defs>
+      </svg>
       <WallpaperBackdrop />
       <div className="relative z-10 min-h-screen w-full">{children}</div>
     </AppearanceContext.Provider>
@@ -420,7 +570,7 @@ export const WallpaperBackdrop: React.FC = () => {
   const { appearance, resolvedWallpaperUrl, isLight } = useAppearance();
   const wp = appearance.wallpaper;
 
-  // Monochrome preset or disabled liquid glass lowers wallpaper prominence cleanly for crisp legibility
+  // Monochrome preset lowers wallpaper prominence cleanly for crisp legibility
   const showWallpaperPhoto = appearance.enableLiquidGlass || appearance.preset !== 'monochrome';
   const scaleFactor = Math.max(100, Math.min(200, wp.scale)) / 100;
   const brightnessPct = Math.max(40, Math.min(130, wp.brightness));
@@ -431,7 +581,7 @@ export const WallpaperBackdrop: React.FC = () => {
       aria-hidden="true"
       className="fixed inset-0 z-0 pointer-events-none overflow-hidden select-none transition-colors duration-500"
       style={{
-        backgroundColor: isLight ? '#eef2f7' : '#05070c',
+        backgroundColor: 'var(--bg-wallpaper)',
       }}
     >
       {showWallpaperPhoto && resolvedWallpaperUrl && (
@@ -450,13 +600,13 @@ export const WallpaperBackdrop: React.FC = () => {
         />
       )}
 
-      {/* Contrast & readability scrim calibrated to theme polarity + user overlay darkness */}
+      {/* Subtle atmospheric contrast scrim calibrated to theme polarity */}
       <div
         className="absolute inset-0 transition-opacity duration-300"
         style={{
           background: isLight
-            ? `linear-gradient(180deg, rgba(246, 249, 253, ${(wp.overlayDarkness / 100) * 0.85}) 0%, rgba(235, 241, 249, ${Math.min(0.88, (wp.overlayDarkness / 100) * 0.95)}) 100%)`
-            : `radial-gradient(circle at 50% 20%, rgba(8, 11, 18, ${(wp.overlayDarkness / 100) * 0.68}) 0%, rgba(5, 7, 12, ${Math.min(0.92, (wp.overlayDarkness / 100) + 0.16)}) 100%)`,
+            ? `linear-gradient(180deg, rgba(240, 245, 252, ${(wp.overlayDarkness / 100) * 0.56}) 0%, rgba(232, 238, 248, ${Math.min(0.75, (wp.overlayDarkness / 100) * 0.72)}) 100%)`
+            : `radial-gradient(circle at 50% 20%, rgba(8, 14, 26, ${(wp.overlayDarkness / 100) * 0.42}) 0%, rgba(6, 10, 18, ${Math.min(0.78, (wp.overlayDarkness / 100) * 0.92)}) 100%)`,
         }}
       />
     </div>

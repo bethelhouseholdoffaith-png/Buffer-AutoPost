@@ -1,0 +1,165 @@
+import type { WebsitePageSlug } from '../types/platform';
+
+export type DashboardTab =
+  | 'home'
+  | 'studio'
+  | 'library'
+  | 'analytics'
+  | 'calendar'
+  | 'channels'
+  | 'ai'
+  | 'settings'
+  | 'admin';
+
+export type AppRoute =
+  | { kind: 'public'; slug: WebsitePageSlug }
+  | { kind: 'login' }
+  | { kind: 'register' }
+  | { kind: 'invite'; code: string }
+  | { kind: 'dashboard'; tab: DashboardTab };
+
+export function getAppBasePath(): string {
+  if (typeof window === 'undefined') return '';
+  const host = window.location.hostname || '';
+  if (host.endsWith('.github.io')) {
+    const first = window.location.pathname.split('/').filter(Boolean)[0];
+    return first ? `/${first}` : '';
+  }
+  return '';
+}
+
+function stripBasePath(pathname: string): string {
+  const base = getAppBasePath();
+  let rel = pathname;
+  if (base && rel.startsWith(base)) {
+    rel = rel.slice(base.length);
+  }
+  if (!rel.startsWith('/')) rel = `/${rel}`;
+  // Strip trailing slash except root
+  if (rel.length > 1 && rel.endsWith('/')) {
+    rel = rel.slice(0, -1);
+  }
+  return rel;
+}
+
+export function parseRoute(pathname: string): AppRoute {
+  const clean = stripBasePath(pathname).toLowerCase();
+
+  if (clean === '/' || clean === '/home' || clean === '/index.html') {
+    return { kind: 'public', slug: 'home' };
+  }
+  if (clean === '/about') return { kind: 'public', slug: 'about' };
+  if (clean === '/features') return { kind: 'public', slug: 'features' };
+  if (clean === '/pricing') return { kind: 'public', slug: 'pricing' };
+  if (clean === '/contact') return { kind: 'public', slug: 'contact' };
+  if (clean === '/login' || clean === '/signin') return { kind: 'login' };
+  if (clean === '/register' || clean === '/signup' || clean === '/onboarding') {
+    return { kind: 'register' };
+  }
+
+  const inviteMatch = stripBasePath(pathname).match(/^\/invite\/([A-Za-z0-9_-]+)$/i);
+  if (inviteMatch) {
+    return { kind: 'invite', code: inviteMatch[1] };
+  }
+
+  if (clean === '/admin' || clean === '/dashboard/admin') {
+    return { kind: 'dashboard', tab: 'admin' };
+  }
+  if (clean === '/dashboard' || clean === '/dashboard/home') {
+    return { kind: 'dashboard', tab: 'home' };
+  }
+  if (clean === '/dashboard/studio' || clean === '/dashboard/create') {
+    return { kind: 'dashboard', tab: 'studio' };
+  }
+  if (clean === '/dashboard/library') {
+    return { kind: 'dashboard', tab: 'library' };
+  }
+  if (clean === '/dashboard/analytics') {
+    return { kind: 'dashboard', tab: 'analytics' };
+  }
+  if (clean === '/dashboard/calendar') {
+    return { kind: 'dashboard', tab: 'calendar' };
+  }
+  if (clean === '/dashboard/social-accounts' || clean === '/dashboard/channels') {
+    return { kind: 'dashboard', tab: 'channels' };
+  }
+  if (clean === '/dashboard/ai-studio' || clean === '/dashboard/ai') {
+    return { kind: 'dashboard', tab: 'ai' };
+  }
+  if (clean === '/dashboard/settings') {
+    return { kind: 'dashboard', tab: 'settings' };
+  }
+
+  return { kind: 'public', slug: 'home' };
+}
+
+export function routeToPath(route: AppRoute): string {
+  switch (route.kind) {
+    case 'public':
+      return route.slug === 'home' ? '/' : `/${route.slug}`;
+    case 'login':
+      return '/login';
+    case 'register':
+      return '/register';
+    case 'invite':
+      return `/invite/${encodeURIComponent(route.code)}`;
+    case 'dashboard': {
+      switch (route.tab) {
+        case 'home':
+          return '/dashboard';
+        case 'studio':
+          return '/dashboard/studio';
+        case 'library':
+          return '/dashboard/library';
+        case 'analytics':
+          return '/dashboard/analytics';
+        case 'calendar':
+          return '/dashboard/calendar';
+        case 'channels':
+          return '/dashboard/social-accounts';
+        case 'ai':
+          return '/dashboard/ai-studio';
+        case 'settings':
+          return '/dashboard/settings';
+        case 'admin':
+          return '/dashboard/admin';
+      }
+    }
+  }
+}
+
+export function tabToRoute(tab: DashboardTab): AppRoute {
+  return { kind: 'dashboard', tab };
+}
+
+export function navigateToPath(appPath: string, replace = false): void {
+  if (typeof window === 'undefined') return;
+  const normalized = appPath.startsWith('/') ? appPath : `/${appPath}`;
+  const full = `${getAppBasePath()}${normalized}`;
+  if (replace) {
+    window.history.replaceState(null, '', full);
+  } else if (window.location.pathname + window.location.search !== full) {
+    window.history.pushState(null, '', full);
+  }
+  window.dispatchEvent(new PopStateEvent('popstate'));
+}
+
+export function isExternalHref(href: string): boolean {
+  return /^https?:\/\//i.test(href) || /^mailto:/i.test(href);
+}
+
+export function restorePendingSpaPath(): string | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as Window & { __AUTOBUFFER_RESTORE_PATH__?: string };
+  const restored = win.__AUTOBUFFER_RESTORE_PATH__;
+  if (
+    typeof restored === 'string' &&
+    restored.startsWith('/') &&
+    !restored.startsWith('//')
+  ) {
+    delete win.__AUTOBUFFER_RESTORE_PATH__;
+    window.history.replaceState(null, '', `${getAppBasePath()}${restored}`);
+    return restored;
+  }
+  return null;
+}

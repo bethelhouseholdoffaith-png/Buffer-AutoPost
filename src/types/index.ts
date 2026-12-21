@@ -1,3 +1,11 @@
+export * from './platform';
+import type {
+  OrganizationRole,
+  OrganizationSummary,
+  SavedAppearancePreset,
+  SurfaceMaterialTier,
+} from './platform';
+
 export interface BufferScheduleSlot {
   days: string[]; // normalized ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
   times: string[]; // ["09:00", "13:00", "17:00"]
@@ -56,7 +64,12 @@ export interface KeyStatus {
 export type UserRole = 'user' | 'admin';
 export type UserStatus = 'active' | 'suspended';
 
-export type AppearancePresetId = 'apple-liquid-glass' | 'monochrome' | 'balanced' | 'custom';
+export type AppearancePresetId =
+  | 'apple-liquid-glass'
+  | 'apple-settings'
+  | 'monochrome'
+  | 'balanced'
+  | 'custom';
 export type WallpaperFit = 'cover' | 'contain' | 'fill';
 export type BuiltinWallpaperId =
   | 'mountain-twilight'
@@ -91,6 +104,15 @@ export interface AppearanceSettings {
   borderIntensity: number;
   cornerRoundness: number;
   animationIntensity: number;
+  shadowIntensity?: number;
+  highlightIntensity?: number;
+  animationSpeed?: number;
+  materialTiers?: {
+    liquid: SurfaceMaterialTier;
+    frosted: SurfaceMaterialTier;
+    translucent: SurfaceMaterialTier;
+  };
+  savedPresets?: SavedAppearancePreset[];
   wallpaper: WallpaperSettings;
 }
 
@@ -101,6 +123,7 @@ export interface AuthUser {
   companyName?: string;
   role: UserRole;
   status: UserStatus;
+  activeOrgId?: string | null;
   hasSeenWelcome: boolean;
   onboardingCompleted?: boolean;
   onboardingStep?: number;
@@ -208,6 +231,9 @@ export interface AuthSnapshot {
   keyStatus?: KeyStatus;
   channels?: BufferChannel[];
   scheduledPosts?: CloudScheduledPost[];
+  organizations?: OrganizationSummary[];
+  activeOrgId?: string | null;
+  activeOrgRole?: OrganizationRole | null;
 }
 
 export interface AdminStats {

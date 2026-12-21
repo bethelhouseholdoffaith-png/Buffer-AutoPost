@@ -1,7 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import {
   Search,
-  Filter,
   Grid,
   List,
   Copy,
@@ -10,11 +9,8 @@ import {
   Calendar,
   Clock,
   Video,
-  Image as ImageIcon,
   Plus,
   Play,
-  CheckCircle2,
-  AlertTriangle,
   FileText,
   Upload,
 } from 'lucide-react';
@@ -23,6 +19,11 @@ import { ScheduledPostItem } from './CalendarGrid';
 import { PlatformIcon } from './PlatformIcon';
 import { LiquidGlassSurface } from './LiquidGlassSurface';
 import { LiquidGlassButton } from './LiquidGlassButton';
+import {
+  LiquidGlassDropdown,
+  LiquidGlassInput,
+  LiquidGlassSegmentedControl,
+} from './LiquidGlassPrimitives';
 
 export type ContentCategory = 'all' | 'draft' | 'scheduled' | 'published' | 'failed';
 export type SortOption = 'newest' | 'oldest' | 'schedule_asc' | 'schedule_desc' | 'title_az';
@@ -42,7 +43,7 @@ export const ContentLibraryView: React.FC<ContentLibraryViewProps> = ({
   posts,
   channels,
   theme = 'black',
-  liquidGlass = false,
+  liquidGlass = true,
   onEditPost,
   onDeletePost,
   onDuplicateDraft,
@@ -55,7 +56,6 @@ export const ContentLibraryView: React.FC<ContentLibraryViewProps> = ({
   const [sortBy, setSortBy] = useState<SortOption>('newest');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
 
-  // Compute category counts
   const counts = useMemo(() => {
     const c = { all: posts.length, draft: 0, scheduled: 0, published: 0, failed: 0 };
     for (const p of posts) {
@@ -68,7 +68,6 @@ export const ContentLibraryView: React.FC<ContentLibraryViewProps> = ({
     return c;
   }, [posts]);
 
-  // Filter and sort posts
   const filteredPosts = useMemo(() => {
     return posts
       .filter((p) => {
@@ -103,218 +102,144 @@ export const ContentLibraryView: React.FC<ContentLibraryViewProps> = ({
         return true;
       })
       .sort((a, b) => {
-        if (sortBy === 'newest') {
-          return (b.createdAt || 0) - (a.createdAt || 0);
-        }
-        if (sortBy === 'oldest') {
-          return (a.createdAt || 0) - (b.createdAt || 0);
-        }
+        if (sortBy === 'newest') return (b.createdAt || 0) - (a.createdAt || 0);
+        if (sortBy === 'oldest') return (a.createdAt || 0) - (b.createdAt || 0);
         if (sortBy === 'schedule_asc') {
-          const dtA = `${a.dateKey} ${a.time || '00:00'}`;
-          const dtB = `${b.dateKey} ${b.time || '00:00'}`;
-          return dtA.localeCompare(dtB);
+          return `${a.dateKey} ${a.time || '00:00'}`.localeCompare(
+            `${b.dateKey} ${b.time || '00:00'}`
+          );
         }
         if (sortBy === 'schedule_desc') {
-          const dtA = `${a.dateKey} ${a.time || '00:00'}`;
-          const dtB = `${b.dateKey} ${b.time || '00:00'}`;
-          return dtB.localeCompare(dtA);
+          return `${b.dateKey} ${b.time || '00:00'}`.localeCompare(
+            `${a.dateKey} ${a.time || '00:00'}`
+          );
         }
-        if (sortBy === 'title_az') {
-          return (a.title || '').localeCompare(b.title || '');
-        }
+        if (sortBy === 'title_az') return (a.title || '').localeCompare(b.title || '');
         return 0;
       });
   }, [posts, activeCategory, selectedChannelFilter, searchQuery, sortBy]);
 
-  const getStatusBadge = (status?: string, isImported?: boolean) => {
+  const getStatusMeta = (status?: string, isImported?: boolean) => {
     const s = (status || 'scheduled').toLowerCase();
     if (s === 'draft') {
-      return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
-          <FileText className="w-2.5 h-2.5" />
-          <span>Draft</span>
-        </span>
-      );
+      return { label: 'Draft', colorClass: 'text-[var(--semantic-amber)]' };
     }
     if (s === 'published' || s === 'sent') {
-      return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-          <CheckCircle2 className="w-2.5 h-2.5" />
-          <span>{isImported ? 'Published · Imported' : 'Published'}</span>
-        </span>
-      );
+      return {
+        label: isImported ? 'Published · Imported' : 'Published',
+        colorClass: 'text-[var(--semantic-green)]',
+      };
     }
     if (s === 'failed' || s === 'error') {
-      return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30">
-          <AlertTriangle className="w-2.5 h-2.5" />
-          <span>Failed</span>
-        </span>
-      );
+      return { label: 'Failed', colorClass: 'text-[var(--semantic-red)]' };
     }
-    return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-        <Clock className="w-2.5 h-2.5" />
-        <span>Scheduled</span>
-      </span>
-    );
+    return { label: 'Scheduled', colorClass: 'text-[var(--accent)]' };
   };
 
+  const channelOptions = useMemo(
+    () => [
+      { value: 'all', label: 'All Channels' },
+      ...channels.map((ch) => ({
+        value: ch.id,
+        label: ch.name,
+        subtitle: ch.service,
+      })),
+    ],
+    [channels]
+  );
+
+  const sortOptions: { value: SortOption; label: string }[] = [
+    { value: 'newest', label: 'Newest First' },
+    { value: 'oldest', label: 'Oldest First' },
+    { value: 'schedule_asc', label: 'Soonest Scheduled' },
+    { value: 'schedule_desc', label: 'Latest Scheduled' },
+    { value: 'title_az', label: 'Title A–Z' },
+  ];
+
   return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden font-sans pb-24 md:pb-4">
-      {/* Header toolbar */}
-      <div
-        className={`px-4 md:px-8 py-5 border-b shrink-0 backdrop-blur-xl ${
-          isLight ? 'bg-white/45 border-slate-900/10 text-slate-900' : 'bg-white/[0.04] border-white/10 text-white'
-        }`}
-      >
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div className="flex-1 flex flex-col h-full overflow-hidden pb-24 md:pb-0">
+      {/* Header Toolbar */}
+      <div className="px-4 sm:px-7 py-5 border-b border-[var(--divider-subtle)] shrink-0 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h1 className="text-xl md:text-2xl font-black tracking-tight text-white flex items-center gap-2.5">
-              <span>Content Library</span>
-              <span className="px-2 py-0.5 rounded-md text-xs font-bold bg-white/10 text-white/80 border border-white/10">
-                {posts.length} {posts.length === 1 ? 'item' : 'items'}
-              </span>
+            <h1 className="text-[26px] sm:text-[28px] apple-title text-[var(--text-primary)]">
+              Library
             </h1>
-            <p className="text-xs text-[#9ea3ae] mt-1">
-              Organize, search, preview, and manage your drafts, scheduled queue, and published media.
+            <p className="text-[13px] text-[var(--text-secondary)] mt-0.5 tabular-nums">
+              {posts.length} {posts.length === 1 ? 'item' : 'items'} across drafts, queue, and published history
             </p>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <LiquidGlassButton
-              variant="primary"
-              size="sm"
-              isLight={isLight}
-              liquidGlass={liquidGlass}
-              onClick={onOpenUpload}
-              icon={<Plus className="w-4 h-4" />}
-            >
-              Create Post / Upload
-            </LiquidGlassButton>
-          </div>
+          <LiquidGlassButton
+            variant="accent"
+            size="md"
+            isLight={isLight}
+            liquidGlass={liquidGlass}
+            onClick={onOpenUpload}
+            icon={<Plus className="w-4 h-4" strokeWidth={2} />}
+          >
+            New Post
+          </LiquidGlassButton>
         </div>
 
-        {/* Category Tabs */}
-        <div className="flex items-center gap-2 mt-5 overflow-x-auto no-scrollbar pb-1">
-          {[
-            { id: 'all' as ContentCategory, label: 'All Items', count: counts.all },
-            { id: 'draft' as ContentCategory, label: 'Drafts', count: counts.draft },
-            { id: 'scheduled' as ContentCategory, label: 'Scheduled', count: counts.scheduled },
-            { id: 'published' as ContentCategory, label: 'Published', count: counts.published },
-            { id: 'failed' as ContentCategory, label: 'Failed', count: counts.failed },
-          ].map((cat) => {
-            const isActive = activeCategory === cat.id;
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => setActiveCategory(cat.id)}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-2 shrink-0 cursor-pointer border ${
-                  isActive
-                    ? isLight
-                      ? 'bg-black text-white border-black shadow-sm'
-                      : 'bg-white text-black border-white shadow-sm'
-                    : isLight
-                    ? 'bg-neutral-100 text-neutral-600 border-neutral-200 hover:text-black'
-                    : 'bg-[#12141a] text-[#8e929c] border-[#22242c] hover:text-white hover:border-[#323642]'
-                }`}
-              >
-                <span>{cat.label}</span>
-                <span
-                  className={`px-1.5 py-0.2 rounded-md text-[10px] font-mono ${
-                    isActive
-                      ? isLight
-                        ? 'bg-white/20 text-white'
-                        : 'bg-black/15 text-black'
-                      : 'bg-black/20 text-[#71717a]'
-                  }`}
-                >
-                  {cat.count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+        {/* Category Segmented Control */}
+        <LiquidGlassSegmentedControl<ContentCategory>
+          value={activeCategory}
+          onChange={setActiveCategory}
+          isLight={isLight}
+          liquidGlass={liquidGlass}
+          options={[
+            { id: 'all', label: `All (${counts.all})` },
+            { id: 'draft', label: `Drafts (${counts.draft})` },
+            { id: 'scheduled', label: `Scheduled (${counts.scheduled})` },
+            { id: 'published', label: `Published (${counts.published})` },
+            { id: 'failed', label: `Failed (${counts.failed})` },
+          ]}
+        />
       </div>
 
-      {/* Filter and Search Bar */}
-      <div
-        className={`px-4 md:px-8 py-3 border-b flex flex-col md:flex-row md:items-center justify-between gap-3 shrink-0 backdrop-blur-xl ${
-          isLight ? 'bg-white/30 border-slate-900/10' : 'bg-white/[0.02] border-white/10'
-        }`}
-      >
-        <div className="flex items-center gap-2.5 flex-1 min-w-0">
-          <div className="relative flex-1 max-w-md">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#737373]" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by title, caption, channel..."
-              className={`w-full pl-9 pr-3 py-1.5 text-xs rounded-xl border focus:outline-none transition ${
-                isLight
-                  ? 'bg-white border-neutral-300 text-black placeholder:text-neutral-400 focus:border-black'
-                  : 'bg-[#15171e] border-[#282b36] text-white placeholder:text-[#6e727e] focus:border-white/40'
-              }`}
-            />
-          </div>
-
-          {/* Platform Filter Dropdown */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            <Filter className="w-3.5 h-3.5 text-[#737373]" />
-            <select
-              value={selectedChannelFilter}
-              onChange={(e) => setSelectedChannelFilter(e.target.value)}
-              className={`text-xs rounded-xl py-1.5 px-2.5 border focus:outline-none cursor-pointer ${
-                isLight
-                  ? 'bg-white border-neutral-300 text-black'
-                  : 'bg-[#15171e] border-[#282b36] text-white'
-              }`}
-            >
-              <option value="all">All Channels</option>
-              {channels.map((ch) => (
-                <option key={ch.id} value={ch.id}>
-                  {ch.name} ({ch.service})
-                </option>
-              ))}
-            </select>
-          </div>
+      {/* Filter & Search Bar */}
+      <div className="px-4 sm:px-7 py-3 border-b border-[var(--divider-subtle)] flex flex-col md:flex-row md:items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 flex-1 min-w-0 flex-wrap sm:flex-nowrap">
+          <LiquidGlassInput
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search title, caption, or channel"
+            isLight={isLight}
+            liquidGlass={liquidGlass}
+            leadingIcon={<Search className="w-3.5 h-3.5" />}
+            containerClassName="flex-1 max-w-sm min-w-[200px]"
+          />
+          <LiquidGlassDropdown
+            options={channelOptions}
+            value={selectedChannelFilter}
+            onChange={setSelectedChannelFilter}
+            isLight={isLight}
+            liquidGlass={liquidGlass}
+            className="w-44 shrink-0"
+          />
         </div>
 
-        {/* Sort & View Toggle */}
         <div className="flex items-center gap-2 self-end md:self-auto shrink-0">
-          <select
+          <LiquidGlassDropdown
+            options={sortOptions}
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortOption)}
-            className={`text-xs rounded-xl py-1.5 px-2.5 border focus:outline-none cursor-pointer ${
-              isLight
-                ? 'bg-white border-neutral-300 text-black'
-                : 'bg-[#15171e] border-[#282b36] text-white'
-            }`}
-          >
-            <option value="newest">Sort: Newest</option>
-            <option value="oldest">Sort: Oldest</option>
-            <option value="schedule_asc">Scheduled Date (Soonest)</option>
-            <option value="schedule_desc">Scheduled Date (Latest)</option>
-            <option value="title_az">Title (A - Z)</option>
-          </select>
+            onChange={setSortBy}
+            isLight={isLight}
+            liquidGlass={liquidGlass}
+            className="w-44"
+          />
 
-          <div
-            className={`flex items-center p-0.5 rounded-xl border ${
-              isLight ? 'bg-white border-neutral-300' : 'bg-[#15171e] border-[#282b36]'
-            }`}
-          >
+          <div className="flex items-center p-[3px] rounded-[10px] border border-[var(--divider-subtle)] bg-[var(--control-bg)]">
             <button
               type="button"
               onClick={() => setViewMode('grid')}
               title="Grid View"
-              className={`p-1.5 rounded-lg transition cursor-pointer ${
+              aria-label="Grid view"
+              className={`w-8 h-8 rounded-[7px] flex items-center justify-center transition-colors cursor-pointer ${
                 viewMode === 'grid'
-                  ? isLight
-                    ? 'bg-black text-white'
-                    : 'bg-white text-black'
-                  : 'text-[#737373] hover:text-white'
+                  ? 'bg-[var(--nav-active-bg)] text-[var(--text-primary)]'
+                  : 'text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'
               }`}
             >
               <Grid className="w-3.5 h-3.5" />
@@ -323,12 +248,11 @@ export const ContentLibraryView: React.FC<ContentLibraryViewProps> = ({
               type="button"
               onClick={() => setViewMode('list')}
               title="List View"
-              className={`p-1.5 rounded-lg transition cursor-pointer ${
+              aria-label="List view"
+              className={`w-8 h-8 rounded-[7px] flex items-center justify-center transition-colors cursor-pointer ${
                 viewMode === 'list'
-                  ? isLight
-                    ? 'bg-black text-white'
-                    : 'bg-white text-black'
-                  : 'text-[#737373] hover:text-white'
+                  ? 'bg-[var(--nav-active-bg)] text-[var(--text-primary)]'
+                  : 'text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'
               }`}
             >
               <List className="w-3.5 h-3.5" />
@@ -338,23 +262,19 @@ export const ContentLibraryView: React.FC<ContentLibraryViewProps> = ({
       </div>
 
       {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto p-4 md:p-8">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-7 py-6 pb-28 md:pb-10">
         {filteredPosts.length === 0 ? (
-          <div className="h-96 flex flex-col items-center justify-center text-center p-6 space-y-3">
-            <div className="w-14 h-14 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-[#737373]">
-              <FileText className="w-6 h-6" />
+          <div className="h-80 flex flex-col items-center justify-center text-center p-6 space-y-3">
+            <div className="w-12 h-12 rounded-[14px] bg-[var(--control-bg)] border border-[var(--divider-subtle)] flex items-center justify-center text-[var(--text-tertiary)]">
+              <FileText className="w-5 h-5" strokeWidth={1.7} />
             </div>
-            <h3 className="text-sm font-bold text-white">No content found</h3>
-            <p className="text-xs text-[#8e929c] max-w-sm leading-relaxed">
+            <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">
+              No content found
+            </h3>
+            <p className="text-[13px] text-[var(--text-secondary)] max-w-sm leading-relaxed">
               {searchQuery
-                ? `No posts matched "${searchQuery}". Try adjusting your search query or filters.`
-                : activeCategory === 'draft'
-                ? 'You have no draft posts saved yet. Create a new draft or upload a video.'
-                : activeCategory === 'scheduled'
-                ? 'No scheduled posts pending in your queue. Upload media to schedule your next post.'
-                : activeCategory === 'published'
-                ? 'No published posts recorded yet. Once posts are dispatched via Buffer, they will appear here.'
-                : 'Your content library is currently empty. Click below to upload and schedule your first video or post.'}
+                ? `No posts matched "${searchQuery}". Try adjusting your filters.`
+                : 'Upload a video or sync your Buffer history to populate your library.'}
             </p>
             <LiquidGlassButton
               variant="secondary"
@@ -364,196 +284,210 @@ export const ContentLibraryView: React.FC<ContentLibraryViewProps> = ({
               onClick={onOpenUpload}
               icon={<Upload className="w-3.5 h-3.5" />}
             >
-              Upload Content Now
+              Upload Video
             </LiquidGlassButton>
           </div>
         ) : viewMode === 'grid' ? (
-          /* Grid View */
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {filteredPosts.map((post) => (
-              <LiquidGlassSurface
-                key={post.id}
-                enabled={liquidGlass}
-                isLight={isLight}
-                className="rounded-2xl border overflow-hidden flex flex-col justify-between group transition duration-200 hover:border-white/30"
-              >
-                <div>
-                  {/* Media Preview Header */}
-                  <div className="relative aspect-video bg-[#08090b] overflow-hidden border-b border-[#1c1e24] flex items-center justify-center">
-                    {post.videoUrl ? (
-                      <div className="relative w-full h-full flex items-center justify-center group-hover:scale-105 transition-transform duration-300">
-                        <video
-                          src={post.videoUrl}
-                          className="w-full h-full object-cover"
-                          preload="metadata"
-                        />
-                        <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
-                          <div className="w-9 h-9 rounded-full bg-white/20 backdrop-blur-md border border-white/30 flex items-center justify-center text-white">
-                            <Play className="w-4 h-4 fill-white ml-0.5" />
+            {filteredPosts.map((post) => {
+              const statusMeta = getStatusMeta(post.status, post.isImported);
+              return (
+                <LiquidGlassSurface
+                  key={post.id}
+                  material="frosted"
+                  enabled={liquidGlass}
+                  isLight={isLight}
+                  className="flex flex-col justify-between group"
+                >
+                  <div>
+                    {/* Preview */}
+                    <div className="relative aspect-video bg-black/75 overflow-hidden border-b border-[var(--divider-subtle)] flex items-center justify-center">
+                      {post.videoUrl ? (
+                        <div className="relative w-full h-full flex items-center justify-center group-hover:scale-[1.03] transition-transform duration-300">
+                          <video
+                            src={post.videoUrl}
+                            className="w-full h-full object-cover"
+                            preload="metadata"
+                          />
+                          <div className="absolute inset-0 bg-black/30 flex items-center justify-center">
+                            <div className="w-9 h-9 rounded-full bg-white/20 backdrop-blur-md flex items-center justify-center text-white">
+                              <Play className="w-4 h-4 fill-white ml-0.5" />
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    ) : (
-                      <div className="flex flex-col items-center justify-center text-[#555a68] space-y-1">
-                        <Video className="w-8 h-8 opacity-40" />
-                        <span className="text-[10px] font-mono">No video preview</span>
-                      </div>
-                    )}
+                      ) : (
+                        <div className="flex flex-col items-center justify-center text-white/40 gap-1">
+                          <Video className="w-7 h-7" strokeWidth={1.5} />
+                          <span className="text-[11px]">No preview</span>
+                        </div>
+                      )}
 
-                    <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
-                      <div className="p-1 rounded-lg bg-black/70 backdrop-blur-md border border-white/20">
-                        <PlatformIcon service={post.service} className="w-3.5 h-3.5" />
-                      </div>
-                      <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-black/70 backdrop-blur-md border border-white/10 text-white truncate max-w-[120px]">
-                        {post.channelName}
-                      </span>
-                    </div>
-
-                    <div className="absolute top-2.5 right-2.5">
-                      {getStatusBadge(post.status, post.isImported)}
-                    </div>
-                  </div>
-
-                  {/* Body Info */}
-                  <div className="p-4 space-y-2">
-                    <h4
-                      className="text-xs font-bold text-white line-clamp-2 leading-snug group-hover:text-white transition"
-                      title={post.title}
-                    >
-                      {post.title || 'Untitled Post'}
-                    </h4>
-
-                    {post.caption && post.caption !== post.title && (
-                      <p className="text-[11px] text-[#8e929c] line-clamp-2 leading-relaxed">
-                        {post.caption}
-                      </p>
-                    )}
-
-                    <div className="pt-2 flex items-center gap-3 text-[11px] text-[#717684]">
-                      <span className="flex items-center gap-1">
-                        <Calendar className="w-3 h-3 text-[#555a68]" />
-                        <span>{post.dateKey}</span>
-                      </span>
-                      {post.time && (
-                        <span className="flex items-center gap-1">
-                          <Clock className="w-3 h-3 text-[#555a68]" />
-                          <span>{post.time}</span>
+                      <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 px-2 py-1 rounded-[8px] bg-black/60 backdrop-blur-md text-white">
+                        <PlatformIcon service={post.service} size={13} />
+                        <span className="text-[11px] font-medium truncate max-w-[115px]">
+                          {post.channelName}
                         </span>
+                      </div>
+                    </div>
+
+                    {/* Details */}
+                    <div className="p-4 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                        <span className={`font-medium ${statusMeta.colorClass}`}>
+                          {statusMeta.label}
+                        </span>
+                        <span className="text-[var(--text-tertiary)] tabular-nums">
+                          {post.dateKey}
+                        </span>
+                      </div>
+
+                      <h4
+                        className="text-[13.5px] font-medium text-[var(--text-primary)] line-clamp-2 leading-snug"
+                        title={post.title}
+                      >
+                        {post.title || 'Untitled Post'}
+                      </h4>
+
+                      {post.caption && post.caption !== post.title && (
+                        <p className="text-[12px] text-[var(--text-secondary)] line-clamp-2 leading-relaxed">
+                          {post.caption}
+                        </p>
+                      )}
+
+                      {post.time && (
+                        <p className="text-[11.5px] text-[var(--text-tertiary)] flex items-center gap-1 pt-0.5 tabular-nums">
+                          <Clock className="w-3 h-3" />
+                          <span>{post.time}</span>
+                        </p>
                       )}
                     </div>
                   </div>
-                </div>
 
-                {/* Footer Action Buttons */}
-                <div
-                  className={`p-3 border-t flex items-center justify-between gap-1.5 ${
-                    isLight ? 'border-neutral-200 bg-neutral-50' : 'border-[#1a1c24] bg-[#0c0d12]'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onEditPost(post)}
-                    className="flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition flex items-center justify-center gap-1.5 border border-[#282b36] bg-[#14161e] text-white hover:border-white/40 cursor-pointer"
-                  >
-                    <Edit3 className="w-3 h-3" />
-                    <span>Edit</span>
-                  </button>
+                  {/* Flat Hairline Action Footer */}
+                  <div className="px-4 py-3 border-t border-[var(--divider-subtle)] flex items-center justify-between gap-1.5">
+                    <LiquidGlassButton
+                      size="sm"
+                      variant="secondary"
+                      isLight={isLight}
+                      liquidGlass={liquidGlass}
+                      onClick={() => onEditPost(post)}
+                      icon={<Edit3 className="w-3 h-3" />}
+                      className="flex-1"
+                    >
+                      {post.isImported || post.status === 'published' ? 'Inspect' : 'Edit'}
+                    </LiquidGlassButton>
 
-                  {onDuplicateDraft && (
+                    {onDuplicateDraft && (
+                      <button
+                        type="button"
+                        onClick={() => onDuplicateDraft(post)}
+                        title="Duplicate as draft"
+                        aria-label="Duplicate as draft"
+                        className="w-8 h-8 rounded-[9px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--control-bg-hover)] transition-colors cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
                     <button
                       type="button"
-                      onClick={() => onDuplicateDraft(post)}
-                      title="Duplicate as draft"
-                      className="p-2 rounded-xl border border-[#282b36] bg-[#14161e] text-[#8e929c] hover:text-white hover:border-white/40 transition cursor-pointer"
+                      onClick={() => onDeletePost(post)}
+                      title="Delete post"
+                      aria-label="Delete post"
+                      className="w-8 h-8 rounded-[9px] flex items-center justify-center text-[var(--text-tertiary)] hover:text-[var(--semantic-red)] hover:bg-[var(--semantic-red-soft)] transition-colors cursor-pointer"
                     >
-                      <Copy className="w-3 h-3" />
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => onDeletePost(post)}
-                    title="Delete post"
-                    className="p-2 rounded-xl border border-rose-500/20 bg-rose-500/10 text-rose-300 hover:bg-rose-500/25 transition cursor-pointer"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                </div>
-              </LiquidGlassSurface>
-            ))}
+                  </div>
+                </LiquidGlassSurface>
+              );
+            })}
           </div>
         ) : (
-          /* List View */
           <div className="space-y-2">
-            {filteredPosts.map((post) => (
-              <LiquidGlassSurface
-                key={post.id}
-                enabled={liquidGlass}
-                isLight={isLight}
-                className="rounded-2xl border p-3 md:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 group transition hover:border-white/30"
-              >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-14 h-14 rounded-xl bg-[#090a0d] border border-[#22242c] overflow-hidden shrink-0 flex items-center justify-center relative">
-                    {post.videoUrl ? (
-                      <video src={post.videoUrl} className="w-full h-full object-cover" />
-                    ) : (
-                      <Video className="w-5 h-5 text-[#444854]" />
-                    )}
-                    <div className="absolute inset-0 bg-black/30 flex items-center justify-center">
-                      <PlatformIcon service={post.service} className="w-4 h-4 text-white" />
+            {filteredPosts.map((post) => {
+              const statusMeta = getStatusMeta(post.status, post.isImported);
+              return (
+                <LiquidGlassSurface
+                  key={post.id}
+                  material="frosted"
+                  enabled={liquidGlass}
+                  isLight={isLight}
+                  className="p-3.5 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="w-14 h-14 rounded-[12px] bg-black/75 overflow-hidden shrink-0 flex items-center justify-center relative">
+                      {post.videoUrl ? (
+                        <video src={post.videoUrl} className="w-full h-full object-cover" />
+                      ) : (
+                        <Video className="w-5 h-5 text-white/40" strokeWidth={1.6} />
+                      )}
+                      <div className="absolute bottom-1 right-1 p-1 rounded-[6px] bg-black/65 backdrop-blur-md">
+                        <PlatformIcon service={post.service} size={11} />
+                      </div>
+                    </div>
+
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 text-[11.5px]">
+                        <span className={`font-medium ${statusMeta.colorClass}`}>
+                          {statusMeta.label}
+                        </span>
+                        <span className="text-[var(--text-tertiary)]">·</span>
+                        <span className="text-[var(--text-secondary)] truncate">
+                          {post.channelName}
+                        </span>
+                      </div>
+                      <h4
+                        onClick={() => onEditPost(post)}
+                        className="text-[14px] font-medium text-[var(--text-primary)] truncate max-w-xl cursor-pointer hover:text-[var(--accent)] transition-colors"
+                      >
+                        {post.title || 'Untitled Post'}
+                      </h4>
+                      <p className="text-[12px] text-[var(--text-tertiary)] flex items-center gap-1.5 tabular-nums">
+                        <Calendar className="w-3 h-3" />
+                        <span>
+                          {post.dateKey}
+                          {post.time ? ` · ${post.time}` : ''}
+                        </span>
+                      </p>
                     </div>
                   </div>
 
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2">
-                      {getStatusBadge(post.status, post.isImported)}
-                      <span className="text-[11px] text-[#717684] truncate">
-                        {post.channelName} ({post.service})
-                      </span>
-                    </div>
-                    <h4
-                      className="text-xs font-bold text-white truncate max-w-xl group-hover:underline"
+                  <div className="flex items-center gap-1.5 self-end sm:self-auto shrink-0">
+                    <LiquidGlassButton
+                      size="sm"
+                      variant="secondary"
+                      isLight={isLight}
+                      liquidGlass={liquidGlass}
                       onClick={() => onEditPost(post)}
+                      icon={<Edit3 className="w-3 h-3" />}
                     >
-                      {post.title || 'Untitled Post'}
-                    </h4>
-                    <p className="text-[11px] text-[#8e929c] flex items-center gap-2">
-                      <span>{post.dateKey}</span>
-                      {post.time && <span>at {post.time}</span>}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 self-end md:self-auto shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onEditPost(post)}
-                    className="py-1.5 px-3 rounded-xl text-xs font-bold border border-[#282b36] bg-[#14161e] text-white hover:border-white/40 transition flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>Edit</span>
-                  </button>
-                  {onDuplicateDraft && (
+                      {post.isImported || post.status === 'published' ? 'Inspect' : 'Edit'}
+                    </LiquidGlassButton>
+                    {onDuplicateDraft && (
+                      <button
+                        type="button"
+                        onClick={() => onDuplicateDraft(post)}
+                        title="Duplicate as draft"
+                        aria-label="Duplicate as draft"
+                        className="w-8 h-8 rounded-[9px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--control-bg-hover)] transition-colors cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => onDuplicateDraft(post)}
-                      title="Duplicate as draft"
-                      className="p-2 rounded-xl border border-[#282b36] bg-[#14161e] text-[#8e929c] hover:text-white transition cursor-pointer"
+                      onClick={() => onDeletePost(post)}
+                      title="Delete post"
+                      aria-label="Delete post"
+                      className="w-8 h-8 rounded-[9px] flex items-center justify-center text-[var(--text-tertiary)] hover:text-[var(--semantic-red)] hover:bg-[var(--semantic-red-soft)] transition-colors cursor-pointer"
                     >
-                      <Copy className="w-3.5 h-3.5" />
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => onDeletePost(post)}
-                    title="Delete post"
-                    className="p-2 rounded-xl border border-rose-500/20 bg-rose-500/10 text-rose-300 hover:bg-rose-500/25 transition cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </LiquidGlassSurface>
-            ))}
+                  </div>
+                </LiquidGlassSurface>
+              );
+            })}
           </div>
         )}
       </div>

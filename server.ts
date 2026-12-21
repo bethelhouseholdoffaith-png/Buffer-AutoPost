@@ -45,6 +45,12 @@ import {
 } from './server/db.js';
 import { attachAuthContext, registerAuthRoutes, requireAuth } from './server/authRoutes.js';
 import { registerAdminRoutes } from './server/adminRoutes.js';
+import { initWebsiteSchema, registerWebsiteRoutes } from './server/websiteRoutes.js';
+import {
+  getUserOrgMembership,
+  initOrganizationSchema,
+  registerOrganizationRoutes,
+} from './server/organizationRoutes.js';
 
 dotenv.config();
 
@@ -165,8 +171,10 @@ app.use('/api', verifySameOriginCsrf);
 // Attach authenticated user + session context from HttpOnly session cookie
 app.use('/api', attachAuthContext);
 
-// Register Authentication, Account Settings, Cloud Sync & Admin Routes
+// Register Authentication, Account Settings, Cloud Sync, Organizations, Website CMS & Admin Routes
 registerAuthRoutes(app);
+registerOrganizationRoutes(app);
+registerWebsiteRoutes(app);
 registerAdminRoutes(app);
 
 function buildPublicMediaUrl(req: express.Request, uploadId: string, mediaToken: string): string {
@@ -521,6 +529,16 @@ app.post('/api/buffer/import-history', requireAuth, async (req, res) => {
 });
 
 app.post('/api/buffer/posts', requireAuth, async (req, res) => {
+  if (req.authUser!.activeOrgId) {
+    const member = await getUserOrgMembership(req.authUser!.id, req.authUser!.activeOrgId);
+    if (member && member.role === 'viewer') {
+      return res.status(403).json({
+        success: false,
+        errorCode: 'FORBIDDEN',
+        error: 'Viewer role has read-only access in this organization.',
+      });
+    }
+  }
   const creds = await getUserCredentials(req.authUser!.id);
   const token = creds.bufferToken;
   if (!token) {
@@ -585,6 +603,16 @@ app.post('/api/buffer/posts', requireAuth, async (req, res) => {
 });
 
 app.patch('/api/buffer/posts/:id', requireAuth, async (req, res) => {
+  if (req.authUser!.activeOrgId) {
+    const member = await getUserOrgMembership(req.authUser!.id, req.authUser!.activeOrgId);
+    if (member && member.role === 'viewer') {
+      return res.status(403).json({
+        success: false,
+        errorCode: 'FORBIDDEN',
+        error: 'Viewer role cannot edit posts in this organization.',
+      });
+    }
+  }
   const { bufferToken: token } = await getUserCredentials(req.authUser!.id);
   if (!token) {
     return res.status(401).json({ success: false, error: 'Buffer API key is not connected.' });
@@ -605,6 +633,16 @@ app.patch('/api/buffer/posts/:id', requireAuth, async (req, res) => {
 });
 
 app.delete('/api/buffer/posts/:id', requireAuth, async (req, res) => {
+  if (req.authUser!.activeOrgId) {
+    const member = await getUserOrgMembership(req.authUser!.id, req.authUser!.activeOrgId);
+    if (member && member.role === 'viewer') {
+      return res.status(403).json({
+        success: false,
+        errorCode: 'FORBIDDEN',
+        error: 'Viewer role cannot delete posts in this organization.',
+      });
+    }
+  }
   const { bufferToken: token } = await getUserCredentials(req.authUser!.id);
   if (!token) {
     return res.status(401).json({ success: false, error: 'Buffer API key is not connected.' });
@@ -900,6 +938,8 @@ app.get('/api/health', (_req, res) => {
 // Setup Vite middleware in dev or static serving in prod
 async function startServer() {
   await initDatabase();
+  await initOrganizationSchema();
+  await initWebsiteSchema();
 
   const isProd = process.env.NODE_ENV === 'production';
   const distPath = path.join(__dirname, 'dist');
@@ -913,8 +953,18 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     app.use(express.static(distPath));
+    const indexHtmlPath = path.join(distPath, 'index.html');
+    const expressIndexHtml = fs.existsSync(indexHtmlPath)
+      ? fs
+          .readFileSync(indexHtmlPath, 'utf8')
+          .replace(/(href|src)="\.\//g, '$1="/')
+      : null;
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      if (expressIndexHtml) {
+        res.type('html').send(expressIndexHtml);
+      } else {
+        res.sendFile(indexHtmlPath);
+      }
     });
   }
 

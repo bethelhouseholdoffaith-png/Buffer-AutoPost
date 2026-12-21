@@ -1,4 +1,5 @@
 import { AppearancePresetId, AppearanceSettings, BuiltinWallpaperId } from '../types';
+import { getAppBasePath } from '../utils/router';
 
 export interface BuiltinWallpaperOption {
   id: BuiltinWallpaperId;
@@ -39,14 +40,23 @@ export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
   enableLiquidGlass: true,
   appearanceMode: 'dark',
   reduceMotion: false,
-  glassIntensity: 78,
-  blur: 24,
-  transparency: 72,
-  saturation: 165,
-  refractionIntensity: 55,
-  borderIntensity: 68,
+  glassIntensity: 84,
+  blur: 22,
+  transparency: 76,
+  saturation: 185,
+  refractionIntensity: 62,
+  borderIntensity: 78,
   cornerRoundness: 22,
   animationIntensity: 85,
+  shadowIntensity: 72,
+  highlightIntensity: 76,
+  animationSpeed: 100,
+  materialTiers: {
+    liquid: 'liquid',
+    frosted: 'frosted',
+    translucent: 'translucent',
+  },
+  savedPresets: [],
   wallpaper: {
     sourceType: 'builtin',
     builtinId: 'mountain-twilight',
@@ -54,8 +64,8 @@ export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
     positionX: 50,
     positionY: 50,
     scale: 100,
-    brightness: 92,
-    overlayDarkness: 38,
+    brightness: 98,
+    overlayDarkness: 24,
     customVersion: null,
     customMimeType: null,
     customSizeBytes: null,
@@ -66,7 +76,8 @@ export interface PresetDefinition {
   id: Exclude<AppearancePresetId, 'custom'>;
   label: string;
   description: string;
-  values: Omit<AppearanceSettings, 'wallpaper' | 'preset'>;
+  note?: string;
+  values: Omit<AppearanceSettings, 'wallpaper' | 'preset' | 'savedPresets'>;
 }
 
 export const APPEARANCE_PRESETS: PresetDefinition[] = [
@@ -78,14 +89,49 @@ export const APPEARANCE_PRESETS: PresetDefinition[] = [
       enableLiquidGlass: true,
       appearanceMode: 'dark',
       reduceMotion: false,
-      glassIntensity: 78,
-      blur: 24,
-      transparency: 72,
-      saturation: 165,
-      refractionIntensity: 55,
-      borderIntensity: 68,
+      glassIntensity: 84,
+      blur: 22,
+      transparency: 76,
+      saturation: 185,
+      refractionIntensity: 62,
+      borderIntensity: 78,
       cornerRoundness: 22,
       animationIntensity: 85,
+      shadowIntensity: 72,
+      highlightIntensity: 76,
+      animationSpeed: 100,
+      materialTiers: {
+        liquid: 'liquid',
+        frosted: 'frosted',
+        translucent: 'translucent',
+      },
+    },
+  },
+  {
+    id: 'apple-settings',
+    label: 'Apple Settings',
+    description: 'Inspired by macOS 26 (Tahoe) System Settings with layered frosted sidebars and concentric radii.',
+    note: 'HIG traits: dynamic tinting, layered translucent chrome, concentric corners, reduced-transparency option. Slider values below are calibrated web CSS approximations.',
+    values: {
+      enableLiquidGlass: true,
+      appearanceMode: 'dark',
+      reduceMotion: false,
+      glassIntensity: 68,
+      blur: 20,
+      transparency: 58,
+      saturation: 162,
+      refractionIntensity: 38,
+      borderIntensity: 62,
+      cornerRoundness: 20,
+      animationIntensity: 75,
+      shadowIntensity: 56,
+      highlightIntensity: 64,
+      animationSpeed: 105,
+      materialTiers: {
+        liquid: 'frosted',
+        frosted: 'frosted',
+        translucent: 'translucent',
+      },
     },
   },
   {
@@ -104,6 +150,14 @@ export const APPEARANCE_PRESETS: PresetDefinition[] = [
       borderIntensity: 38,
       cornerRoundness: 16,
       animationIntensity: 60,
+      shadowIntensity: 48,
+      highlightIntensity: 25,
+      animationSpeed: 110,
+      materialTiers: {
+        liquid: 'solid',
+        frosted: 'solid',
+        translucent: 'solid',
+      },
     },
   },
   {
@@ -122,6 +176,14 @@ export const APPEARANCE_PRESETS: PresetDefinition[] = [
       borderIntensity: 48,
       cornerRoundness: 18,
       animationIntensity: 72,
+      shadowIntensity: 50,
+      highlightIntensity: 50,
+      animationSpeed: 100,
+      materialTiers: {
+        liquid: 'frosted',
+        frosted: 'frosted',
+        translucent: 'translucent',
+      },
     },
   },
 ];
@@ -141,7 +203,11 @@ export function applyAppearancePreset(
 
 export function getBuiltinWallpaperPath(id?: string | null): string {
   const match = BUILTIN_WALLPAPERS.find((w) => w.id === id);
-  return (match || BUILTIN_WALLPAPERS[0]).path;
+  const rawPath = (match || BUILTIN_WALLPAPERS[0]).path;
+  if (rawPath.startsWith('./')) {
+    return `${getAppBasePath()}${rawPath.slice(1)}`;
+  }
+  return rawPath;
 }
 
 /**

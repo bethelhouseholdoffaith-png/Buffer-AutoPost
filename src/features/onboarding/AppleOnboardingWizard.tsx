@@ -28,11 +28,13 @@ import {
   BufferChannel,
   BuiltinWallpaperId,
   KeyStatus,
+  OrganizationPublicMatch,
 } from '../../types';
 import {
   APPEARANCE_PRESETS,
   BUILTIN_WALLPAPERS,
   applyAppearancePreset,
+  getBuiltinWallpaperPath,
 } from '../../styles/appearanceTheme';
 import { useAppearance } from '../../context/AppearanceContext';
 import { LiquidGlassSurface } from '../../components/LiquidGlassSurface';
@@ -42,13 +44,18 @@ import {
   LiquidGlassSegmentedControl,
 } from '../../components/LiquidGlassPrimitives';
 import {
+  acceptInvitation,
   bootstrapFirstAdmin,
+  checkEmailAvailability,
   connectBufferKey,
   connectGeminiKey,
   importBufferMonthlyHistory,
   markWelcomeAnimationSeen,
+  previewInvitation,
   registerAccount,
+  resolveBackendAssetUrl,
   saveCloudPreferences,
+  searchOrganizationsPublic,
   updateOnboardingProgress,
 } from '../../services/studioApi';
 
@@ -103,10 +110,10 @@ function clearDraft(): void {
 }
 
 const STEP_META = [
-  { step: 1, title: 'Your Name', label: 'Profile' },
-  { step: 2, title: 'Email Address', label: 'Account' },
+  { step: 1, title: 'Email Address', label: 'Account' },
+  { step: 2, title: 'Your Name', label: 'Profile' },
   { step: 3, title: 'Password', label: 'Security' },
-  { step: 4, title: 'Company Name', label: 'Brand' },
+  { step: 4, title: 'Organization', label: 'Workspace' },
   { step: 5, title: 'Buffer API Key', label: 'Publishing' },
   { step: 6, title: 'Gemini API Key', label: 'AI Studio' },
   { step: 7, title: 'Choose Your Theme', label: 'Appearance' },
@@ -117,6 +124,7 @@ interface AppleOnboardingWizardProps {
   existingKeyStatus?: KeyStatus;
   existingChannels?: BufferChannel[];
   needsAdminBootstrap?: boolean;
+  initialInviteCode?: string | null;
   onSwitchToSignIn?: (prefillEmail?: string) => void;
   onRegisteredUser?: (snapshot: AuthSnapshot) => void;
   onCompleteOnboarding: (payload: {
@@ -133,6 +141,7 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
   existingKeyStatus,
   existingChannels = [],
   needsAdminBootstrap = false,
+  initialInviteCode = null,
   onSwitchToSignIn,
   onRegisteredUser,
   onCompleteOnboarding,
@@ -166,6 +175,20 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
   const [companyName, setCompanyName] = useState(
     existingUser?.companyName || initialDraft?.companyName || ''
   );
+
+  // Step 1 email availability check state
+  const [emailCheckState, setEmailCheckState] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle');
+
+  // Step 4 organization search / join-or-create state
+  const [orgMatches, setOrgMatches] = useState<OrganizationPublicMatch[]>([]);
+  const [orgSearchDone, setOrgSearchDone] = useState(false);
+  const [orgSearching, setOrgSearching] = useState(false);
+  const [matchedOrgCandidate, setMatchedOrgCandidate] = useState<OrganizationPublicMatch | null>(null);
+  const [orgJoinMode, setOrgJoinMode] = useState<'search' | 'confirm' | 'invite' | 'create'>(
+    initialInviteCode ? 'invite' : 'search'
+  );
+  const [inviteCodeInput, setInviteCodeInput] = useState(initialInviteCode || '');
+  const [rejectedOrgIds, setRejectedOrgIds] = useState<string[]>([]);
 
   // Authenticated state during steps 5-7
   const [authedUser, setAuthedUser] = useState<AuthUser | null>(existingUser);
@@ -223,18 +246,41 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
     setConflictEmailExists(false);
 
     if (step === 1) {
-      if (displayName.trim().length < 2) {
-        setErrorMsg('Please enter your name (at least 2 characters).');
+      const cleanedEmail = email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanedEmail)) {
+        setErrorMsg('Please enter a valid email address.');
         return;
       }
-      goToStep(2);
+      setIsBusy(true);
+      setEmailCheckState('checking');
+      try {
+        const res = await checkEmailAvailability(cleanedEmail);
+        if (res.success && res.valid === false) {
+          setEmailCheckState('idle');
+          setErrorMsg(res.error || 'Please enter a valid email address.');
+          return;
+        }
+        if (res.success && res.available === false) {
+          setEmailCheckState('taken');
+          setConflictEmailExists(true);
+          setErrorMsg('An account already exists for this email address.');
+          return;
+        }
+        setEmailCheckState('available');
+        setEmail(cleanedEmail);
+        goToStep(2);
+      } catch {
+        setEmailCheckState('idle');
+        goToStep(2);
+      } finally {
+        setIsBusy(false);
+      }
       return;
     }
 
     if (step === 2) {
-      const cleanedEmail = email.trim();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanedEmail)) {
-        setErrorMsg('Please enter a valid email address.');
+      if (displayName.trim().length < 2) {
+        setErrorMsg('Please enter your name (at least 2 characters).');
         return;
       }
       goToStep(3);
@@ -252,13 +298,70 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
 
     if (step === 4) {
       const cleanedCompany = companyName.trim();
-      if (cleanedCompany.length < 2) {
-        setErrorMsg('Please enter your company or studio name.');
+      const usingInvite = orgJoinMode === 'invite' && inviteCodeInput.trim().length > 0;
+
+      if (orgJoinMode === 'confirm' && matchedOrgCandidate) {
+        setErrorMsg('Please choose Yes (with an invite code) or No to continue.');
+        return;
+      }
+
+      if (orgJoinMode === 'search' && !usingInvite) {
+        if (cleanedCompany.length < 2) {
+          setErrorMsg('Enter an organization or brand name to search.');
+          return;
+        }
+        setOrgSearching(true);
+        try {
+          const searchRes = await searchOrganizationsPublic(cleanedCompany);
+          const filtered = (searchRes.organizations || []).filter(
+            (o) => !rejectedOrgIds.includes(o.id)
+          );
+          setOrgMatches(filtered);
+          setOrgSearchDone(true);
+          if (filtered.length > 0) {
+            setMatchedOrgCandidate(filtered[0]);
+            setOrgJoinMode('confirm');
+            return;
+          }
+          setOrgJoinMode('create');
+        } catch {
+          setOrgJoinMode('create');
+        } finally {
+          setOrgSearching(false);
+        }
+      }
+
+      if (usingInvite) {
+        const rawCode = inviteCodeInput.trim();
+        setIsBusy(true);
+        try {
+          const prev = await previewInvitation(rawCode);
+          if (!prev.valid) {
+            setErrorMsg(prev.reason || 'That invite link or code is invalid or expired.');
+            return;
+          }
+        } catch {
+          setErrorMsg('Could not validate that invite code right now.');
+          return;
+        } finally {
+          setIsBusy(false);
+        }
+      } else if (cleanedCompany.length < 2) {
+        setErrorMsg('Please enter your organization or studio name.');
         return;
       }
 
       if (authedUser) {
-        await updateOnboardingProgress({ companyName: cleanedCompany, onboardingStep: 5 });
+        if (usingInvite) {
+          setIsBusy(true);
+          const acc = await acceptInvitation(inviteCodeInput.trim(), matchedOrgCandidate?.id);
+          setIsBusy(false);
+          if (!acc.success) {
+            setErrorMsg(acc.error || 'Could not join organization with that invite.');
+            return;
+          }
+        }
+        await updateOnboardingProgress({ companyName: cleanedCompany || undefined, onboardingStep: 5 });
         goToStep(5);
         return;
       }
@@ -266,8 +369,10 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
       setIsBusy(true);
       try {
         const res = needsAdminBootstrap
-          ? await bootstrapFirstAdmin(displayName.trim(), email.trim(), password, cleanedCompany)
-          : await registerAccount(displayName.trim(), email.trim(), password, cleanedCompany);
+          ? await bootstrapFirstAdmin(displayName.trim(), email.trim(), password, cleanedCompany || 'AutoBuffer')
+          : await registerAccount(displayName.trim(), email.trim(), password, cleanedCompany, {
+              skipPersonalOrg: usingInvite,
+            });
 
         if (!res.success || !res.user) {
           if ((res as any).status === 409) {
@@ -275,6 +380,14 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
           }
           setErrorMsg(res.error || 'Could not create your account.');
           return;
+        }
+
+        if (usingInvite) {
+          const acc = await acceptInvitation(inviteCodeInput.trim(), matchedOrgCandidate?.id);
+          if (!acc.success) {
+            setErrorMsg(acc.error || 'Account created, but invite code could not be accepted.');
+            return;
+          }
         }
 
         clearDraft();
@@ -493,25 +606,19 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div
-              className={`w-9 h-9 rounded-2xl font-black flex items-center justify-center text-sm shadow-lg ${
-                isLight ? 'bg-slate-900 text-white' : 'bg-white text-slate-950'
+              className={`w-9 h-9 rounded-[11px] font-semibold flex items-center justify-center text-[14px] border ${
+                isLight
+                  ? 'bg-[#1d1d1f] text-white border-black/10'
+                  : 'bg-white/95 text-[#0b0d12] border-white/30'
               }`}
             >
-              B
+              A
             </div>
             <div>
-              <span
-                className={`text-sm font-extrabold tracking-tight block leading-none ${
-                  isLight ? 'text-slate-900' : 'text-white'
-                }`}
-              >
+              <span className="text-[14px] font-semibold tracking-[-0.02em] block leading-none text-[var(--text-primary)]">
                 {companyName.trim() || 'AutoBuffer Studio'}
               </span>
-              <span
-                className={`text-[11px] font-medium block mt-1 ${
-                  isLight ? 'text-slate-600' : 'text-slate-300/80'
-                }`}
-              >
+              <span className="text-[11.5px] text-[var(--text-tertiary)] block mt-1">
                 {needsAdminBootstrap ? 'Administrator Workspace Setup' : 'Workspace Setup'}
               </span>
             </div>
@@ -529,19 +636,13 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                 Sign in instead
               </LiquidGlassButton>
             )}
-            <span
-              className={`text-[11px] font-bold tabular-nums px-2.5 py-1 rounded-xl border ${
-                isLight
-                  ? 'bg-white/60 border-white/80 text-slate-800'
-                  : 'bg-white/[0.08] border-white/15 text-slate-200'
-              }`}
-            >
+            <span className="text-[12px] font-medium tabular-nums text-[var(--text-secondary)]">
               Step {step} of 7
             </span>
           </div>
         </div>
 
-        {/* Smooth 7-segment progress track */}
+        {/* Calm 7-segment progress track */}
         <div className="space-y-1.5">
           <div className="grid grid-cols-7 gap-1.5">
             {STEP_META.map((item) => {
@@ -550,28 +651,22 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
               return (
                 <div
                   key={item.step}
-                  className={`h-1.5 rounded-full transition-all duration-300 ${
+                  className={`h-[3px] rounded-full transition-colors duration-300 ${
                     completed
-                      ? isLight
-                        ? 'bg-slate-900'
-                        : 'bg-white'
+                      ? 'bg-[var(--text-primary)]'
                       : current
-                      ? isLight
-                        ? 'bg-sky-500 shadow-[0_0_12px_rgba(14,165,233,0.45)]'
-                        : 'bg-sky-400 shadow-[0_0_12px_rgba(56,189,248,0.5)]'
-                      : isLight
-                      ? 'bg-slate-900/15'
-                      : 'bg-white/15'
+                      ? 'bg-[var(--accent)]'
+                      : 'bg-[var(--control-bg-active)]'
                   }`}
                 />
               );
             })}
           </div>
-          <div className="flex items-center justify-between text-[11px]">
-            <span className={isLight ? 'text-slate-600 font-semibold' : 'text-slate-300/80 font-semibold'}>
+          <div className="flex items-center justify-between text-[11.5px]">
+            <span className="text-[var(--text-secondary)] font-medium">
               {currentMeta.label} · {currentMeta.title}
             </span>
-            <span className={`tabular-nums font-bold ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+            <span className="tabular-nums text-[var(--text-tertiary)]">
               {progressPct}%
             </span>
           </div>
@@ -582,6 +677,7 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
       <main className="flex-1 flex items-center justify-center py-6">
         <div className={`w-full ${step === 7 ? 'max-w-3xl' : 'max-w-lg'}`}>
           <LiquidGlassSurface
+            material="frosted"
             enabled={appearance.enableLiquidGlass}
             isLight={isLight}
             elevated
@@ -605,8 +701,61 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                   {step === 1 && (
                     <div className="space-y-4">
                       <div className="space-y-1.5">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
-                          Welcome
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
+                          Get Started
+                        </span>
+                        <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+                          What email should we use?
+                        </h1>
+                        <p className={`text-xs sm:text-sm ${isLight ? 'text-slate-600' : 'text-slate-300/85'}`}>
+                          Used to sign in and sync your encrypted studio settings across devices.
+                        </p>
+                      </div>
+                      <div className="space-y-2.5">
+                        <LiquidGlassInput
+                          autoFocus
+                          type="email"
+                          required
+                          autoComplete="email"
+                          isLight={isLight}
+                          liquidGlass={appearance.enableLiquidGlass}
+                          leadingIcon={<Mail className="w-4 h-4" />}
+                          value={email}
+                          onChange={(e) => {
+                            setEmail(e.target.value);
+                            setEmailCheckState('idle');
+                            setConflictEmailExists(false);
+                            setErrorMsg(null);
+                          }}
+                          placeholder="you@company.com"
+                          className="py-3 text-sm"
+                        />
+                        {onSwitchToSignIn && (
+                          <p className="text-[12px] text-[var(--text-secondary)] pl-1">
+                            Already have an account?{' '}
+                            <button
+                              type="button"
+                              onClick={() => onSwitchToSignIn(email)}
+                              className="font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+                            >
+                              Sign in
+                            </button>
+                          </p>
+                        )}
+                        {emailCheckState === 'checking' && (
+                          <p className="text-[11.5px] text-[var(--text-tertiary)] pl-1">
+                            Checking availability...
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {step === 2 && (
+                    <div className="space-y-4">
+                      <div className="space-y-1.5">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
+                          Personal Profile
                         </span>
                         <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
                           What’s your name?
@@ -631,39 +780,10 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                     </div>
                   )}
 
-                  {step === 2 && (
-                    <div className="space-y-4">
-                      <div className="space-y-1.5">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
-                          Account Identity
-                        </span>
-                        <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-                          What email should we use?
-                        </h1>
-                        <p className={`text-xs sm:text-sm ${isLight ? 'text-slate-600' : 'text-slate-300/85'}`}>
-                          Used to sign in and sync your encrypted studio settings across devices.
-                        </p>
-                      </div>
-                      <LiquidGlassInput
-                        autoFocus
-                        type="email"
-                        required
-                        autoComplete="email"
-                        isLight={isLight}
-                        liquidGlass={appearance.enableLiquidGlass}
-                        leadingIcon={<Mail className="w-4 h-4" />}
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="you@company.com"
-                        className="py-3 text-sm"
-                      />
-                    </div>
-                  )}
-
                   {step === 3 && (
                     <div className="space-y-4">
                       <div className="space-y-1.5">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
                           Secure Access
                         </span>
                         <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
@@ -705,36 +825,160 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                   {step === 4 && (
                     <div className="space-y-4">
                       <div className="space-y-1.5">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
-                          Workspace Brand
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
+                          Organization
                         </span>
                         <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-                          What’s your company name?
+                          {orgJoinMode === 'confirm'
+                            ? 'Is this the organization you’re looking for?'
+                            : orgJoinMode === 'invite'
+                            ? 'Enter your invite link or code'
+                            : 'Find or create your organization'}
                         </h1>
                         <p className={`text-xs sm:text-sm ${isLight ? 'text-slate-600' : 'text-slate-300/85'}`}>
-                          Displayed in your studio header and workspace profile.
+                          {orgJoinMode === 'confirm'
+                            ? 'Joining an existing team requires a valid invitation link or code.'
+                            : orgJoinMode === 'invite'
+                            ? 'Paste the invitation link or code shared by your organization admin.'
+                            : 'We’ll check if your team already exists before creating a new workspace.'}
                         </p>
                       </div>
-                      <LiquidGlassInput
-                        autoFocus
-                        type="text"
-                        required
-                        minLength={2}
-                        isLight={isLight}
-                        liquidGlass={appearance.enableLiquidGlass}
-                        leadingIcon={<Building2 className="w-4 h-4" />}
-                        value={companyName}
-                        onChange={(e) => setCompanyName(e.target.value)}
-                        placeholder="Northstar Media"
-                        className="py-3 text-sm"
-                      />
+
+                      {(orgJoinMode === 'search' || orgJoinMode === 'create') && (
+                        <div className="space-y-3">
+                          <LiquidGlassInput
+                            autoFocus
+                            type="text"
+                            required
+                            minLength={2}
+                            isLight={isLight}
+                            liquidGlass={appearance.enableLiquidGlass}
+                            leadingIcon={<Building2 className="w-4 h-4" />}
+                            value={companyName}
+                            onChange={(e) => {
+                              setCompanyName(e.target.value);
+                              if (orgJoinMode === 'create') setOrgJoinMode('search');
+                              setOrgSearchDone(false);
+                            }}
+                            placeholder="Northstar Media"
+                            className="py-3 text-sm"
+                          />
+                          {orgSearchDone && orgJoinMode === 'create' && (
+                            <p className="text-xs text-[var(--text-secondary)]">
+                              No matching organization found for “{companyName}”. Click Create Account to start a new workspace with you as Owner.
+                            </p>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setOrgJoinMode('invite')}
+                            className="text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                          >
+                            Have an invitation link or code instead?
+                          </button>
+                        </div>
+                      )}
+
+                      {orgJoinMode === 'confirm' && matchedOrgCandidate && (
+                        <div className="space-y-4">
+                          <div className="rounded-2xl bg-black/25 border border-white/[0.14] p-4 flex items-center gap-4">
+                            {matchedOrgCandidate.logoUrl ? (
+                              <img
+                                src={resolveBackendAssetUrl(matchedOrgCandidate.logoUrl)}
+                                alt={matchedOrgCandidate.name}
+                                className="w-12 h-12 rounded-xl object-cover border border-white/20 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-12 h-12 rounded-xl bg-[#0A84FF]/20 border border-[#0A84FF]/35 flex items-center justify-center shrink-0">
+                                <Building2 className="w-6 h-6 text-[#58a6ff]" />
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <p className="text-base font-semibold text-white truncate">
+                                {matchedOrgCandidate.name}
+                              </p>
+                              {matchedOrgCandidate.description && (
+                                <p className="text-xs text-white/65 line-clamp-2">
+                                  {matchedOrgCandidate.description}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <LiquidGlassButton
+                              type="button"
+                              variant="accent"
+                              size="md"
+                              isLight={isLight}
+                              liquidGlass={appearance.enableLiquidGlass}
+                              onClick={() => {
+                                setErrorMsg(null);
+                                setOrgJoinMode('invite');
+                              }}
+                            >
+                              Yes, join with invite
+                            </LiquidGlassButton>
+                            <LiquidGlassButton
+                              type="button"
+                              variant="secondary"
+                              size="md"
+                              isLight={isLight}
+                              liquidGlass={appearance.enableLiquidGlass}
+                              onClick={() => {
+                                setErrorMsg(null);
+                                const nextRejected = [...rejectedOrgIds, matchedOrgCandidate.id];
+                                setRejectedOrgIds(nextRejected);
+                                const remaining = orgMatches.filter(
+                                  (o) => !nextRejected.includes(o.id)
+                                );
+                                if (remaining.length > 0) {
+                                  setMatchedOrgCandidate(remaining[0]);
+                                } else {
+                                  setMatchedOrgCandidate(null);
+                                  setOrgJoinMode('create');
+                                }
+                              }}
+                            >
+                              No, not this one
+                            </LiquidGlassButton>
+                          </div>
+                        </div>
+                      )}
+
+                      {orgJoinMode === 'invite' && (
+                        <div className="space-y-3">
+                          <LiquidGlassInput
+                            autoFocus
+                            type="text"
+                            required
+                            isLight={isLight}
+                            liquidGlass={appearance.enableLiquidGlass}
+                            leadingIcon={<KeyRound className="w-4 h-4" />}
+                            value={inviteCodeInput}
+                            onChange={(e) => setInviteCodeInput(e.target.value)}
+                            placeholder="https://.../invite/CODE or CODE"
+                            className="py-3 text-sm"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInviteCodeInput('');
+                              setMatchedOrgCandidate(null);
+                              setOrgJoinMode('search');
+                            }}
+                            className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                          >
+                            ← Create a new organization instead
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
                   {step === 5 && (
                     <div className="space-y-4">
                       <div className="space-y-1.5">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
                           Publishing Integration
                         </span>
                         <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
@@ -775,13 +1019,17 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                       />
 
                       {historyImportStatus.summary && (
-                        <div className="p-3 rounded-xl border border-sky-400/30 bg-sky-500/10 text-xs text-sky-200 flex items-center gap-2">
+                        <div className="p-3 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)] text-xs text-[var(--accent)] flex items-center gap-2">
                           <Calendar className="w-4 h-4 shrink-0" />
                           <span>{historyImportStatus.summary}</span>
                         </div>
                       )}
                       {historyImportStatus.warning && (
-                        <div className="p-3 rounded-xl border border-amber-400/30 bg-amber-500/10 text-xs text-amber-200">
+                        <div
+                          className={`p-3 rounded-xl border border-amber-500/35 bg-amber-500/12 text-xs ${
+                            isLight ? 'text-amber-900' : 'text-amber-200'
+                          }`}
+                        >
                           {historyImportStatus.warning}
                         </div>
                       )}
@@ -791,7 +1039,7 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                   {step === 6 && (
                     <div className="space-y-4">
                       <div className="space-y-1.5">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
                           Video Intelligence
                         </span>
                         <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
@@ -804,7 +1052,11 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
 
                       {keyStatus.hasGeminiKey && (
                         <div className="p-3.5 rounded-2xl border border-emerald-400/35 bg-emerald-500/15 flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-2.5 text-xs font-semibold text-emerald-300">
+                          <div
+                            className={`flex items-center gap-2.5 text-xs font-semibold ${
+                              isLight ? 'text-emerald-800' : 'text-emerald-300'
+                            }`}
+                          >
                             <CheckCircle2 className="w-4 h-4 shrink-0" />
                             <span>Gemini API key connected</span>
                           </div>
@@ -834,7 +1086,7 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                     <div className="space-y-5">
                       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                         <div className="space-y-1">
-                          <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
                             Personalize Workspace
                           </span>
                           <h1 className="text-2xl font-extrabold tracking-tight">
@@ -883,7 +1135,7 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                             >
                               <div className="flex items-center justify-between gap-2 mb-1.5">
                                 <span className="text-xs font-extrabold">{preset.label}</span>
-                                {active && <Check className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+                                {active && <Check className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />}
                               </div>
                               <p className="text-[11px] opacity-75 leading-snug">
                                 {preset.description}
@@ -910,12 +1162,12 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                                 onClick={() => handleSelectWallpaper(wp.id)}
                                 className={`group relative rounded-2xl overflow-hidden border aspect-[16/10] cursor-pointer transition-all ${
                                   active
-                                    ? 'ring-2 ring-sky-400 border-white'
+                                    ? 'ring-2 ring-[var(--accent)] border-white'
                                     : 'border-white/20 opacity-80 hover:opacity-100'
                                 }`}
                               >
                                 <img
-                                  src={wp.path}
+                                  src={getBuiltinWallpaperPath(wp.id)}
                                   alt={wp.label}
                                   className="w-full h-full object-cover"
                                 />
@@ -930,43 +1182,44 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                         </div>
                       </div>
 
-                      {/* Live Mini Dashboard Preview using real LiquidGlassSurface tokens */}
+                      {/* Live Mini Dashboard Preview showing real tiered materials */}
                       <div className="space-y-2">
-                        <span className="text-[11px] font-bold uppercase tracking-wider opacity-70 block">
-                          Live Dashboard Preview
+                        <span className="text-[11.5px] font-medium text-[var(--text-secondary)] block">
+                          Live Preview
                         </span>
                         <LiquidGlassSurface
+                          material="frosted"
                           enabled={selectedAppearance.enableLiquidGlass}
                           isLight={selectedAppearance.appearanceMode === 'light'}
                           className="p-4"
                         >
                           <div className="flex items-center justify-between gap-3 mb-3">
                             <div className="flex items-center gap-2">
-                              <Layers className="w-4 h-4 text-sky-400" />
-                              <span className="text-xs font-extrabold">
+                              <Layers className="w-4 h-4 text-[var(--accent)]" />
+                              <span className="text-[13px] font-semibold text-[var(--text-primary)]">
                                 {companyName.trim() || 'AutoBuffer Studio'}
                               </span>
                             </div>
-                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/10 border border-white/15">
-                              {selectedAppearance.enableLiquidGlass ? 'Liquid Glass Active' : 'Solid Surface'}
+                            <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                              {selectedAppearance.enableLiquidGlass ? 'Liquid Glass' : 'Solid Surface'}
                             </span>
                           </div>
                           <div className="grid grid-cols-3 gap-2.5">
-                            <div className="p-2.5 rounded-xl bg-white/[0.07] border border-white/15">
-                              <div className="text-[10px] opacity-70">Channels</div>
-                              <div className="text-sm font-extrabold tabular-nums mt-0.5">
+                            <div className="p-2.5 rounded-[12px] bg-[var(--control-bg)] border border-[var(--divider-subtle)]">
+                              <div className="text-[11px] text-[var(--text-tertiary)]">Channels</div>
+                              <div className="text-[15px] font-semibold tabular-nums mt-0.5 text-[var(--text-primary)]">
                                 {connectedChannels.length}
                               </div>
                             </div>
-                            <div className="p-2.5 rounded-xl bg-white/[0.07] border border-white/15">
-                              <div className="text-[10px] opacity-70">Imported Month</div>
-                              <div className="text-sm font-extrabold tabular-nums mt-0.5">
+                            <div className="p-2.5 rounded-[12px] bg-[var(--control-bg)] border border-[var(--divider-subtle)]">
+                              <div className="text-[11px] text-[var(--text-tertiary)]">Imported</div>
+                              <div className="text-[15px] font-semibold tabular-nums mt-0.5 text-[var(--text-primary)]">
                                 {importedPosts ? importedPosts.length : 0}
                               </div>
                             </div>
-                            <div className="p-2.5 rounded-xl bg-white/[0.07] border border-white/15">
-                              <div className="text-[10px] opacity-70">Blur Radius</div>
-                              <div className="text-sm font-extrabold tabular-nums mt-0.5">
+                            <div className="p-2.5 rounded-[12px] bg-[var(--control-bg)] border border-[var(--divider-subtle)]">
+                              <div className="text-[11px] text-[var(--text-tertiary)]">Blur</div>
+                              <div className="text-[15px] font-semibold tabular-nums mt-0.5 text-[var(--text-primary)]">
                                 {selectedAppearance.blur}px
                               </div>
                             </div>
@@ -981,7 +1234,9 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
               {errorMsg && (
                 <div
                   role="alert"
-                  className="rounded-2xl border border-rose-400/35 bg-rose-500/15 px-4 py-3 text-xs text-rose-200 flex items-center justify-between gap-3"
+                  className={`rounded-2xl border border-rose-500/35 bg-rose-500/12 px-4 py-3 text-xs flex items-center justify-between gap-3 ${
+                    isLight ? 'text-rose-800' : 'text-rose-200'
+                  }`}
                 >
                   <span>{errorMsg}</span>
                   {conflictEmailExists && onSwitchToSignIn && (
@@ -1036,7 +1291,7 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
 
                   <LiquidGlassButton
                     type="submit"
-                    variant="primary"
+                    variant="accent"
                     size="md"
                     isLight={isLight}
                     liquidGlass={appearance.enableLiquidGlass}
@@ -1049,18 +1304,24 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                       ) : undefined
                     }
                   >
-                    {isBusy
+                    {isBusy || orgSearching
                       ? step === 5
                         ? 'Connecting & Importing...'
+                        : orgSearching
+                        ? 'Searching...'
                         : 'Saving...'
                       : step === 4
-                      ? authedUser
+                      ? orgJoinMode === 'search'
+                        ? 'Check Organization'
+                        : orgJoinMode === 'invite'
+                        ? 'Verify & Create Account'
+                        : authedUser
                         ? 'Continue'
                         : 'Create Account'
                       : step === 7
                       ? 'Finish & Enter Studio'
                       : 'Continue'}
-                    {!isBusy && step !== 7 && <ArrowRight className="w-3.5 h-3.5 ml-1" />}
+                    {!isBusy && !orgSearching && step !== 7 && <ArrowRight className="w-3.5 h-3.5 ml-1" />}
                   </LiquidGlassButton>
                 </div>
               </div>

@@ -5,6 +5,7 @@ import {
   BufferPlanTier,
   BufferRateLimitInfo,
   KeyStatus,
+  OrganizationSummary,
 } from '../types';
 import { PlatformIcon } from './PlatformIcon';
 import {
@@ -29,12 +30,13 @@ import {
   PlusCircle,
   Calendar,
   BarChart3,
+  Building2,
   Share2,
 } from 'lucide-react';
 import { StudioTab } from './MobileBottomNav';
 import { useAppearance } from '../context/AppearanceContext';
 import { LiquidGlassButton } from './LiquidGlassButton';
-import { LiquidGlassSurface } from './LiquidGlassSurface';
+import { LiquidGlassSidebar } from './LiquidGlassChrome';
 
 interface SidebarProps {
   currentUser: AuthUser;
@@ -63,6 +65,9 @@ interface SidebarProps {
   theme?: 'black' | 'charcoal' | 'light';
   activeTab: StudioTab;
   onSelectTab: (tab: StudioTab) => void;
+  organizations?: OrganizationSummary[];
+  activeOrgId?: string | null;
+  onOpenOrganizations?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -92,6 +97,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   theme = 'black',
   activeTab,
   onSelectTab,
+  organizations = [],
+  activeOrgId = null,
+  onOpenOrganizations,
 }) => {
   const { appearance, isLight: appearanceIsLight } = useAppearance();
   const isLight = appearanceIsLight || theme === 'light';
@@ -99,19 +107,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const isAllSelected = selectedChannelId === null || selectedChannelId === 'all';
   const bothConnected = keyStatus.hasBufferKey && keyStatus.hasGeminiKey;
 
-  const planLabels: Record<BufferPlanTier, { label: string; badgeClass: string }> = {
-    free: {
-      label: 'Free Plan',
-      badgeClass: 'opacity-70',
-    },
-    essentials: {
-      label: 'Essentials Plan',
-      badgeClass: 'opacity-85',
-    },
-    team: {
-      label: 'Team Plan',
-      badgeClass: 'font-bold text-sky-400',
-    },
+  const planLabels: Record<BufferPlanTier, { label: string; toneClass: string }> = {
+    free: { label: 'Free Plan', toneClass: 'text-[var(--text-tertiary)]' },
+    essentials: { label: 'Essentials Plan', toneClass: 'text-[var(--text-secondary)]' },
+    team: { label: 'Team Plan', toneClass: 'text-[var(--accent)] font-medium' },
   };
 
   const activePlan = planLabels[bufferPlan] || planLabels.free;
@@ -123,45 +122,66 @@ export const Sidebar: React.FC<SidebarProps> = ({
       ? 'GraphQL active'
       : 'Connect keys to start';
 
-  const renderSidebarContent = (collapsed: boolean) => (
-    <LiquidGlassSurface
+  const navItems: { id: StudioTab; label: string; icon: React.ReactNode }[] = [
+    { id: 'home', label: 'Home', icon: <Home className="w-[16px] h-[16px] shrink-0" strokeWidth={1.8} /> },
+    { id: 'library', label: 'Library', icon: <FolderOpen className="w-[16px] h-[16px] shrink-0" strokeWidth={1.8} /> },
+    { id: 'ai-studio', label: 'AI Studio', icon: <Sparkles className="w-[16px] h-[16px] shrink-0" strokeWidth={1.8} /> },
+    { id: 'create-post', label: 'Create Post', icon: <PlusCircle className="w-[16px] h-[16px] shrink-0" strokeWidth={1.8} /> },
+    { id: 'calendar', label: 'Calendar', icon: <Calendar className="w-[16px] h-[16px] shrink-0" strokeWidth={1.8} /> },
+    { id: 'analytics', label: 'Analytics', icon: <BarChart3 className="w-[16px] h-[16px] shrink-0" strokeWidth={1.8} /> },
+    { id: 'social', label: 'Social Accounts', icon: <Share2 className="w-[16px] h-[16px] shrink-0" strokeWidth={1.8} /> },
+    { id: 'settings', label: 'Settings', icon: <Settings className="w-[16px] h-[16px] shrink-0" strokeWidth={1.8} /> },
+  ];
+
+  const renderSidebarContent = (collapsed: boolean, mobileDrawer = false) => (
+    <LiquidGlassSidebar
       enabled={glassEnabled}
-      isLight={isLight}
-      elevated
-      className="h-full w-full flex flex-col justify-between overflow-hidden"
+      className={`h-full w-full flex flex-col justify-between overflow-hidden ${
+        mobileDrawer ? 'rounded-[22px] border border-[var(--translucent-border)]' : ''
+      }`}
+      style={
+        mobileDrawer
+          ? {
+              borderRadius: 'var(--glass-radius, 22px)',
+              borderTop: '1px solid var(--translucent-border)',
+              borderLeft: '1px solid var(--translucent-border)',
+              borderBottom: '1px solid var(--translucent-border)',
+            }
+          : undefined
+      }
     >
       <div
-        className={`flex flex-col h-full justify-between font-sans transition-all duration-200 overflow-y-auto ${
-          collapsed ? 'p-2.5 items-center' : 'p-4'
+        className={`flex flex-col h-full justify-between overflow-y-auto no-scrollbar ${
+          collapsed ? 'px-2.5 py-4 items-center' : 'px-3.5 py-4'
         }`}
       >
-        <div className={`space-y-3.5 ${collapsed ? 'w-full flex flex-col items-center' : 'w-full'}`}>
-          {/* App Profile, Name & Collapse Toggle */}
+        <div className={`space-y-4 ${collapsed ? 'w-full flex flex-col items-center' : 'w-full'}`}>
+          {/* Brand Header */}
           <div
-            className={`flex items-center pb-3 border-b w-full ${
-              isLight ? 'border-slate-900/10' : 'border-white/10'
-            } ${collapsed ? 'justify-center flex-col gap-2' : 'justify-between'}`}
+            className={`flex items-center pb-3 border-b border-[var(--divider-subtle)] w-full ${
+              collapsed ? 'justify-center flex-col gap-2' : 'justify-between gap-2'
+            }`}
           >
             <div className={`flex items-center gap-2.5 min-w-0 ${collapsed ? 'justify-center' : ''}`}>
               <div
-                className={`w-9 h-9 rounded-2xl font-black flex items-center justify-center text-sm shadow-md overflow-hidden shrink-0 border ${
+                className={`w-8 h-8 rounded-[10px] font-semibold flex items-center justify-center text-[13px] overflow-hidden shrink-0 border ${
                   isLight
-                    ? 'bg-slate-900 text-white border-black/10'
-                    : 'bg-white text-slate-950 border-white/25'
+                    ? 'bg-[#1d1d1f] text-white border-black/10'
+                    : 'bg-white/95 text-[#0b0d12] border-white/30'
                 }`}
               >
                 {avatarUrl ? (
                   <img src={avatarUrl} alt={appName} className="w-full h-full object-cover" />
                 ) : (
-                  <span>{appName.charAt(0) || 'B'}</span>
+                  <span>{appName.charAt(0) || 'A'}</span>
                 )}
               </div>
               {!collapsed && (
                 <div className="min-w-0">
-                  <h1 className="text-sm font-extrabold tracking-tight leading-none truncate">
+                  <h1 className="text-[14px] font-semibold tracking-[-0.02em] leading-tight truncate text-[var(--text-primary)]">
                     {appName}
                   </h1>
-                  <p className="text-[11px] opacity-65 mt-1 font-medium truncate">
+                  <p className="text-[11px] text-[var(--text-tertiary)] truncate leading-tight mt-0.5">
                     {appSubtitle}
                   </p>
                 </div>
@@ -169,33 +189,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
 
             <div className="flex items-center gap-0.5 shrink-0">
-              {!collapsed && (
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className={`p-1.5 rounded-xl transition cursor-pointer ${
-                    isLight ? 'hover:bg-slate-900/10' : 'hover:bg-white/10'
-                  }`}
-                  title="Account & Appearance Settings"
-                  aria-label="Open Settings"
-                >
-                  <Settings className="w-4 h-4 opacity-75" />
-                </button>
-              )}
-
               <button
                 type="button"
                 onClick={onToggleCollapse}
-                className={`hidden md:inline-flex p-1.5 rounded-xl transition cursor-pointer ${
-                  isLight ? 'hover:bg-slate-900/10' : 'hover:bg-white/10'
-                }`}
+                className="hidden md:inline-flex w-7 h-7 items-center justify-center rounded-[8px] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--control-bg)] transition-colors cursor-pointer"
                 title={collapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
                 aria-label={collapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
               >
                 {collapsed ? (
-                  <PanelLeftOpen className="w-4 h-4 opacity-75" />
+                  <PanelLeftOpen className="w-4 h-4" strokeWidth={1.7} />
                 ) : (
-                  <PanelLeftClose className="w-4 h-4 opacity-75" />
+                  <PanelLeftClose className="w-4 h-4" strokeWidth={1.7} />
                 )}
               </button>
 
@@ -203,83 +207,48 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 type="button"
                 onClick={onCloseMobile}
                 aria-label="Close menu"
-                className="md:hidden p-1.5 rounded-xl cursor-pointer hover:bg-white/10"
+                className="md:hidden w-8 h-8 inline-flex items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--control-bg)] cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* Buffer Plan & Upgrade Row */}
-          {!collapsed && (
-            <div className="flex items-center justify-between gap-2 px-0.5 text-[11px]">
-              <span className={`font-semibold ${activePlan.badgeClass}`}>{activePlan.label}</span>
-              <a
-                href="https://buffer.com/pricing"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-semibold flex items-center gap-0.5 opacity-75 hover:opacity-100 hover:underline"
-              >
-                <span>{bufferPlan === 'team' ? 'Manage' : 'Upgrade'}</span>
-                <ArrowUpRight className="w-3 h-3" />
-              </a>
-            </div>
+          {/* Active Organization Trigger */}
+          {onOpenOrganizations && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenOrganizations();
+                onCloseMobile();
+              }}
+              title="Switch or manage organization"
+              className={`w-full flex items-center rounded-[11px] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] border border-[var(--divider-subtle)] transition-colors cursor-pointer ${
+                collapsed ? 'w-10 h-10 justify-center p-0 mx-auto' : 'justify-between px-2.5 py-2 gap-2'
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <Building2 className="w-4 h-4 text-[var(--accent)] shrink-0" strokeWidth={1.8} />
+                {!collapsed && (
+                  <span className="min-w-0 text-left">
+                    <span className="block text-[12px] font-medium text-[var(--text-primary)] truncate leading-tight">
+                      {(organizations.find((o) => o.id === activeOrgId) || organizations[0])?.name ||
+                        'Workspace'}
+                    </span>
+                    <span className="block text-[10px] text-[var(--text-tertiary)] capitalize leading-tight">
+                      {(organizations.find((o) => o.id === activeOrgId) || organizations[0])?.role ||
+                        'owner'}{' '}
+                      · Team &amp; Invites
+                    </span>
+                  </span>
+                )}
+              </span>
+              {!collapsed && <ChevronRight className="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />}
+            </button>
           )}
 
-          {/* Unified 8-View Navigation Menu */}
-          <nav
-            aria-label="Workspace Navigation"
-            className={`space-y-1 ${collapsed ? 'w-full flex flex-col items-center' : 'w-full'}`}
-          >
-            {!collapsed && (
-              <div className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider opacity-55">
-                Workspace
-              </div>
-            )}
-            {[
-              { id: 'home' as StudioTab, label: 'Home Dashboard', icon: <Home className="w-4 h-4 shrink-0" /> },
-              { id: 'library' as StudioTab, label: 'Content Library', icon: <FolderOpen className="w-4 h-4 shrink-0" /> },
-              { id: 'ai-studio' as StudioTab, label: 'AI Studio', icon: <Sparkles className="w-4 h-4 shrink-0 text-amber-400" /> },
-              { id: 'create-post' as StudioTab, label: 'Create Post', icon: <PlusCircle className="w-4 h-4 shrink-0" /> },
-              { id: 'calendar' as StudioTab, label: 'Calendar Schedule', icon: <Calendar className="w-4 h-4 shrink-0" /> },
-              { id: 'analytics' as StudioTab, label: 'Analytics Hub', icon: <BarChart3 className="w-4 h-4 shrink-0 text-emerald-400" /> },
-              { id: 'social' as StudioTab, label: 'Social Accounts', icon: <Share2 className="w-4 h-4 shrink-0" /> },
-              { id: 'settings' as StudioTab, label: 'Studio Settings', icon: <Settings className="w-4 h-4 shrink-0" /> },
-            ].map((item) => {
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectTab(item.id);
-                    onCloseMobile();
-                  }}
-                  title={item.label}
-                  className={`flex items-center rounded-2xl text-xs font-bold transition-all cursor-pointer border ${
-                    collapsed ? 'w-10 h-10 justify-center p-0' : 'w-full justify-between px-3 py-2'
-                  } ${
-                    isActive
-                      ? isLight
-                        ? 'bg-slate-900 text-white border-slate-900 shadow-md'
-                        : 'bg-white/92 text-slate-950 border-white shadow-[0_6px_20px_rgba(255,255,255,0.2)]'
-                      : isLight
-                      ? 'border-transparent text-slate-700 hover:bg-white/60 hover:text-slate-950'
-                      : 'border-transparent text-slate-300 hover:bg-white/[0.1] hover:text-white'
-                  }`}
-                >
-                  <span className={`flex items-center gap-2.5 min-w-0 ${collapsed ? 'justify-center' : ''}`}>
-                    {item.icon}
-                    {!collapsed && <span className="truncate">{item.label}</span>}
-                  </span>
-                  {!collapsed && isActive && <ChevronRight className="w-3 h-3 opacity-60 shrink-0" />}
-                </button>
-              );
-            })}
-          </nav>
-
           {/* Primary Upload Action */}
-          <div className={collapsed ? 'w-full flex justify-center pt-1' : 'w-full pt-1'}>
+          <div className={collapsed ? 'w-full flex justify-center' : 'w-full'}>
             <LiquidGlassButton
               variant="accent"
               size={collapsed ? 'sm' : 'md'}
@@ -290,17 +259,61 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onCloseMobile();
               }}
               title="Upload Video"
-              className={collapsed ? 'w-10 h-10 !p-0' : 'w-full'}
-              icon={<Upload className="w-4 h-4 shrink-0" />}
+              className={collapsed ? 'w-10 h-10 !p-0 rounded-[12px]' : 'w-full'}
+              icon={<Upload className="w-[15px] h-[15px] shrink-0" strokeWidth={2} />}
             >
-              {!collapsed ? 'Upload Video' : ''}
+              {!collapsed ? 'Upload Video' : undefined}
             </LiquidGlassButton>
           </div>
 
-          {/* Platforms List */}
-          <div className={`space-y-1 ${collapsed ? 'w-full flex flex-col items-center' : 'w-full'}`}>
+          {/* Unified 8-View Workspace Navigation */}
+          <nav
+            aria-label="Workspace Navigation"
+            className={`space-y-0.5 ${collapsed ? 'w-full flex flex-col items-center' : 'w-full'}`}
+          >
             {!collapsed && (
-              <div className="flex items-center justify-between px-2 pt-1 pb-1 text-[11px] font-bold opacity-65">
+              <div className="px-2.5 pb-1.5 text-[11px] font-medium text-[var(--text-tertiary)]">
+                Workspace
+              </div>
+            )}
+            {navItems.map((item) => {
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectTab(item.id);
+                    onCloseMobile();
+                  }}
+                  title={item.label}
+                  className={`flex items-center rounded-[10px] text-[13px] transition-colors duration-150 cursor-pointer border ${
+                    collapsed ? 'w-10 h-10 justify-center p-0' : 'w-full justify-between px-2.5 py-[7px]'
+                  } ${
+                    isActive
+                      ? 'bg-[var(--nav-active-bg)] border-[var(--nav-active-border)] text-[var(--text-primary)] font-medium'
+                      : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--control-bg)] hover:text-[var(--text-primary)] font-normal'
+                  }`}
+                >
+                  <span className={`flex items-center gap-2.5 min-w-0 ${collapsed ? 'justify-center' : ''}`}>
+                    <span className={isActive ? 'text-[var(--accent)]' : 'opacity-80'}>
+                      {item.icon}
+                    </span>
+                    {!collapsed && <span className="truncate">{item.label}</span>}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Connected Channels */}
+          <div
+            className={`space-y-1 pt-2 border-t border-[var(--divider-subtle)] ${
+              collapsed ? 'w-full flex flex-col items-center' : 'w-full'
+            }`}
+          >
+            {!collapsed && (
+              <div className="flex items-center justify-between px-2.5 pb-1 text-[11px] font-medium text-[var(--text-tertiary)]">
                 <span className="tabular-nums">Channels ({channels.length})</span>
                 <div className="flex items-center gap-2">
                   {keyStatus.hasBufferKey && onRefreshChannels && (
@@ -310,7 +323,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       disabled={isRefreshingChannels}
                       title="Refresh Buffer channels and schedule"
                       aria-label="Refresh channels"
-                      className="p-0.5 rounded transition cursor-pointer hover:opacity-100"
+                      className="p-0.5 rounded hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                     >
                       <RefreshCw
                         className={`w-3 h-3 ${isRefreshingChannels ? 'animate-spin' : ''}`}
@@ -321,7 +334,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <button
                       type="button"
                       onClick={() => onSelectChannel('all')}
-                      className="hover:underline text-[11px] cursor-pointer"
+                      className="hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                     >
                       All
                     </button>
@@ -331,10 +344,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
 
             <div
-              className={`space-y-1 overflow-y-auto ${
-                collapsed
-                  ? 'max-h-48 flex flex-col items-center w-full'
-                  : 'max-h-52 pr-0.5 w-full'
+              className={`space-y-0.5 overflow-y-auto no-scrollbar ${
+                collapsed ? 'max-h-44 flex flex-col items-center w-full' : 'max-h-48 w-full'
               }`}
             >
               <button
@@ -344,21 +355,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onCloseMobile();
                 }}
                 title="All Channels"
-                className={`flex items-center rounded-2xl text-xs font-semibold transition cursor-pointer border ${
-                  collapsed ? 'w-10 h-10 justify-center p-0' : 'w-full justify-between px-3 py-2'
+                className={`flex items-center rounded-[10px] text-[13px] transition-colors cursor-pointer border ${
+                  collapsed ? 'w-10 h-10 justify-center p-0' : 'w-full justify-between px-2.5 py-[6px]'
                 } ${
                   isAllSelected
-                    ? isLight
-                      ? 'bg-white/85 border-white text-slate-950 shadow-sm'
-                      : 'bg-white/15 border-white/25 text-white'
-                    : 'border-transparent opacity-75 hover:opacity-100 hover:bg-white/[0.07]'
+                    ? 'bg-[var(--nav-active-bg)] border-[var(--nav-active-border)] text-[var(--text-primary)] font-medium'
+                    : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--control-bg)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <Globe className="w-4 h-4 shrink-0" />
+                  <Globe className="w-[15px] h-[15px] shrink-0 opacity-80" strokeWidth={1.7} />
                   {!collapsed && <span className="truncate">All Channels</span>}
                 </div>
-                {!collapsed && isAllSelected && <Check className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />}
+                {!collapsed && isAllSelected && (
+                  <Check className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" strokeWidth={2.2} />
+                )}
               </button>
 
               {channels.map((ch) => {
@@ -381,27 +392,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       onSelectChannel(isSelected ? 'all' : ch.id);
                       onCloseMobile();
                     }}
-                    title={`${channelTitle} (${channelHandle})${ch.isQueuePaused ? ' · Queue Paused' : ''} · ${currentWeekPosts}/${weeklyGoal}/wk`}
-                    className={`flex items-center rounded-2xl text-xs transition text-left cursor-pointer border ${
+                    title={`${channelTitle} (${channelHandle})${ch.isQueuePaused ? ' · Paused' : ''} · ${currentWeekPosts}/${weeklyGoal}/wk`}
+                    className={`flex items-center rounded-[10px] text-[12px] transition-colors text-left cursor-pointer border ${
                       collapsed
                         ? 'w-10 h-10 justify-center p-0 relative'
-                        : 'w-full justify-between px-2.5 py-2 gap-2'
+                        : 'w-full justify-between px-2.5 py-[6px] gap-2'
                     } ${
                       isSelected
-                        ? isLight
-                          ? 'bg-white/85 border-white text-slate-950 font-bold shadow-sm'
-                          : 'bg-white/16 border-white/30 text-white font-bold'
-                        : 'border-transparent opacity-80 hover:opacity-100 hover:bg-white/[0.07]'
+                        ? 'bg-[var(--nav-active-bg)] border-[var(--nav-active-border)] text-[var(--text-primary)] font-medium'
+                        : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--control-bg)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <PlatformIcon service={ch.service} size={18} />
+                    <div className="flex items-center gap-2 min-w-0">
+                      <PlatformIcon service={ch.service} size={16} />
                       {!collapsed && (
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-xs font-semibold leading-tight">
+                          <p className="truncate text-[12.5px] font-medium leading-tight text-[var(--text-primary)]">
                             {channelTitle}
                           </p>
-                          <p className="text-[10px] opacity-65 truncate font-medium">
+                          <p className="text-[11px] text-[var(--text-tertiary)] truncate">
                             {ch.isQueuePaused ? `${channelHandle} · Paused` : channelHandle}
                           </p>
                         </div>
@@ -409,10 +418,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     </div>
 
                     {!collapsed && (
-                      <span
-                        className="text-[10px] font-semibold tabular-nums shrink-0 opacity-75"
-                        title={`Weekly Posting Goal: ${currentWeekPosts} of ${weeklyGoal} posts`}
-                      >
+                      <span className="text-[11px] tabular-nums shrink-0 text-[var(--text-tertiary)]">
                         {currentWeekPosts}/{weeklyGoal}
                       </span>
                     )}
@@ -421,71 +427,76 @@ export const Sidebar: React.FC<SidebarProps> = ({
               })}
 
               {!collapsed && channels.length === 0 && (
-                <p className="px-2.5 py-2 text-[11px] opacity-65">
+                <p className="px-2.5 py-2 text-[11px] text-[var(--text-tertiary)] leading-relaxed">
                   {keyStatus.hasBufferKey
                     ? 'No channels found in this Buffer account.'
-                    : 'Connect Buffer to load your channels and weekly slots.'}
+                    : 'Connect Buffer to load your channels.'}
                 </p>
               )}
             </div>
           </div>
         </div>
 
-        {/* Bottom Connection Status, Admin Link & Account Bar */}
+        {/* Bottom Status & Account */}
         <div
-          className={`pt-3 mt-3 border-t space-y-2 ${
-            isLight ? 'border-slate-900/10' : 'border-white/10'
-          } ${collapsed ? 'w-full flex flex-col items-center' : 'w-full'}`}
+          className={`pt-3 mt-3 border-t border-[var(--divider-subtle)] space-y-2 ${
+            collapsed ? 'w-full flex flex-col items-center' : 'w-full'
+          }`}
         >
+          {!collapsed && (
+            <div className="flex items-center justify-between px-2 text-[11px]">
+              <span className={activePlan.toneClass}>{activePlan.label}</span>
+              <a
+                href="https://buffer.com/pricing"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-0.5 transition-colors"
+              >
+                <span>{bufferPlan === 'team' ? 'Manage' : 'Upgrade'}</span>
+                <ArrowUpRight className="w-3 h-3" />
+              </a>
+            </div>
+          )}
+
           {currentUser.role === 'admin' && onOpenAdmin && (
-            <LiquidGlassButton
-              size="sm"
-              variant="secondary"
-              isLight={isLight}
-              liquidGlass={glassEnabled}
+            <button
+              type="button"
               onClick={() => {
                 onOpenAdmin();
                 onCloseMobile();
               }}
-              title="Admin Console (/admin)"
-              className={collapsed ? 'w-10 h-10 !p-0' : 'w-full justify-between'}
-              icon={<Shield className="w-3.5 h-3.5 shrink-0" />}
+              title="Admin Console"
+              className={`flex items-center rounded-[10px] text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--control-bg)] transition-colors cursor-pointer ${
+                collapsed ? 'w-10 h-10 justify-center p-0' : 'w-full justify-between px-2.5 py-[7px]'
+              }`}
             >
-              {!collapsed ? 'Admin Console' : ''}
-            </LiquidGlassButton>
+              <span className="flex items-center gap-2.5">
+                <Shield className="w-[15px] h-[15px]" strokeWidth={1.7} />
+                {!collapsed && <span>Admin Console</span>}
+              </span>
+              {!collapsed && <ChevronRight className="w-3.5 h-3.5 opacity-50" />}
+            </button>
           )}
 
           {onOpenInstall && (
-            <LiquidGlassButton
-              size="sm"
-              variant="secondary"
-              isLight={isLight}
-              liquidGlass={glassEnabled}
+            <button
+              type="button"
               onClick={() => {
                 onOpenInstall();
                 onCloseMobile();
               }}
               title="Install App"
-              className={collapsed ? 'w-10 h-10 !p-0' : 'w-full justify-between'}
-              icon={<Download className="w-3.5 h-3.5 shrink-0 text-emerald-400" />}
+              className={`flex items-center rounded-[10px] text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--control-bg)] transition-colors cursor-pointer ${
+                collapsed ? 'w-10 h-10 justify-center p-0' : 'w-full justify-between px-2.5 py-[7px]'
+              }`}
             >
-              {!collapsed ? 'Install PWA App' : ''}
-            </LiquidGlassButton>
+              <span className="flex items-center gap-2.5">
+                <Download className="w-[15px] h-[15px]" strokeWidth={1.7} />
+                {!collapsed && <span>Install App</span>}
+              </span>
+            </button>
           )}
 
-          {!collapsed && (
-            <a
-              href="https://publish.buffer.com/settings/api"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="w-full flex items-center justify-between px-2.5 py-1 rounded-lg text-[11px] font-medium opacity-70 hover:opacity-100 hover:underline transition"
-            >
-              <span>Manage Buffer API Key</span>
-              <ExternalLink className="w-3 h-3 shrink-0" />
-            </a>
-          )}
-
-          {/* API Connection Status */}
           <button
             type="button"
             onClick={() => {
@@ -497,62 +508,70 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 ? `Buffer & Gemini Connected · ${rateLimitSummary}`
                 : 'Configure Buffer & Gemini API Keys'
             }
-            className={`flex items-center rounded-2xl text-xs font-semibold border transition cursor-pointer ${
-              collapsed ? 'w-10 h-10 justify-center p-0' : 'w-full justify-between p-2.5'
-            } ${
-              isLight
-                ? 'bg-white/60 border-white/80 hover:bg-white/85'
-                : 'bg-white/[0.06] border-white/14 hover:bg-white/[0.12]'
+            className={`flex items-center rounded-[12px] text-[12px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] transition-colors cursor-pointer ${
+              collapsed ? 'w-10 h-10 justify-center p-0' : 'w-full justify-between px-2.5 py-2'
             }`}
           >
             <div className={`flex items-center min-w-0 ${collapsed ? 'justify-center' : 'gap-2.5'}`}>
               <KeyRound
-                className={`w-3.5 h-3.5 shrink-0 ${
-                  bothConnected ? 'text-emerald-400' : 'opacity-70'
+                className={`w-[15px] h-[15px] shrink-0 ${
+                  bothConnected ? 'text-[var(--semantic-green)]' : 'text-[var(--text-tertiary)]'
                 }`}
+                strokeWidth={1.75}
               />
-
               {!collapsed && (
                 <div className="min-w-0 text-left">
-                  <span className="font-bold block text-xs leading-none">
+                  <span className="font-medium block text-[12px] leading-tight text-[var(--text-primary)]">
                     API Connections
                   </span>
-                  <p className="text-[10px] opacity-65 mt-1 truncate tabular-nums">
-                    Buffer: {keyStatus.hasBufferKey ? 'Connected' : 'Missing'} · Gemini:{' '}
-                    {keyStatus.hasGeminiKey ? 'Connected' : 'Missing'}
+                  <p className="text-[10.5px] text-[var(--text-tertiary)] mt-0.5 truncate tabular-nums">
+                    {bothConnected
+                      ? rateLimitSummary
+                      : `Buffer ${keyStatus.hasBufferKey ? '✓' : '—'} · Gemini ${
+                          keyStatus.hasGeminiKey ? '✓' : '—'
+                        }`}
                   </p>
                 </div>
               )}
             </div>
-            {!collapsed && <ChevronRight className="w-3.5 h-3.5 opacity-60 shrink-0" />}
+            {!collapsed && <ChevronRight className="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />}
           </button>
 
-          {/* Signed-in User Summary & Logout */}
-          {!collapsed ? (
-            <div
-              className={`pt-2 border-t flex items-center justify-between gap-2 ${
-                isLight ? 'border-slate-900/10' : 'border-white/10'
-              }`}
+          {!collapsed && (
+            <a
+              href="https://publish.buffer.com/settings/api"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full flex items-center justify-between px-2.5 py-1 rounded-[8px] text-[11px] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
             >
+              <span>Buffer API Settings</span>
+              <ExternalLink className="w-3 h-3 shrink-0" />
+            </a>
+          )}
+
+          {!collapsed ? (
+            <div className="pt-2 border-t border-[var(--divider-subtle)] flex items-center justify-between gap-2 px-1">
               <button
                 type="button"
                 onClick={onOpenSettings}
                 className="min-w-0 text-left flex-1 cursor-pointer group"
                 title="Open account settings"
               >
-                <p className="text-xs font-bold truncate group-hover:underline">
+                <p className="text-[12.5px] font-medium truncate text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
                   {currentUser.displayName}
                 </p>
-                <p className="text-[10px] opacity-65 truncate">{currentUser.email}</p>
+                <p className="text-[11px] text-[var(--text-tertiary)] truncate">
+                  {currentUser.email}
+                </p>
               </button>
               <button
                 type="button"
                 onClick={onLogout}
                 title="Sign out"
                 aria-label="Sign out"
-                className="p-2 rounded-xl transition cursor-pointer shrink-0 opacity-75 hover:opacity-100 hover:bg-rose-500/15 hover:text-rose-400"
+                className="w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 text-[var(--text-tertiary)] hover:text-[var(--semantic-red)] hover:bg-[var(--semantic-red-soft)]"
               >
-                <LogOut className="w-3.5 h-3.5" />
+                <LogOut className="w-[15px] h-[15px]" strokeWidth={1.75} />
               </button>
             </div>
           ) : (
@@ -560,34 +579,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               onClick={onLogout}
               title="Sign out"
-              className="p-2 rounded-xl transition cursor-pointer opacity-75 hover:opacity-100 hover:text-rose-400"
+              aria-label="Sign out"
+              className="w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer text-[var(--text-tertiary)] hover:text-[var(--semantic-red)] hover:bg-[var(--semantic-red-soft)]"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-4 h-4" strokeWidth={1.75} />
             </button>
           )}
         </div>
       </div>
-    </LiquidGlassSurface>
+    </LiquidGlassSidebar>
   );
 
   return (
     <>
-      <aside
-        className={`hidden md:flex flex-col shrink-0 h-screen sticky top-0 p-3 pr-0 transition-all duration-200 ${
-          isCollapsed ? 'w-[86px]' : 'w-72'
+      <div
+        className={`hidden md:flex flex-col shrink-0 h-screen sticky top-0 p-3 pr-1 transition-[width] duration-200 ease-out ${
+          isCollapsed ? 'w-[84px]' : 'w-[264px]'
         }`}
       >
-        {renderSidebarContent(isCollapsed)}
-      </aside>
+        {renderSidebarContent(isCollapsed, false)}
+      </div>
 
       {isMobileOpen && (
         <div className="fixed inset-0 z-50 md:hidden flex p-3">
           <div
-            className="fixed inset-0 bg-black/65 backdrop-blur-sm"
+            className="fixed inset-0 bg-black/50 backdrop-blur-sm"
             onClick={onCloseMobile}
           />
-          <div className="relative w-72 max-w-[84vw] h-full z-10">
-            {renderSidebarContent(false)}
+          <div className="relative w-[276px] max-w-[84vw] h-full z-10">
+            {renderSidebarContent(false, true)}
           </div>
         </div>
       )}

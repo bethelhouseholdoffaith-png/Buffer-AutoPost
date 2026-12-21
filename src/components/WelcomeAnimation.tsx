@@ -277,8 +277,8 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({
       style={{
         opacity: overlayOpacity,
         background: isLight
-          ? 'rgba(241, 245, 249, 0.48)'
-          : 'rgba(6, 9, 16, 0.56)',
+          ? 'rgba(238, 242, 247, 0.56)'
+          : 'rgba(10, 14, 22, 0.62)',
         transition: reduceMotion ? 'opacity 240ms ease-out' : undefined,
       }}
     >
@@ -291,22 +291,22 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({
       <h1
         ref={textRef}
         data-testid="welcome-animation-text"
-        className={`relative z-10 px-6 max-w-3xl text-center font-extrabold tracking-tight ${
-          isLight ? 'text-slate-900' : 'text-white'
+        className={`relative z-10 px-6 max-w-3xl text-center font-semibold tracking-[-0.03em] ${
+          isLight ? 'text-[#1d1d1f]' : 'text-white/95'
         }`}
         style={{
-          fontSize: 'clamp(1.75rem, 4.2vw, 3.35rem)',
+          fontSize: 'clamp(1.75rem, 4vw, 3.2rem)',
           lineHeight: 1.12,
           textWrap: 'balance',
           textShadow: isLight
-            ? '0 4px 24px rgba(255, 255, 255, 0.7)'
-            : '0 8px 32px rgba(0, 0, 0, 0.45)',
+            ? '0 4px 20px rgba(255, 255, 255, 0.65)'
+            : '0 8px 30px rgba(0, 0, 0, 0.35)',
           opacity: textVisible ? 1 : 0,
-          transform: textVisible ? 'scale(1)' : 'scale(1.04)',
+          transform: textVisible ? 'scale(1)' : 'scale(1.03)',
           filter: textVisible ? 'blur(0px)' : 'blur(6px)',
           transition: reduceMotion
             ? 'opacity 220ms ease-out'
-            : 'opacity 260ms cubic-bezier(0.16, 1, 0.3, 1), transform 280ms cubic-bezier(0.16, 1, 0.3, 1), filter 260ms ease-out',
+            : 'opacity 260ms cubic-bezier(0.22, 1, 0.36, 1), transform 280ms cubic-bezier(0.22, 1, 0.36, 1), filter 260ms ease-out',
         }}
       >
         {message}

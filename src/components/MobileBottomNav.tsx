@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { LiquidGlassSurface } from './LiquidGlassSurface';
+import { LiquidGlassNavbar } from './LiquidGlassChrome';
 import { useAppearance } from '../context/AppearanceContext';
 
 export type StudioTab =
@@ -49,17 +50,17 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   const [moreOpen, setMoreOpen] = useState(false);
 
   const primaryTabs: { id: StudioTab; label: string; icon: React.ReactNode }[] = [
-    { id: 'home', label: 'Home', icon: <Home className="w-4 h-4" /> },
-    { id: 'library', label: 'Library', icon: <FolderOpen className="w-4 h-4" /> },
-    { id: 'create-post', label: 'Create', icon: <PlusCircle className="w-4 h-4" /> },
-    { id: 'calendar', label: 'Calendar', icon: <Calendar className="w-4 h-4" /> },
+    { id: 'home', label: 'Home', icon: <Home className="w-[18px] h-[18px]" strokeWidth={1.8} /> },
+    { id: 'library', label: 'Library', icon: <FolderOpen className="w-[18px] h-[18px]" strokeWidth={1.8} /> },
+    { id: 'create-post', label: 'Create', icon: <PlusCircle className="w-[18px] h-[18px]" strokeWidth={1.8} /> },
+    { id: 'calendar', label: 'Calendar', icon: <Calendar className="w-[18px] h-[18px]" strokeWidth={1.8} /> },
   ];
 
   const secondaryTabs: { id: StudioTab; label: string; icon: React.ReactNode }[] = [
-    { id: 'ai-studio', label: 'AI Studio', icon: <Sparkles className="w-4 h-4 text-amber-400" /> },
-    { id: 'analytics', label: 'Analytics Hub', icon: <BarChart3 className="w-4 h-4 text-emerald-400" /> },
-    { id: 'social', label: 'Social Accounts', icon: <Share2 className="w-4 h-4 text-sky-400" /> },
-    { id: 'settings', label: 'Studio Settings', icon: <Settings className="w-4 h-4" /> },
+    { id: 'ai-studio', label: 'AI Studio', icon: <Sparkles className="w-[17px] h-[17px]" strokeWidth={1.8} /> },
+    { id: 'analytics', label: 'Analytics', icon: <BarChart3 className="w-[17px] h-[17px]" strokeWidth={1.8} /> },
+    { id: 'social', label: 'Social Accounts', icon: <Share2 className="w-[17px] h-[17px]" strokeWidth={1.8} /> },
+    { id: 'settings', label: 'Settings', icon: <Settings className="w-[17px] h-[17px]" strokeWidth={1.8} /> },
   ];
 
   const isSecondaryActive = secondaryTabs.some((t) => t.id === activeTab);
@@ -74,26 +75,32 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
             onClick={() => setMoreOpen(false)}
-            className="fixed inset-0 z-40 md:hidden bg-black/50 backdrop-blur-sm flex items-end justify-center p-4 pb-24"
+            className="fixed inset-0 z-40 md:hidden bg-black/45 backdrop-blur-sm flex items-end justify-center p-4 pb-24"
           >
             <motion.div
-              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 14, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.98 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-sm"
             >
-              <LiquidGlassSurface enabled={glassEnabled} isLight={isLight} elevated className="p-3 space-y-1.5">
-                <div className="flex items-center justify-between px-2 py-1">
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider opacity-65">
-                    More Workspace Tools
+              <LiquidGlassSurface
+                material="liquid"
+                enabled={glassEnabled}
+                isLight={isLight}
+                elevated
+                className="p-2.5 space-y-1"
+              >
+                <div className="flex items-center justify-between px-3 py-1.5">
+                  <span className="text-[12px] font-medium text-[var(--text-secondary)]">
+                    More Tools
                   </span>
                   <button
                     type="button"
                     onClick={() => setMoreOpen(false)}
                     aria-label="Close drawer"
-                    className="p-1 rounded-lg hover:bg-white/10 cursor-pointer"
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--control-bg-hover)] cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -109,17 +116,15 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                         onSelectTab(item.id);
                         setMoreOpen(false);
                       }}
-                      className={`w-full min-h-[44px] px-3 py-2 rounded-2xl flex items-center gap-3 text-xs font-bold transition cursor-pointer ${
+                      className={`w-full min-h-[44px] px-3 py-2 rounded-[12px] flex items-center gap-3 text-[14px] transition-colors cursor-pointer ${
                         active
-                          ? isLight
-                            ? 'bg-slate-900 text-white'
-                            : 'bg-white text-slate-950'
-                          : isLight
-                          ? 'hover:bg-slate-900/5 text-slate-800'
-                          : 'hover:bg-white/10 text-slate-100'
+                          ? 'bg-[var(--nav-active-bg)] text-[var(--text-primary)] font-medium'
+                          : 'text-[var(--text-secondary)] hover:bg-[var(--control-bg)] hover:text-[var(--text-primary)] font-normal'
                       }`}
                     >
-                      {item.icon}
+                      <span className={active ? 'text-[var(--accent)]' : 'opacity-80'}>
+                        {item.icon}
+                      </span>
                       <span>{item.label}</span>
                     </button>
                   );
@@ -132,12 +137,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                       setMoreOpen(false);
                       onOpenInstall();
                     }}
-                    className={`w-full min-h-[44px] px-3 py-2 rounded-2xl flex items-center gap-3 text-xs font-bold transition cursor-pointer ${
-                      isLight ? 'hover:bg-slate-900/5 text-slate-800' : 'hover:bg-white/10 text-slate-100'
-                    }`}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-[12px] flex items-center gap-3 text-[14px] font-normal text-[var(--text-secondary)] hover:bg-[var(--control-bg)] hover:text-[var(--text-primary)] transition-colors cursor-pointer border-t border-[var(--divider-subtle)] mt-1 pt-2.5"
                   >
-                    <Download className="w-4 h-4 text-emerald-400" />
-                    <span>Install Mobile App</span>
+                    <Download className="w-[17px] h-[17px] opacity-80" strokeWidth={1.8} />
+                    <span>Install App</span>
                   </button>
                 )}
               </LiquidGlassSurface>
@@ -146,16 +149,18 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Compact 5-button Floating Glass Bottom Dock (44px+ touch targets, <= 12% viewport height) */}
+      {/* Floating Apple Liquid Glass Bottom Dock */}
       <div className="fixed bottom-0 left-0 right-0 z-40 md:hidden px-3 pt-1 pb-safe pointer-events-none">
-        <div className="pointer-events-auto max-w-md mx-auto">
-          <LiquidGlassSurface
+        <div className="pointer-events-auto max-w-[390px] mx-auto">
+          <LiquidGlassNavbar
+            as="nav"
+            aria-label="Primary Mobile Navigation"
             enabled={glassEnabled}
-            isLight={isLight}
             elevated
-            className="px-2 py-1.5"
+            className="px-1.5 py-1.5 rounded-[22px]"
+            style={{ borderRadius: '22px' }}
           >
-            <div className="grid grid-cols-5 gap-1">
+            <div className="grid grid-cols-5 gap-0.5">
               {primaryTabs.map((item) => {
                 const isActive = activeTab === item.id;
                 return (
@@ -166,18 +171,18 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                       setMoreOpen(false);
                       onSelectTab(item.id);
                     }}
-                    className={`min-h-[44px] flex flex-col items-center justify-center rounded-2xl transition cursor-pointer ${
+                    className={`min-h-[48px] flex flex-col items-center justify-center rounded-[16px] transition-colors duration-150 cursor-pointer ${
                       isActive
-                        ? isLight
-                          ? 'bg-slate-900 text-white shadow'
-                          : 'bg-white text-slate-950 shadow'
-                        : isLight
-                        ? 'text-slate-700 hover:bg-slate-900/5'
-                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                        ? 'bg-[var(--nav-active-bg)] text-[var(--accent)]'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {item.icon}
-                    <span className="text-[10px] font-bold mt-0.5 tracking-tight truncate">
+                    <span
+                      className={`text-[10px] mt-0.5 tracking-[-0.01em] truncate ${
+                        isActive ? 'font-semibold' : 'font-medium'
+                      }`}
+                    >
                       {item.label}
                     </span>
                   </button>
@@ -188,21 +193,23 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                 type="button"
                 onClick={() => setMoreOpen((v) => !v)}
                 aria-expanded={moreOpen}
-                className={`min-h-[44px] flex flex-col items-center justify-center rounded-2xl transition cursor-pointer ${
+                className={`min-h-[48px] flex flex-col items-center justify-center rounded-[16px] transition-colors duration-150 cursor-pointer ${
                   moreOpen || isSecondaryActive
-                    ? isLight
-                      ? 'bg-slate-900 text-white shadow'
-                      : 'bg-white text-slate-950 shadow'
-                    : isLight
-                    ? 'text-slate-700 hover:bg-slate-900/5'
-                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                    ? 'bg-[var(--nav-active-bg)] text-[var(--accent)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <MoreHorizontal className="w-4 h-4" />
-                <span className="text-[10px] font-bold mt-0.5 tracking-tight">More</span>
+                <MoreHorizontal className="w-[18px] h-[18px]" strokeWidth={1.8} />
+                <span
+                  className={`text-[10px] mt-0.5 tracking-[-0.01em] ${
+                    moreOpen || isSecondaryActive ? 'font-semibold' : 'font-medium'
+                  }`}
+                >
+                  More
+                </span>
               </button>
             </div>
-          </LiquidGlassSurface>
+          </LiquidGlassNavbar>
         </div>
       </div>
     </>

@@ -12,9 +12,22 @@ import {
 
 export type UserRole = 'user' | 'admin';
 export type UserStatus = 'active' | 'suspended';
-export type AppearancePresetId = 'apple-liquid-glass' | 'monochrome' | 'balanced' | 'custom';
+export type AppearancePresetId =
+  | 'apple-liquid-glass'
+  | 'apple-settings'
+  | 'monochrome'
+  | 'balanced'
+  | 'custom';
+export type SurfaceMaterialTier = 'liquid' | 'frosted' | 'translucent' | 'solid';
 export type WallpaperFit = 'cover' | 'contain' | 'fill';
 export type BuiltinWallpaperId = 'mountain-twilight' | 'architectural-glass' | 'ocean-aurora' | 'desert-dusk';
+
+export interface SavedAppearancePreset {
+  id: string;
+  name: string;
+  createdAt: number;
+  settings: Record<string, unknown>;
+}
 
 export interface WallpaperConfig {
   sourceType: 'builtin' | 'custom';
@@ -43,6 +56,15 @@ export interface AppearanceConfig {
   borderIntensity: number;
   cornerRoundness: number;
   animationIntensity: number;
+  shadowIntensity?: number;
+  highlightIntensity?: number;
+  animationSpeed?: number;
+  materialTiers?: {
+    liquid: SurfaceMaterialTier;
+    frosted: SurfaceMaterialTier;
+    translucent: SurfaceMaterialTier;
+  };
+  savedPresets?: SavedAppearancePreset[];
   wallpaper: WallpaperConfig;
 }
 
@@ -53,6 +75,7 @@ export interface DbUser {
   companyName: string;
   role: UserRole;
   status: UserStatus;
+  activeOrgId?: string | null;
   hasSeenWelcome: boolean;
   onboardingCompleted: boolean;
   onboardingStep: number;
@@ -109,14 +132,23 @@ export const DEFAULT_APPEARANCE: AppearanceConfig = {
   enableLiquidGlass: true,
   appearanceMode: 'dark',
   reduceMotion: false,
-  glassIntensity: 78,
-  blur: 24,
-  transparency: 72,
-  saturation: 165,
-  refractionIntensity: 55,
-  borderIntensity: 68,
+  glassIntensity: 84,
+  blur: 22,
+  transparency: 76,
+  saturation: 185,
+  refractionIntensity: 62,
+  borderIntensity: 78,
   cornerRoundness: 22,
   animationIntensity: 85,
+  shadowIntensity: 72,
+  highlightIntensity: 76,
+  animationSpeed: 100,
+  materialTiers: {
+    liquid: 'liquid',
+    frosted: 'frosted',
+    translucent: 'translucent',
+  },
+  savedPresets: [],
   wallpaper: {
     sourceType: 'builtin',
     builtinId: 'mountain-twilight',
@@ -124,8 +156,8 @@ export const DEFAULT_APPEARANCE: AppearanceConfig = {
     positionX: 50,
     positionY: 50,
     scale: 100,
-    brightness: 92,
-    overlayDarkness: 38,
+    brightness: 98,
+    overlayDarkness: 24,
     customVersion: null,
     customMimeType: null,
     customSizeBytes: null,
@@ -159,9 +191,32 @@ export function sanitizeAppearanceConfig(
     src.preset === 'monochrome' ||
     src.preset === 'balanced' ||
     src.preset === 'apple-liquid-glass' ||
+    src.preset === 'apple-settings' ||
     src.preset === 'custom'
       ? src.preset
       : fallback.preset;
+
+  const sanitizeTier = (val: unknown, fb: SurfaceMaterialTier): SurfaceMaterialTier =>
+    val === 'liquid' || val === 'frosted' || val === 'translucent' || val === 'solid' ? val : fb;
+
+  const tierSrc = src.materialTiers && typeof src.materialTiers === 'object' ? src.materialTiers : {};
+  const fbTiers = fallback.materialTiers || {
+    liquid: 'liquid' as SurfaceMaterialTier,
+    frosted: 'frosted' as SurfaceMaterialTier,
+    translucent: 'translucent' as SurfaceMaterialTier,
+  };
+
+  const savedPresets: SavedAppearancePreset[] = Array.isArray(src.savedPresets)
+    ? src.savedPresets
+        .filter((p: any) => p && typeof p === 'object' && typeof p.id === 'string' && typeof p.name === 'string')
+        .slice(0, 12)
+        .map((p: any) => ({
+          id: String(p.id).slice(0, 64),
+          name: String(p.name).trim().slice(0, 40) || 'Custom Preset',
+          createdAt: Number.isFinite(Number(p.createdAt)) ? Number(p.createdAt) : Date.now(),
+          settings: p.settings && typeof p.settings === 'object' ? p.settings : {},
+        }))
+    : fallback.savedPresets || [];
 
   const appearanceMode: 'dark' | 'light' | 'black' =
     src.appearanceMode === 'light' || src.appearanceMode === 'black' || src.appearanceMode === 'dark'
@@ -205,6 +260,15 @@ export function sanitizeAppearanceConfig(
     borderIntensity: clampInt(src.borderIntensity, 0, 100, fallback.borderIntensity),
     cornerRoundness: clampInt(src.cornerRoundness, 0, 32, fallback.cornerRoundness),
     animationIntensity: clampInt(src.animationIntensity, 0, 100, fallback.animationIntensity),
+    shadowIntensity: clampInt(src.shadowIntensity, 0, 100, fallback.shadowIntensity ?? 72),
+    highlightIntensity: clampInt(src.highlightIntensity, 0, 100, fallback.highlightIntensity ?? 76),
+    animationSpeed: clampInt(src.animationSpeed, 50, 200, fallback.animationSpeed ?? 100),
+    materialTiers: {
+      liquid: sanitizeTier(tierSrc.liquid, fbTiers.liquid),
+      frosted: sanitizeTier(tierSrc.frosted, fbTiers.frosted),
+      translucent: sanitizeTier(tierSrc.translucent, fbTiers.translucent),
+    },
+    savedPresets,
     wallpaper: {
       sourceType,
       builtinId,
@@ -505,6 +569,7 @@ function mapUserRow(row: any): DbUser {
     companyName: String(row.company_name || ''),
     role: row.role === 'admin' ? 'admin' : 'user',
     status: row.status === 'suspended' ? 'suspended' : 'active',
+    activeOrgId: row.active_org_id ? String(row.active_org_id) : null,
     hasSeenWelcome: Boolean(row.has_seen_welcome),
     onboardingCompleted:
       row.onboarding_completed !== undefined ? Boolean(row.onboarding_completed) : true,

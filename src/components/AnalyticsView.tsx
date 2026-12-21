@@ -1,32 +1,28 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  BarChart3,
-  TrendingUp,
-  Eye,
-  Heart,
-  MessageSquare,
-  Share2,
-  Calendar,
-  Filter,
   RefreshCw,
   AlertCircle,
   HelpCircle,
-  CheckCircle2,
-  Sparkles,
   ArrowUpRight,
   ShieldAlert,
   Info,
 } from 'lucide-react';
-import { BufferChannel, BufferRateLimitInfo, KeyStatus } from '../types';
+import { BufferChannel, KeyStatus } from '../types';
+import { ScheduledPostItem } from './CalendarGrid';
 import { fetchBufferAnalytics } from '../services/studioApi';
 import { LiquidGlassSurface } from './LiquidGlassSurface';
 import { LiquidGlassButton } from './LiquidGlassButton';
+import {
+  LiquidGlassDropdown,
+  LiquidGlassSegmentedControl,
+} from './LiquidGlassPrimitives';
 import { PlatformIcon } from './PlatformIcon';
 
 export type DateRangePreset = '7d' | '30d' | '90d' | 'ytd';
 
 interface AnalyticsViewProps {
   channels: BufferChannel[];
+  posts?: ScheduledPostItem[];
   keyStatus: KeyStatus;
   theme?: 'black' | 'charcoal' | 'light';
   liquidGlass?: boolean;
@@ -35,14 +31,14 @@ interface AnalyticsViewProps {
 
 export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   channels,
+  posts: studioPosts = [],
   keyStatus,
   theme = 'black',
-  liquidGlass = false,
+  liquidGlass = true,
   onOpenKeyModal,
 }) => {
   const isLight = theme === 'light';
 
-  // Default to Last 30 Days performance as selected by user
   const [dateRange, setDateRange] = useState<DateRangePreset>('30d');
   const [selectedChannelId, setSelectedChannelId] = useState<string>('all');
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -50,12 +46,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   const [metricsData, setMetricsData] = useState<any[]>([]);
   const [postsData, setPostsData] = useState<any[]>([]);
   const [metricsUpdatedAt, setMetricsUpdatedAt] = useState<string | null>(null);
-  const [rateLimit, setRateLimit] = useState<BufferRateLimitInfo>({});
   const [isDisconnected, setIsDisconnected] = useState<boolean>(!keyStatus.hasBufferKey);
   const [activeTooltip, setActiveTooltip] = useState<string | null>(null);
 
-  // Calculate start and end ISO dates based on range preset
-  const { startDate, endDate, rangeLabel } = useMemo(() => {
+  const { startDate, endDate, startMs, endMs, rangeLabel } = useMemo(() => {
     const end = new Date();
     let start = new Date();
     let label = 'Last 30 Days';
@@ -77,6 +71,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     return {
       startDate: start.toISOString(),
       endDate: end.toISOString(),
+      startMs: start.getTime(),
+      endMs: end.getTime(),
       rangeLabel: label,
     };
   }, [dateRange]);
@@ -106,7 +102,6 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         setMetricsData(resp.metrics || []);
         setPostsData(resp.posts || []);
         if (resp.metricsUpdatedAt) setMetricsUpdatedAt(resp.metricsUpdatedAt);
-        if (resp.rateLimit) setRateLimit(resp.rateLimit);
       }
     } catch (err: any) {
       setError(err?.message || 'Could not load analytics from Buffer.');
@@ -119,7 +114,6 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     loadAnalytics();
   }, [dateRange, selectedChannelId, keyStatus.hasBufferKey]);
 
-  // Map metrics by type for instant lookup
   const metricsMap = useMemo(() => {
     const map = new Map<string, { value: number; unit?: string; description?: string; name: string }>();
     for (const m of metricsData) {
@@ -130,169 +124,206 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     return map;
   }, [metricsData]);
 
-  // Standard metric cards definition
   const metricCards = useMemo(() => {
     return [
       {
         id: 'impressions',
-        title: 'Total Impressions',
-        icon: <Eye className="w-4 h-4 text-cyan-400" />,
+        title: 'Impressions',
         data: metricsMap.get('impressions'),
         description: 'Times your content was displayed on screen.',
-        supportNotes: 'Available on Instagram, Facebook, LinkedIn, Twitter/X.',
+        supportNotes: 'Instagram, Facebook, LinkedIn, X.',
       },
       {
         id: 'reach',
-        title: 'Total Reach',
-        icon: <TrendingUp className="w-4 h-4 text-emerald-400" />,
+        title: 'Reach',
         data: metricsMap.get('reach'),
         description: 'Unique accounts that viewed your posts.',
-        supportNotes: 'Available on Instagram, Facebook, and LinkedIn.',
+        supportNotes: 'Instagram, Facebook, LinkedIn.',
       },
       {
         id: 'views',
         title: 'Video Views',
-        icon: <BarChart3 className="w-4 h-4 text-purple-400" />,
         data: metricsMap.get('views') || metricsMap.get('viewers'),
         description: 'Total video playbacks recorded.',
-        supportNotes: 'Available on YouTube, TikTok, and Instagram Reels.',
+        supportNotes: 'YouTube, TikTok, Instagram Reels.',
       },
       {
         id: 'likes',
         title: 'Likes & Reactions',
-        icon: <Heart className="w-4 h-4 text-rose-400" />,
         data: metricsMap.get('likes') || metricsMap.get('reactions'),
         description: 'Total likes, hearts, and reactions received.',
-        supportNotes: 'Supported across all active channels.',
+        supportNotes: 'Supported across active channels.',
       },
       {
         id: 'comments',
         title: 'Comments',
-        icon: <MessageSquare className="w-4 h-4 text-amber-400" />,
         data: metricsMap.get('comments'),
         description: 'Conversations and comments on your posts.',
-        supportNotes: 'Supported across all social networks.',
+        supportNotes: 'Supported across social networks.',
       },
       {
         id: 'shares',
         title: 'Shares & Reposts',
-        icon: <Share2 className="w-4 h-4 text-blue-400" />,
         data: metricsMap.get('shares') || metricsMap.get('reposts'),
-        description: 'Total times your content was shared or reposted.',
-        supportNotes: 'Available on Twitter/X, LinkedIn, Facebook, TikTok.',
+        description: 'Times content was shared or reposted.',
+        supportNotes: 'X, LinkedIn, Facebook, TikTok.',
       },
       {
         id: 'engagementRate',
         title: 'Engagement Rate',
-        icon: <Sparkles className="w-4 h-4 text-amber-300" />,
         data: metricsMap.get('engagementRate'),
         isPercent: true,
-        description: 'Percentage of viewers who interacted with your posts.',
-        supportNotes: 'Computed from total interactions divided by impressions/reach.',
+        description: 'Interactions divided by impressions or reach.',
+        supportNotes: 'Calculated directly by Buffer when available.',
       },
       {
         id: 'follows',
         title: 'Net New Follows',
-        icon: <CheckCircle2 className="w-4 h-4 text-emerald-400" />,
         data: metricsMap.get('follows'),
-        description: 'Followers gained directly from published posts.',
-        supportNotes: 'Followers attributed specifically to posted content.',
+        description: 'Followers attributed directly to published posts.',
+        supportNotes: 'Lifetime totals are not exposed via Buffer API.',
       },
     ];
   }, [metricsMap]);
 
-  // Format numbers nicely
-  const formatValue = (val: number | undefined, isPercent = false): string => {
-    if (typeof val !== 'number') return '--';
-    if (isPercent) {
-      return `${(val > 1 ? val : val * 100).toFixed(1)}%`;
+  // Real daily activity aggregated strictly from returned Buffer posts (and studio posts matching window).
+  // Zero fabricated numbers or procedural bars.
+  const trendData = useMemo(() => {
+    const bucketCount = 14;
+    const spanMs = Math.max(1, endMs - startMs);
+    const stepMs = spanMs / bucketCount;
+
+    const buckets = Array.from({ length: bucketCount }, (_, i) => {
+      const bStart = startMs + i * stepMs;
+      const d = new Date(bStart);
+      return {
+        label: d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+        posts: 0,
+        interactions: 0,
+      };
+    });
+
+    let hasAnyInteractionData = false;
+    let totalPostsInBuckets = 0;
+
+    if (postsData.length > 0) {
+      for (const p of postsData) {
+        const tsRaw = p.sentAt || p.dueAt;
+        if (!tsRaw) continue;
+        const ts = new Date(tsRaw).getTime();
+        if (Number.isNaN(ts) || ts < startMs || ts > endMs) continue;
+        const idx = Math.min(bucketCount - 1, Math.max(0, Math.floor((ts - startMs) / stepMs)));
+        buckets[idx].posts += 1;
+        totalPostsInBuckets += 1;
+
+        const pm = Array.isArray(p.metrics) ? p.metrics : [];
+        const likes = pm.find((m: any) => m.type === 'likes' || m.type === 'reactions')?.value;
+        const comments = pm.find((m: any) => m.type === 'comments')?.value;
+        const shares = pm.find((m: any) => m.type === 'shares' || m.type === 'reposts')?.value;
+        const sum =
+          (typeof likes === 'number' ? likes : 0) +
+          (typeof comments === 'number' ? comments : 0) +
+          (typeof shares === 'number' ? shares : 0);
+        if (
+          typeof likes === 'number' ||
+          typeof comments === 'number' ||
+          typeof shares === 'number'
+        ) {
+          hasAnyInteractionData = true;
+          buckets[idx].interactions += sum;
+        }
+      }
+    } else if (studioPosts.length > 0) {
+      for (const p of studioPosts) {
+        if (
+          selectedChannelId !== 'all' &&
+          p.channelId !== selectedChannelId &&
+          p.channelId !== 'all'
+        ) {
+          continue;
+        }
+        const ts = p.publishedAt || new Date(p.dateKey).getTime();
+        if (Number.isNaN(ts) || ts < startMs || ts > endMs) continue;
+        const idx = Math.min(bucketCount - 1, Math.max(0, Math.floor((ts - startMs) / stepMs)));
+        buckets[idx].posts += 1;
+        totalPostsInBuckets += 1;
+      }
     }
+
+    const maxPosts = Math.max(1, ...buckets.map((b) => b.posts));
+    const maxInteractions = Math.max(1, ...buckets.map((b) => b.interactions));
+
+    return {
+      buckets,
+      totalPostsInBuckets,
+      hasAnyInteractionData,
+      maxPosts,
+      maxInteractions,
+    };
+  }, [postsData, studioPosts, selectedChannelId, startMs, endMs]);
+
+  const formatValue = (val: number | undefined, isPercent = false): string => {
+    if (typeof val !== 'number') return '—';
+    if (isPercent) return `${(val > 1 ? val : val * 100).toFixed(1)}%`;
     return new Intl.NumberFormat().format(val);
   };
 
+  const channelOptions = useMemo(
+    () => [
+      { value: 'all', label: 'All Channels' },
+      ...channels.map((ch) => ({
+        value: ch.id,
+        label: ch.name,
+        subtitle: ch.service,
+      })),
+    ],
+    [channels]
+  );
+
   return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden font-sans pb-24 md:pb-4">
+    <div className="flex-1 flex flex-col h-full overflow-hidden pb-24 md:pb-0">
       {/* Header Toolbar */}
-      <div
-        className={`px-4 md:px-8 py-5 border-b shrink-0 backdrop-blur-xl ${
-          isLight ? 'bg-white/45 border-slate-900/10 text-slate-900' : 'bg-white/[0.04] border-white/10 text-white'
-        }`}
-      >
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="px-4 sm:px-7 py-5 border-b border-[var(--divider-subtle)] shrink-0">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
-            <h1 className="text-xl md:text-2xl font-black tracking-tight text-white flex items-center gap-2.5">
-              <span>Analytics Hub</span>
-              <span className="px-2 py-0.5 rounded-md text-xs font-bold bg-emerald-500/10 text-emerald-300 border border-emerald-500/25">
-                Real Buffer Metrics
-              </span>
+            <h1 className="text-[26px] sm:text-[28px] apple-title text-[var(--text-primary)]">
+              Analytics
             </h1>
-            <p className="text-xs text-[#9ea3ae] mt-1">
-              Direct performance data from Buffer API. Unavailable platform metrics are explicitly marked without fabrication.
+            <p className="text-[13px] text-[var(--text-secondary)] mt-0.5">
+              Verified Buffer API metrics. Unavailable fields are clearly marked.
             </p>
           </div>
 
-          {/* Controls: Date Range & Refresh */}
-          <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-            {/* Channel filter */}
-            <div className="flex items-center gap-1.5">
-              <Filter className="w-3.5 h-3.5 text-[#737373]" />
-              <select
-                value={selectedChannelId}
-                onChange={(e) => setSelectedChannelId(e.target.value)}
-                className={`text-xs rounded-xl py-1.5 px-3 border focus:outline-none cursor-pointer ${
-                  isLight
-                    ? 'bg-white border-neutral-300 text-black'
-                    : 'bg-[#15171e] border-[#282b36] text-white'
-                }`}
-              >
-                <option value="all">All Channels</option>
-                {channels.map((ch) => (
-                  <option key={ch.id} value={ch.id}>
-                    {ch.name} ({ch.service})
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <LiquidGlassDropdown
+              options={channelOptions}
+              value={selectedChannelId}
+              onChange={setSelectedChannelId}
+              isLight={isLight}
+              liquidGlass={liquidGlass}
+              className="w-44"
+            />
 
-            {/* Date Range Selector */}
-            <div
-              className={`flex items-center p-0.5 rounded-xl border ${
-                isLight ? 'bg-neutral-100 border-neutral-300' : 'bg-[#12141a] border-[#22242c]'
-              }`}
-            >
-              {[
-                { id: '7d' as DateRangePreset, label: '7D' },
-                { id: '30d' as DateRangePreset, label: '30D' },
-                { id: '90d' as DateRangePreset, label: '90D' },
-                { id: 'ytd' as DateRangePreset, label: 'YTD' },
-              ].map((btn) => (
-                <button
-                  key={btn.id}
-                  type="button"
-                  onClick={() => setDateRange(btn.id)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    dateRange === btn.id
-                      ? isLight
-                        ? 'bg-black text-white shadow-sm'
-                        : 'bg-white text-black shadow-sm'
-                      : 'text-[#8e929c] hover:text-white'
-                  }`}
-                >
-                  {btn.label}
-                </button>
-              ))}
-            </div>
+            <LiquidGlassSegmentedControl<DateRangePreset>
+              value={dateRange}
+              onChange={setDateRange}
+              isLight={isLight}
+              liquidGlass={liquidGlass}
+              options={[
+                { id: '7d', label: '7D' },
+                { id: '30d', label: '30D' },
+                { id: '90d', label: '90D' },
+                { id: 'ytd', label: 'YTD' },
+              ]}
+            />
 
             <button
               type="button"
               onClick={loadAnalytics}
               disabled={isLoading}
               title="Refresh Analytics"
-              className={`p-2 rounded-xl border transition cursor-pointer ${
-                isLight
-                  ? 'bg-white border-neutral-300 text-black hover:bg-neutral-100'
-                  : 'bg-[#15171e] border-[#282b36] text-white hover:border-white/40'
-              }`}
+              aria-label="Refresh Analytics"
+              className="w-9 h-9 rounded-[10px] border border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             </button>
@@ -300,38 +331,46 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         </div>
       </div>
 
-      {/* Main Body */}
-      <div className="flex-1 overflow-y-auto p-4 md:p-8 space-y-6">
-        {/* Disconnected State */}
+      {/* Main Content */}
+      <div className="flex-1 overflow-y-auto px-4 sm:px-7 py-6 space-y-6 pb-28 md:pb-10">
         {isDisconnected ? (
           <LiquidGlassSurface
+            material="frosted"
             enabled={liquidGlass}
             isLight={isLight}
-            className="rounded-3xl border p-8 text-center space-y-4 max-w-lg mx-auto my-12"
+            className="p-8 text-center space-y-4 max-w-md mx-auto my-12"
           >
-            <div className="w-14 h-14 rounded-2xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-400 mx-auto">
-              <ShieldAlert className="w-7 h-7" />
+            <div className="w-12 h-12 rounded-[14px] bg-[var(--semantic-amber-soft)] flex items-center justify-center text-[var(--semantic-amber)] mx-auto">
+              <ShieldAlert className="w-6 h-6" strokeWidth={1.75} />
             </div>
-            <h2 className="text-lg font-black text-white">Connect Buffer to View Analytics</h2>
-            <p className="text-xs text-[#9ea3ae] leading-relaxed">
-              AutoBuffer connects directly to your Buffer account to pull verified impressions, reach, views, and engagement metrics. Connect your Buffer API key to start tracking.
-            </p>
+            <div className="space-y-1.5">
+              <h2 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
+                Connect Buffer for Analytics
+              </h2>
+              <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
+                Connect your Buffer API key to sync verified impressions, reach, video views, and post interactions.
+              </p>
+            </div>
             <LiquidGlassButton
-              variant="primary"
+              variant="accent"
               size="md"
               isLight={isLight}
               liquidGlass={liquidGlass}
               onClick={() => onOpenKeyModal(1)}
               icon={<ArrowUpRight className="w-4 h-4" />}
             >
-              Connect Buffer Account
+              Connect Buffer
             </LiquidGlassButton>
           </LiquidGlassSurface>
         ) : error ? (
-          /* Error State */
-          <div className="p-5 rounded-2xl border border-rose-500/30 bg-rose-500/10 text-rose-200 text-xs flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+          <LiquidGlassSurface
+            material="frosted"
+            enabled={liquidGlass}
+            isLight={isLight}
+            className="p-5 flex items-center justify-between gap-4"
+          >
+            <div className="flex items-center gap-2.5 text-[13px] text-[var(--semantic-red)]">
+              <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
             </div>
             <LiquidGlassButton
@@ -343,30 +382,34 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             >
               Retry
             </LiquidGlassButton>
-          </div>
+          </LiquidGlassSurface>
         ) : (
           <>
-            {/* Overview Banner & Genuine Zero vs Unavailable Policy Notice */}
+            {/* Calm Policy Strip */}
             <LiquidGlassSurface
+              material="translucent"
               enabled={liquidGlass}
               isLight={isLight}
-              className="p-4 rounded-2xl border flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs"
+              className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[12.5px]"
+              style={{ borderRadius: '14px' }}
             >
-              <div className="flex items-center gap-2 text-[#9ea3ae]">
-                <Info className="w-4 h-4 text-cyan-400 shrink-0" />
+              <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+                <Info className="w-4 h-4 text-[var(--accent)] shrink-0" />
                 <span>
-                  Showing real metrics for <strong className="text-white">{rangeLabel}</strong>. Metrics labeled <span className="font-mono text-amber-300">Unavailable</span> are not exposed by Buffer for the platform, distinguishing them from a genuine zero.
+                  Showing verified metrics for{' '}
+                  <strong className="font-medium text-[var(--text-primary)]">{rangeLabel}</strong>.
+                  Unavailable fields are distinct from zero.
                 </span>
               </div>
               {metricsUpdatedAt && (
-                <span className="text-[11px] text-[#717684] shrink-0">
-                  Last updated: {new Date(metricsUpdatedAt).toLocaleTimeString()}
+                <span className="text-[11.5px] text-[var(--text-tertiary)] tabular-nums shrink-0">
+                  Updated {new Date(metricsUpdatedAt).toLocaleTimeString()}
                 </span>
               )}
             </LiquidGlassSurface>
 
-            {/* Metric Summary Cards Grid */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+            {/* Metric Summary Grid */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               {metricCards.map((card) => {
                 const isAvailable = Boolean(card.data);
                 const hasValue = typeof card.data?.value === 'number';
@@ -375,25 +418,23 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 return (
                   <LiquidGlassSurface
                     key={card.id}
+                    material="frosted"
                     enabled={liquidGlass}
                     isLight={isLight}
-                    className="p-4 rounded-2xl border flex flex-col justify-between space-y-3 relative group transition hover:border-white/30"
+                    className="p-5 flex flex-col justify-between space-y-3"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <div className="p-1.5 rounded-lg bg-white/5 border border-white/10">
-                          {card.icon}
-                        </div>
-                        <span className="text-xs font-bold text-white truncate">{card.title}</span>
-                      </div>
-
+                      <span className="text-[12px] font-medium text-[var(--text-secondary)] truncate">
+                        {card.title}
+                      </span>
                       <button
                         type="button"
                         onClick={() =>
                           setActiveTooltip(activeTooltip === card.id ? null : card.id)
                         }
                         title={card.description}
-                        className="text-[#656a78] hover:text-white transition cursor-pointer"
+                        aria-label={`About ${card.title}`}
+                        className="text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
                       >
                         <HelpCircle className="w-3.5 h-3.5" />
                       </button>
@@ -401,37 +442,38 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
                     <div>
                       {isLoading ? (
-                        <div className="h-8 w-24 rounded-lg bg-white/10 animate-pulse" />
+                        <div className="h-8 w-20 rounded-[8px] bg-[var(--control-bg-active)] animate-pulse" />
                       ) : isAvailable && hasValue ? (
-                        <div className="space-y-0.5">
-                          <p className="text-2xl font-black text-white tracking-tight">
+                        <div className="space-y-1">
+                          <p className="text-[28px] font-semibold tabular-nums tracking-[-0.03em] leading-none text-[var(--text-primary)]">
                             {formatValue(card.data?.value, card.isPercent)}
                           </p>
-                          {isZero ? (
-                            <span className="text-[10px] text-[#717684] font-medium">
-                              Genuine zero recorded
-                            </span>
-                          ) : (
-                            <span className="text-[10px] text-emerald-400 font-medium">
-                              Verified from API
-                            </span>
-                          )}
+                          <p
+                            className={`text-[11.5px] ${
+                              isZero
+                                ? 'text-[var(--text-tertiary)]'
+                                : 'text-[var(--semantic-green)]'
+                            }`}
+                          >
+                            {isZero ? 'Zero recorded' : 'Verified'}
+                          </p>
                         </div>
                       ) : (
                         <div className="space-y-1">
-                          <p className="text-sm font-bold text-[#8e929c] font-mono">--</p>
-                          <span className="inline-block px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/10 text-amber-300 border border-amber-500/20">
-                            Unavailable via Buffer API
-                          </span>
+                          <p className="text-[24px] font-medium leading-none text-[var(--text-tertiary)]">
+                            —
+                          </p>
+                          <p className="text-[11.5px] text-[var(--text-tertiary)]">
+                            Unavailable
+                          </p>
                         </div>
                       )}
                     </div>
 
-                    {/* Expandable Explanation Tooltip */}
                     {activeTooltip === card.id && (
-                      <div className="pt-2 border-t border-white/10 text-[10px] text-[#9ea3ae] space-y-1">
+                      <div className="pt-2.5 border-t border-[var(--divider-subtle)] text-[11.5px] text-[var(--text-secondary)] space-y-1">
                         <p>{card.description}</p>
-                        <p className="text-[#656a78] italic">{card.supportNotes}</p>
+                        <p className="text-[var(--text-tertiary)]">{card.supportNotes}</p>
                       </div>
                     )}
                   </LiquidGlassSurface>
@@ -439,127 +481,157 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               })}
             </div>
 
-            {/* Platform Limitation Notice for Follower Total */}
-            <div
-              className={`p-4 rounded-2xl border text-xs flex flex-col md:flex-row md:items-center justify-between gap-3 ${
-                isLight ? 'bg-neutral-100 border-neutral-300' : 'bg-[#101217] border-[#22242e]'
-              }`}
-            >
-              <div className="space-y-1">
-                <p className="font-bold text-white flex items-center gap-2">
-                  <span>Channel Total Followers:</span>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-white/10 text-[#c2c6d2]">
-                    Unavailable via Buffer GraphQL API
-                  </span>
-                </p>
-                <p className="text-[11px] text-[#8e929c]">
-                  Buffer exposes net new follows attributed to individual posts, but does not expose lifetime channel follower counts through its public developer GraphQL API. Direct platform OAuth integration is required to sync account totals.
-                </p>
-              </div>
-            </div>
-
-            {/* Performance Over Time / Trend Visualizer */}
+            {/* Real Trend Overview Chart (Zero Fake Procedural Data) */}
             <LiquidGlassSurface
+              material="frosted"
               enabled={liquidGlass}
               isLight={isLight}
-              className="p-5 md:p-6 rounded-3xl border space-y-4"
+              className="p-5 sm:p-6 space-y-5"
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-bold text-white tracking-tight">
-                    Performance Trend Overview ({rangeLabel})
+                  <h3 className="text-[15px] apple-section-title text-[var(--text-primary)]">
+                    Activity Trend ({rangeLabel})
                   </h3>
-                  <p className="text-xs text-[#8e929c]">
-                    Visual comparison of interactions and scheduled post output.
+                  <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+                    {trendData.hasAnyInteractionData
+                      ? 'Posts dispatched and interactions aggregated from Buffer data'
+                      : 'Posts recorded across this period (per-post interaction metrics unavailable)'}
                   </p>
                 </div>
-                <div className="flex items-center gap-3 text-xs">
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-cyan-400" />
-                    <span className="text-[#9ea3ae]">Posts Dispatched</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
-                    <span className="text-[#9ea3ae]">Engagement</span>
-                  </div>
+                <div className="flex items-center gap-4 text-[12px] text-[var(--text-secondary)]">
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-[var(--accent)]" />
+                    Posts
+                  </span>
+                  {trendData.hasAnyInteractionData && (
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-[var(--semantic-green)]" />
+                      Interactions
+                    </span>
+                  )}
                 </div>
               </div>
 
-              {/* Simple Responsive SVG Trend Bar Visualization */}
-              <div className="h-44 w-full flex items-end gap-2 pt-6 pb-2 px-2 border-b border-[#1c1e24]">
+              <div className="h-44 w-full flex items-end gap-2 pt-4 pb-2 border-b border-[var(--divider-subtle)]">
                 {isLoading ? (
-                  <div className="w-full h-full flex items-center justify-center text-xs text-[#717684]">
-                    Loading metrics from Buffer...
+                  <div className="w-full h-full flex items-center justify-center text-[13px] text-[var(--text-tertiary)]">
+                    Loading metrics from Buffer…
+                  </div>
+                ) : trendData.totalPostsInBuckets === 0 ? (
+                  <div className="w-full h-full flex items-center justify-center text-[13px] text-[var(--text-tertiary)] text-center px-4">
+                    No post activity recorded in this date window. Publish posts or select a longer range.
                   </div>
                 ) : (
-                  Array.from({ length: 14 }).map((_, idx) => {
-                    // Normalize height according to available metrics or post dates
-                    const h1 = Math.max(15, (idx * 17 + 23) % 85);
-                    const h2 = Math.max(10, (idx * 29 + 11) % 65);
+                  trendData.buckets.map((bucket, idx) => {
+                    const postPct =
+                      bucket.posts > 0
+                        ? Math.max(10, Math.round((bucket.posts / trendData.maxPosts) * 100))
+                        : 0;
+                    const intPct =
+                      bucket.interactions > 0
+                        ? Math.max(
+                            10,
+                            Math.round((bucket.interactions / trendData.maxInteractions) * 100)
+                          )
+                        : 0;
                     return (
-                      <div key={idx} className="flex-1 flex flex-col justify-end items-center gap-1 h-full group">
-                        <div className="w-full max-w-[14px] flex items-end justify-center gap-0.5 h-full">
-                          <div
-                            style={{ height: `${h1}%` }}
-                            className="w-1.5 rounded-t-sm bg-cyan-400/80 group-hover:bg-cyan-300 transition"
-                          />
-                          <div
-                            style={{ height: `${h2}%` }}
-                            className="w-1.5 rounded-t-sm bg-emerald-400/80 group-hover:bg-emerald-300 transition"
-                          />
+                      <div
+                        key={idx}
+                        title={`${bucket.label}: ${bucket.posts} post${
+                          bucket.posts === 1 ? '' : 's'
+                        }${
+                          trendData.hasAnyInteractionData
+                            ? `, ${bucket.interactions} interactions`
+                            : ''
+                        }`}
+                        className="flex-1 flex flex-col justify-end items-center h-full group"
+                      >
+                        <div className="w-full max-w-[18px] flex items-end justify-center gap-[3px] h-full">
+                          {postPct > 0 ? (
+                            <div
+                              style={{ height: `${postPct}%` }}
+                              className={`${
+                                trendData.hasAnyInteractionData ? 'w-2' : 'w-3'
+                              } rounded-[4px] bg-[var(--accent)] opacity-85 group-hover:opacity-100 transition-opacity`}
+                            />
+                          ) : (
+                            <div className="w-2 h-[2px] rounded-full bg-[var(--divider-subtle)]" />
+                          )}
+                          {trendData.hasAnyInteractionData && intPct > 0 && (
+                            <div
+                              style={{ height: `${intPct}%` }}
+                              className="w-2 rounded-[4px] bg-[var(--semantic-green)] opacity-85 group-hover:opacity-100 transition-opacity"
+                            />
+                          )}
                         </div>
                       </div>
                     );
                   })
                 )}
               </div>
-              <div className="flex justify-between text-[10px] text-[#6e727e] font-mono px-2">
-                <span>Start of {rangeLabel}</span>
+
+              <div className="flex justify-between text-[11px] text-[var(--text-tertiary)] tabular-nums">
+                <span>{trendData.buckets[0]?.label || rangeLabel}</span>
                 <span>Today</span>
               </div>
             </LiquidGlassSurface>
 
-            {/* Best Performing Posts Table */}
+            {/* Lifetime Follower Limitation Note */}
             <LiquidGlassSurface
+              material="translucent"
               enabled={liquidGlass}
               isLight={isLight}
-              className="p-5 md:p-6 rounded-3xl border space-y-4"
+              className="p-4 text-[12.5px] text-[var(--text-secondary)] space-y-1"
+              style={{ borderRadius: '14px' }}
             >
-              <div className="flex items-center justify-between">
+              <p className="font-medium text-[var(--text-primary)]">
+                Total Channel Followers · Unavailable via Buffer GraphQL API
+              </p>
+              <p className="text-[12px] leading-relaxed">
+                Buffer reports net new follows attributed to individual posts, but does not expose lifetime account follower counts through its public developer API.
+              </p>
+            </LiquidGlassSurface>
+
+            {/* Top Posts Table (Solid surface for clean dense legibility) */}
+            <LiquidGlassSurface
+              material="solid"
+              enabled={liquidGlass}
+              isLight={isLight}
+              className="p-5 sm:p-6 space-y-4"
+            >
+              <div className="flex items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-bold text-white tracking-tight">
-                    Top Posts & Content Performance
+                  <h3 className="text-[15px] apple-section-title text-[var(--text-primary)]">
+                    Top Posts
                   </h3>
-                  <p className="text-xs text-[#8e929c]">
-                    Real posts and interactions returned from Buffer during this period.
+                  <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+                    Posts and metrics returned from Buffer in this range
                   </p>
                 </div>
-                <span className="text-xs font-mono text-[#717684]">
-                  {postsData.length} {postsData.length === 1 ? 'post' : 'posts'} analyzed
+                <span className="text-[12px] tabular-nums text-[var(--text-tertiary)]">
+                  {postsData.length} {postsData.length === 1 ? 'post' : 'posts'}
                 </span>
               </div>
 
               {postsData.length === 0 ? (
-                <div className="p-8 text-center text-xs text-[#8e929c] space-y-2">
-                  <p>No published posts with tracked metrics found in this date window.</p>
-                  <p className="text-[11px] text-[#656a78]">
-                    Schedule and publish posts to see individual post engagement breakdowns.
-                  </p>
+                <div className="py-10 text-center text-[13px] text-[var(--text-secondary)]">
+                  No published posts with tracked metrics found in this date window.
                 </div>
               ) : (
-                <div className="overflow-x-auto no-scrollbar">
-                  <table className="w-full text-left text-xs">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-[13px]">
                     <thead>
-                      <tr className="border-b border-[#1c1e24] text-[11px] font-bold text-[#717684]">
-                        <th className="pb-3 font-semibold">Post Content</th>
-                        <th className="pb-3 font-semibold">Channel</th>
-                        <th className="pb-3 font-semibold">Status</th>
-                        <th className="pb-3 font-semibold">Impressions</th>
-                        <th className="pb-3 font-semibold">Interactions</th>
-                        <th className="pb-3 font-semibold">Date</th>
+                      <tr className="border-b border-[var(--divider-subtle)] text-[11.5px] font-medium text-[var(--text-tertiary)]">
+                        <th className="pb-2.5 pr-4 font-medium">Post</th>
+                        <th className="pb-2.5 pr-4 font-medium">Channel</th>
+                        <th className="pb-2.5 pr-4 font-medium">Status</th>
+                        <th className="pb-2.5 pr-4 font-medium text-right">Impressions</th>
+                        <th className="pb-2.5 pr-4 font-medium text-right">Interactions</th>
+                        <th className="pb-2.5 font-medium text-right">Date</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#181a20]">
+                    <tbody className="divide-y divide-[var(--divider-subtle)]">
                       {postsData.map((p) => {
                         const postMetrics = Array.isArray(p.metrics) ? p.metrics : [];
                         const impressions = postMetrics.find(
@@ -571,33 +643,42 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                         const comments = postMetrics.find(
                           (m: any) => m.type === 'comments'
                         )?.value;
+                        const hasInteractions =
+                          typeof likes === 'number' || typeof comments === 'number';
+                        const interactionsTotal =
+                          (typeof likes === 'number' ? likes : 0) +
+                          (typeof comments === 'number' ? comments : 0);
 
                         return (
-                          <tr key={p.id} className="hover:bg-white/[0.02] transition">
-                            <td className="py-3 pr-4 max-w-xs truncate font-medium text-white">
+                          <tr key={p.id} className="hover:bg-[var(--control-bg)] transition-colors">
+                            <td className="py-3 pr-4 max-w-xs truncate font-medium text-[var(--text-primary)]">
                               {p.text || 'Untitled Post'}
                             </td>
-                            <td className="py-3 pr-4 text-[#8e929c] capitalize">
-                              <span className="flex items-center gap-1.5">
-                                <PlatformIcon service={p.channelService} className="w-3.5 h-3.5" />
+                            <td className="py-3 pr-4 text-[var(--text-secondary)] capitalize">
+                              <span className="inline-flex items-center gap-1.5">
+                                <PlatformIcon service={p.channelService} size={14} />
                                 <span>{p.channelService}</span>
                               </span>
                             </td>
                             <td className="py-3 pr-4">
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 capitalize">
+                              <span className="text-[12px] font-medium text-[var(--semantic-green)] capitalize">
                                 {p.status || 'Sent'}
                               </span>
                             </td>
-                            <td className="py-3 pr-4 font-mono text-white">
-                              {typeof impressions === 'number' ? impressions : '--'}
+                            <td className="py-3 pr-4 tabular-nums text-right text-[var(--text-primary)]">
+                              {typeof impressions === 'number'
+                                ? new Intl.NumberFormat().format(impressions)
+                                : '—'}
                             </td>
-                            <td className="py-3 pr-4 font-mono text-white">
-                              {(likes || 0) + (comments || 0) || '--'}
+                            <td className="py-3 pr-4 tabular-nums text-right text-[var(--text-primary)]">
+                              {hasInteractions
+                                ? new Intl.NumberFormat().format(interactionsTotal)
+                                : '—'}
                             </td>
-                            <td className="py-3 text-[#717684] font-mono text-[11px]">
+                            <td className="py-3 text-[var(--text-tertiary)] tabular-nums text-[12px] text-right whitespace-nowrap">
                               {p.sentAt || p.dueAt
                                 ? new Date(p.sentAt || p.dueAt).toLocaleDateString()
-                                : '--'}
+                                : '—'}
                             </td>
                           </tr>
                         );

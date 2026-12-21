@@ -9,16 +9,35 @@ function githubPagesSpaFallbackPlugin() {
     name: 'github-pages-spa-fallback',
     closeBundle() {
       const distDir = path.resolve(__dirname, 'dist');
-      const indexHtml = path.join(distDir, 'index.html');
       const notFoundHtml = path.join(distDir, '404.html');
       const noJekyll = path.join(distDir, '.nojekyll');
 
-      if (fs.existsSync(indexHtml)) {
-        fs.copyFileSync(indexHtml, notFoundHtml);
-      }
-      if (fs.existsSync(distDir)) {
-        fs.writeFileSync(noJekyll, '');
-      }
+      if (!fs.existsSync(distDir)) return;
+
+      const redirectHtml = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>AutoBuffer Studio</title>
+    <script>
+      (function () {
+        var loc = window.location;
+        var host = loc.hostname || '';
+        var parts = loc.pathname.split('/').filter(Boolean);
+        var isGhPages = host.endsWith('.github.io');
+        var base = isGhPages && parts.length > 0 ? '/' + parts[0] : '';
+        var subPath = isGhPages ? '/' + parts.slice(1).join('/') : loc.pathname;
+        var target = (subPath || '/') + loc.search + loc.hash;
+        var redirectUrl = loc.protocol + '//' + loc.host + base + '/?__p=' + encodeURIComponent(target);
+        loc.replace(redirectUrl);
+      })();
+    </script>
+  </head>
+  <body></body>
+</html>
+`;
+      fs.writeFileSync(notFoundHtml, redirectHtml, 'utf8');
+      fs.writeFileSync(noJekyll, '', 'utf8');
     },
   };
 }

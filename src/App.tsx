@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Menu, Upload, AlertCircle, X, Shield, Sparkles } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import { CalendarGrid, ScheduledPostItem } from './components/CalendarGrid';
@@ -13,11 +13,16 @@ import { InstallPwaModal } from './components/InstallPwaModal';
 import { MobileBottomNav, StudioTab } from './components/MobileBottomNav';
 import { LiquidGlassButton } from './components/LiquidGlassButton';
 import { LiquidGlassSurface } from './components/LiquidGlassSurface';
+import { LiquidGlassNavbar } from './components/LiquidGlassChrome';
+import { PlatformIcon } from './components/PlatformIcon';
 import { HomeDashboardView } from './components/HomeDashboardView';
 import { ContentLibraryView } from './components/ContentLibraryView';
 import { AnalyticsView } from './components/AnalyticsView';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { AdminDashboard } from './features/admin/AdminDashboard';
+import { PublicWebsite } from './features/website/PublicWebsite';
+import { InviteAcceptPage } from './features/organizations/InviteAcceptPage';
+import { OrganizationSettingsModal } from './features/organizations/OrganizationSettingsModal';
 import { AppearanceProvider, useAppearance } from './context/AppearanceContext';
 import { DEFAULT_APPEARANCE_SETTINGS, toStudioTheme } from './styles/appearanceTheme';
 import {
@@ -28,14 +33,25 @@ import {
   BufferPlanTier,
   BufferRateLimitInfo,
   KeyStatus,
+  OrganizationSummary,
 } from './types';
 import { findNextBufferSpot, getLocalDateKey } from './utils/bufferSchedule';
 import {
+  AppRoute,
+  DashboardTab,
+  navigateToPath,
+  parseRoute,
+  restorePendingSpaPath,
+  routeToPath,
+} from './utils/router';
+import {
+  acceptInvitation,
   clearIntegrationKey,
   createCloudPost,
   deleteBufferPostRemote,
   deleteCloudPost,
   fetchCurrentSession,
+  fetchOrganizations,
   importBufferMonthlyHistory,
   loadBufferBootstrap as fetchBufferBootstrap,
   logoutSession,
@@ -54,20 +70,44 @@ const DEFAULT_SETTINGS: AppSettings = {
   liquidGlass: true,
 };
 
-function isAdminRoutePath(): boolean {
-  if (typeof window === 'undefined') return false;
-  const p = window.location.pathname.replace(/\/+$/, '');
-  return p.endsWith('/admin') || window.location.hash === '#/admin';
+function studioTabToDashboardTab(tab: StudioTab): DashboardTab {
+  switch (tab) {
+    case 'home':
+      return 'home';
+    case 'library':
+      return 'library';
+    case 'ai-studio':
+      return 'ai';
+    case 'calendar':
+      return 'calendar';
+    case 'analytics':
+      return 'analytics';
+    case 'social':
+      return 'channels';
+    case 'settings':
+      return 'settings';
+    case 'create-post':
+      return 'studio';
+    default:
+      return 'home';
+  }
 }
 
-function getBasePathPrefix(): string {
-  if (typeof window === 'undefined') return '/';
-  let p = window.location.pathname;
-  if (p.endsWith('/admin/')) p = p.slice(0, -'/admin/'.length) + '/';
-  else if (p.endsWith('/admin')) p = p.slice(0, -'/admin'.length) || '/';
-  else if (p.endsWith('/index.html')) p = p.slice(0, -'index.html'.length);
-  if (!p.endsWith('/')) p += '/';
-  return p;
+function dashboardTabToStudioTab(tab: DashboardTab): StudioTab {
+  switch (tab) {
+    case 'library':
+      return 'library';
+    case 'ai':
+      return 'ai-studio';
+    case 'calendar':
+      return 'calendar';
+    case 'analytics':
+      return 'analytics';
+    case 'channels':
+      return 'social';
+    default:
+      return 'home';
+  }
 }
 
 function readResetTokenFromUrl(): string | null {
@@ -98,21 +138,34 @@ interface AppWorkspaceProps {
 }
 
 function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspaceProps) {
-  const prefersReducedMotion = useReducedMotion();
-  const { appearance, isLight, setSavedAppearance } = useAppearance();
+  const { appearance, isLight, effectiveReduceMotion, setSavedAppearance } = useAppearance();
   const glassEnabled = appearance.enableLiquidGlass;
   const studioTheme = toStudioTheme(appearance.appearanceMode);
 
-  // Authentication & Routing State
+  // Authentication & SPA Routing State
   const [authLoaded, setAuthLoaded] = useState(false);
   const [backendReachable, setBackendReachable] = useState(true);
   const [needsAdminBootstrap, setNeedsAdminBootstrap] = useState(false);
   const [initialResetToken, setInitialResetToken] = useState<string | null>(() =>
     readResetTokenFromUrl()
   );
-  const [currentView, setCurrentView] = useState<'studio' | 'admin'>(() =>
-    isAdminRoutePath() ? 'admin' : 'studio'
-  );
+  const [route, setRoute] = useState<AppRoute>(() => {
+    const restored = restorePendingSpaPath();
+    return parseRoute(restored || window.location.pathname);
+  });
+  const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(() => {
+    const initial = parseRoute(window.location.pathname);
+    return initial.kind === 'invite' ? initial.code : null;
+  });
+
+  // Organization State
+  const [organizations, setOrganizations] = useState<OrganizationSummary[]>([]);
+  const [activeOrgId, setActiveOrgId] = useState<string | null>(null);
+  const [isOrgModalOpen, setIsOrgModalOpen] = useState(false);
+
+  // Derived view & active tab from SPA route
+  const currentView: 'studio' | 'admin' =
+    route.kind === 'dashboard' && route.tab === 'admin' ? 'admin' : 'studio';
 
   // Welcome Animation State (shown on every authenticated app open / refresh / sign-in)
   const [welcomeState, setWelcomeState] = useState<{
@@ -139,9 +192,12 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
   const [isSyncingHistory, setIsSyncingHistory] = useState(false);
   const [appBanner, setAppBanner] = useState<string | null>(null);
 
-  // Selected Channel Filter & Unified 8-View Navigation Tab
+  // Selected Channel Filter & Unified Navigation Tab
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>('all');
-  const [activeTab, setActiveTab] = useState<StudioTab>('home');
+  const [activeTab, setActiveTab] = useState<StudioTab>(() => {
+    const initial = parseRoute(window.location.pathname);
+    return initial.kind === 'dashboard' ? dashboardTabToStudioTab(initial.tab) : 'home';
+  });
 
   // Modals & Drawers
   const [isKeyModalOpen, setIsKeyModalOpen] = useState(false);
@@ -165,25 +221,34 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
     scrubLegacyBrowserSecrets();
   }, []);
 
-  // Listen for browser back/forward navigation between Studio and /admin
+  // Listen for SPA navigation & browser back/forward
   useEffect(() => {
     const handlePop = () => {
-      setCurrentView(isAdminRoutePath() ? 'admin' : 'studio');
+      const next = parseRoute(window.location.pathname);
+      setRoute(next);
+      if (next.kind === 'dashboard') {
+        if (next.tab === 'settings') {
+          setIsSettingsOpen(true);
+        } else if (next.tab === 'studio') {
+          setIsUploadWizardOpen(true);
+        } else if (next.tab !== 'admin') {
+          setActiveTab(dashboardTabToStudioTab(next.tab));
+        }
+      }
+      if (next.kind === 'public') {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
     };
     window.addEventListener('popstate', handlePop);
     return () => window.removeEventListener('popstate', handlePop);
   }, []);
 
   const navigateToAdmin = useCallback(() => {
-    const base = getBasePathPrefix();
-    window.history.pushState(null, '', `${base}admin`);
-    setCurrentView('admin');
+    navigateToPath('/dashboard/admin');
   }, []);
 
   const navigateToStudio = useCallback(() => {
-    const base = getBasePathPrefix();
-    window.history.pushState(null, '', base);
-    setCurrentView('studio');
+    navigateToPath('/dashboard');
   }, []);
 
   const loadBufferBootstrap = useCallback(async (forceRefresh = false) => {
@@ -245,6 +310,8 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
       setScheduledPosts(
         Array.isArray(snapshot.scheduledPosts) ? snapshot.scheduledPosts : []
       );
+      setOrganizations(Array.isArray(snapshot.organizations) ? snapshot.organizations : []);
+      setActiveOrgId(snapshot.activeOrgId ?? snapshot.user.activeOrgId ?? null);
       setSelectedChannelId('all');
       setAppBanner(null);
 
@@ -266,8 +333,35 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
       if (nextKeyStatus.hasBufferKey) {
         loadBufferBootstrap(false);
       }
+
+      // Auto-accept pending invite code after authenticating
+      if (pendingInviteCode) {
+        const codeToJoin = pendingInviteCode;
+        setPendingInviteCode(null);
+        acceptInvitation(codeToJoin)
+          .then((res) => {
+            if (res.success) {
+              fetchOrganizations().then((orgRes) => {
+                if (orgRes.success && orgRes.organizations) {
+                  setOrganizations(orgRes.organizations);
+                  setActiveOrgId(orgRes.activeOrgId ?? res.organizationId ?? null);
+                }
+              });
+              setAppBanner(`Joined ${res.organizationName || 'organization'}.`);
+            }
+          })
+          .catch(() => {
+            // Invite error is non-blocking after sign-in
+          });
+      }
+
+      // Redirect away from /login or /register straight to /dashboard after sign-in
+      const activeRoute = parseRoute(window.location.pathname);
+      if (!needsOnboarding && (activeRoute.kind === 'login' || activeRoute.kind === 'register')) {
+        navigateToPath('/dashboard', true);
+      }
     },
-    [loadBufferBootstrap, setAuthUser, setCloudAppearance, setSavedAppearance]
+    [loadBufferBootstrap, pendingInviteCode, setAuthUser, setCloudAppearance, setSavedAppearance]
   );
 
   const bootSession = useCallback(async () => {
@@ -280,9 +374,23 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
     } else {
       setAuthUser(null);
       setCloudAppearance(undefined);
+      setOrganizations([]);
+      setActiveOrgId(null);
     }
     setAuthLoaded(true);
   }, [hydrateAuthenticatedSnapshot, setAuthUser, setCloudAppearance]);
+
+  const refreshOrganizations = useCallback(async () => {
+    const orgRes = await fetchOrganizations();
+    if (orgRes.success && orgRes.organizations) {
+      setOrganizations(orgRes.organizations);
+      setActiveOrgId(orgRes.activeOrgId ?? null);
+    }
+    const snap = await fetchCurrentSession();
+    if (snap.authenticated && snap.user) {
+      hydrateAuthenticatedSnapshot(snap, { triggerWelcome: false });
+    }
+  }, [hydrateAuthenticatedSnapshot]);
 
   useEffect(() => {
     bootSession();
@@ -294,11 +402,13 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
     setCloudAppearance(undefined);
     setChannels([]);
     setScheduledPosts([]);
+    setOrganizations([]);
+    setActiveOrgId(null);
     setKeyStatus({ hasBufferKey: false, hasGeminiKey: false });
     setRateLimit({});
     setWelcomeState({ active: false, isNewUser: false });
     setSettings(DEFAULT_SETTINGS);
-    navigateToStudio();
+    navigateToPath('/');
   };
 
   const handleWelcomeComplete = useCallback(() => {
@@ -338,6 +448,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
       return;
     }
     setActiveTab(tab);
+    navigateToPath(routeToPath({ kind: 'dashboard', tab: studioTabToDashboardTab(tab) }));
   };
 
   const weeklyPostCounts = useMemo(() => {
@@ -520,28 +631,131 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
     await createCloudPost(duplicated);
   };
 
+  // Redirect unauthenticated users hitting /dashboard/* to /login
+  useEffect(() => {
+    if (authLoaded && !authUser && route.kind === 'dashboard') {
+      navigateToPath('/login', true);
+    }
+  }, [authLoaded, authUser, route.kind]);
+
+  // Redirect non-admin users away from /dashboard/admin
+  useEffect(() => {
+    if (authLoaded && authUser && route.kind === 'dashboard' && route.tab === 'admin' && authUser.role !== 'admin') {
+      navigateToPath('/dashboard', true);
+    }
+  }, [authLoaded, authUser, route]);
+
+  // Redirect already-authenticated users off /login or /register to /dashboard
+  useEffect(() => {
+    if (
+      authLoaded &&
+      authUser &&
+      !initialResetToken &&
+      (route.kind === 'login' || route.kind === 'register')
+    ) {
+      navigateToPath('/dashboard', true);
+    }
+  }, [authLoaded, authUser, initialResetToken, route.kind]);
+
   if (!authLoaded) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center font-sans">
-        <LiquidGlassSurface enabled={glassEnabled} isLight={isLight} className="px-6 py-4">
-          <span className="text-xs font-bold tracking-tight">Loading studio...</span>
+      <div className="h-screen w-screen flex items-center justify-center">
+        <LiquidGlassSurface
+          material="frosted"
+          enabled={glassEnabled}
+          isLight={isLight}
+          className="px-6 py-3.5"
+        >
+          <span className="text-[13px] font-medium text-[var(--text-secondary)]">
+            Loading studio…
+          </span>
         </LiquidGlassSurface>
       </div>
     );
   }
 
-  // Unauthenticated or password reset link view
-  if (!authUser || initialResetToken) {
+  // Public marketing website (/, /about, /features, /pricing, /contact)
+  if (route.kind === 'public' && !initialResetToken) {
     return (
-      <AuthScreen
-        backendReachable={backendReachable}
-        needsAdminBootstrap={needsAdminBootstrap}
-        initialResetToken={initialResetToken}
-        onBackendConnected={bootSession}
-        onAuthenticated={(snapshot) =>
-          hydrateAuthenticatedSnapshot(snapshot, { triggerWelcome: true })
-        }
-      />
+      <AnimatePresence mode="wait">
+        <motion.div
+          key="route-public"
+          initial={effectiveReduceMotion ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+        >
+          <PublicWebsite
+            slug={route.slug}
+            isAuthenticated={Boolean(authUser)}
+            userDisplayName={authUser?.displayName}
+            onNavigate={navigateToPath}
+          />
+        </motion.div>
+      </AnimatePresence>
+    );
+  }
+
+  // Organization Invitation Acceptance Page (/invite/:code)
+  if (route.kind === 'invite' && !initialResetToken) {
+    return (
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={`route-invite-${route.code}`}
+          initial={effectiveReduceMotion ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={effectiveReduceMotion ? undefined : { opacity: 0, y: -8 }}
+          transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+        >
+          <InviteAcceptPage
+            code={route.code}
+            isAuthenticated={Boolean(authUser)}
+            onAccepted={async () => {
+              await refreshOrganizations();
+            }}
+            onSignInWithInvite={(code) => {
+              setPendingInviteCode(code);
+              navigateToPath('/login');
+            }}
+            onRegisterWithInvite={(code) => {
+              setPendingInviteCode(code);
+              navigateToPath('/register');
+            }}
+          />
+        </motion.div>
+      </AnimatePresence>
+    );
+  }
+
+  // Unauthenticated, /login, /register, or password reset link view
+  if (!authUser || initialResetToken || route.kind === 'login' || route.kind === 'register') {
+    if (authUser && !initialResetToken && (route.kind === 'login' || route.kind === 'register')) {
+      return null;
+    }
+    return (
+      <AnimatePresence mode="wait">
+        <motion.div
+          key="route-auth"
+          initial={effectiveReduceMotion ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
+          transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+        >
+          <AuthScreen
+            backendReachable={backendReachable}
+            needsAdminBootstrap={needsAdminBootstrap}
+            initialResetToken={initialResetToken}
+            initialMode={route.kind === 'register' ? 'register' : 'login'}
+            initialInviteCode={pendingInviteCode}
+            onBackToSite={() => navigateToPath('/')}
+            onModeChange={(nextMode) => navigateToPath(nextMode === 'register' ? '/register' : '/login', true)}
+            onBackendConnected={bootSession}
+            onAuthenticated={(snapshot) =>
+              hydrateAuthenticatedSnapshot(snapshot, { triggerWelcome: true })
+            }
+          />
+        </motion.div>
+      </AnimatePresence>
     );
   }
 
@@ -577,7 +791,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
   }
 
   return (
-    <div className={`min-h-screen w-screen relative ${isLight ? 'text-slate-900' : 'text-white'}`}>
+    <div className="min-h-screen w-screen relative text-[var(--text-primary)]">
       {/* Full-Screen Theme-Matched Liquid Glass Bubble Welcome Transition */}
       {welcomeState.active && (
         <WelcomeAnimation
@@ -611,36 +825,33 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
           />
 
           <motion.div
-            initial={prefersReducedMotion ? false : { opacity: 0 }}
+            initial={effectiveReduceMotion ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
             className="flex-1 flex flex-col md:flex-row h-full w-full overflow-hidden"
           >
             {/* Mobile Top Liquid Glass Bar */}
             <header className="md:hidden px-3 pt-safe shrink-0 z-30">
-              <LiquidGlassSurface
+              <LiquidGlassNavbar
+                as="div"
                 enabled={glassEnabled}
-                isLight={isLight}
                 elevated
-                className="px-3.5 py-2.5 flex items-center justify-between gap-2"
+                className="px-3 py-2 flex items-center justify-between gap-2 rounded-[18px]"
+                style={{ borderRadius: '18px' }}
               >
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-2 min-w-0">
                   <button
                     type="button"
                     onClick={() => setIsMobileSidebarOpen(true)}
-                    className={`p-2 rounded-xl border cursor-pointer ${
-                      isLight
-                        ? 'border-slate-900/15 text-slate-900 hover:bg-white/70'
-                        : 'border-white/20 text-white hover:bg-white/10'
-                    }`}
-                    aria-label="Open Platforms Menu"
+                    className="w-10 h-10 rounded-[12px] flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--control-bg-hover)] transition-colors cursor-pointer shrink-0"
+                    aria-label="Open Workspace Menu"
                   >
-                    <Menu className="w-4 h-4" />
+                    <Menu className="w-[18px] h-[18px]" strokeWidth={1.8} />
                   </button>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
                     <div
-                      className={`w-7 h-7 rounded-xl font-black flex items-center justify-center text-xs overflow-hidden ${
-                        isLight ? 'bg-slate-900 text-white' : 'bg-white text-slate-950'
+                      className={`w-7 h-7 rounded-[9px] font-semibold flex items-center justify-center text-[12px] overflow-hidden shrink-0 ${
+                        isLight ? 'bg-[#1d1d1f] text-white' : 'bg-white/95 text-[#0b0d12]'
                       }`}
                     >
                       {settings.avatarUrl ? (
@@ -650,32 +861,32 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                           className="w-full h-full object-cover"
                         />
                       ) : (
-                        <span>{settings.appName.charAt(0) || 'B'}</span>
+                        <span>{settings.appName.charAt(0) || 'A'}</span>
                       )}
                     </div>
-                    <span className="font-extrabold text-sm">{settings.appName}</span>
+                    <span className="font-semibold text-[14px] tracking-[-0.015em] truncate text-[var(--text-primary)]">
+                      {settings.appName}
+                    </span>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 shrink-0">
                   {authUser.role === 'admin' && (
                     <button
                       type="button"
                       onClick={navigateToAdmin}
                       aria-label="Open Admin Console"
-                      className={`p-2 rounded-xl border cursor-pointer ${
-                        isLight ? 'border-slate-900/15' : 'border-white/20'
-                      }`}
+                      className="w-9 h-9 rounded-[10px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--control-bg-hover)] transition-colors cursor-pointer"
                     >
-                      <Shield className="w-4 h-4" />
+                      <Shield className="w-4 h-4" strokeWidth={1.8} />
                     </button>
                   )}
                   <LiquidGlassButton
                     size="sm"
-                    variant="primary"
+                    variant="accent"
                     isLight={isLight}
                     liquidGlass={glassEnabled}
-                    icon={<Upload className="w-3.5 h-3.5" />}
+                    icon={<Upload className="w-3.5 h-3.5" strokeWidth={2} />}
                     onClick={() => {
                       setTargetDateKey(nextOpenSpot.dateKey);
                       setTargetTime(undefined);
@@ -685,7 +896,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                     Upload
                   </LiquidGlassButton>
                 </div>
-              </LiquidGlassSurface>
+              </LiquidGlassNavbar>
             </header>
 
             {/* Collapsible Floating Liquid Glass Left Sidebar */}
@@ -720,6 +931,9 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
               theme={studioTheme}
               activeTab={activeTab}
               onSelectTab={handleSelectTab}
+              organizations={organizations}
+              activeOrgId={activeOrgId}
+              onOpenOrganizations={() => setIsOrgModalOpen(true)}
             />
 
             {/* Floating Mobile Dock */}
@@ -736,11 +950,13 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
               {(!keyStatus.hasBufferKey || !keyStatus.hasGeminiKey) && (
                 <div className="px-4 sm:px-7 pt-3 shrink-0">
                   <LiquidGlassSurface
+                    material="frosted"
                     enabled={glassEnabled}
                     isLight={isLight}
-                    className="px-4 py-2.5 text-xs flex items-center justify-between gap-3"
+                    className="px-4 py-2.5 text-[13px] flex flex-wrap items-center justify-between gap-3"
+                    style={{ borderRadius: '14px' }}
                   >
-                    <span className="opacity-90">
+                    <span className="text-[var(--text-secondary)]">
                       {!keyStatus.hasBufferKey && !keyStatus.hasGeminiKey
                         ? 'Connect your Buffer and Gemini API keys to sync channels and analyze videos.'
                         : !keyStatus.hasBufferKey
@@ -749,7 +965,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                     </span>
                     <LiquidGlassButton
                       size="sm"
-                      variant="primary"
+                      variant="accent"
                       isLight={isLight}
                       liquidGlass={glassEnabled}
                       onClick={() => handleOpenKeyModal(!keyStatus.hasBufferKey ? 1 : 2)}
@@ -763,19 +979,21 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
               {appBanner && (
                 <div className="px-4 sm:px-7 pt-2 shrink-0">
                   <LiquidGlassSurface
+                    material="frosted"
                     enabled={glassEnabled}
                     isLight={isLight}
-                    className="px-4 py-2.5 text-xs flex items-center justify-between gap-3 border-amber-400/35"
+                    className="px-4 py-2.5 text-[13px] flex items-center justify-between gap-3"
+                    style={{ borderRadius: '14px' }}
                   >
-                    <div className="flex items-center gap-2 text-amber-200">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-                      <span>{appBanner}</span>
+                    <div className="flex items-center gap-2 text-[var(--text-primary)] min-w-0">
+                      <AlertCircle className="w-4 h-4 shrink-0 text-[var(--semantic-amber)]" />
+                      <span className="truncate sm:whitespace-normal">{appBanner}</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => setAppBanner(null)}
                       aria-label="Dismiss notice"
-                      className="p-1 rounded-lg hover:bg-white/10 cursor-pointer"
+                      className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--control-bg-hover)] cursor-pointer shrink-0"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -783,190 +1001,230 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                 </div>
               )}
 
-              {activeTab === 'home' ? (
-                <HomeDashboardView
-                  currentUser={authUser}
-                  appName={settings.appName}
-                  channels={channels}
-                  posts={scheduledPosts}
-                  keyStatus={keyStatus}
-                  rateLimit={rateLimit}
-                  nextOpenTimeLabel={nextOpenSpot.label}
-                  onEditPost={(post) => setEditingPost(post)}
-                  onOpenUpload={() => {
-                    setTargetDateKey(nextOpenSpot.dateKey);
-                    setTargetTime(undefined);
-                    setIsUploadWizardOpen(true);
-                  }}
-                  onOpenSettings={() => setIsSettingsOpen(true)}
-                  onOpenKeyModal={handleOpenKeyModal}
-                  onNavigateTab={handleSelectTab}
-                />
-              ) : activeTab === 'library' ? (
-                <ContentLibraryView
-                  posts={scheduledPosts}
-                  channels={channels}
-                  theme={studioTheme}
-                  liquidGlass={glassEnabled}
-                  onEditPost={(post) => setEditingPost(post)}
-                  onDeletePost={handleDeletePost}
-                  onDuplicateDraft={handleDuplicateDraft}
-                  onOpenUpload={() => {
-                    setTargetDateKey(nextOpenSpot.dateKey);
-                    setTargetTime(undefined);
-                    setIsUploadWizardOpen(true);
-                  }}
-                />
-              ) : activeTab === 'ai-studio' ? (
-                <div className="flex-1 p-5 sm:p-8 overflow-y-auto space-y-5 font-sans pb-24 md:pb-8">
-                  <div>
-                    <h2 className="text-xl font-extrabold tracking-tight">
-                      AI Studio & Video Grounding
-                    </h2>
-                    <p className="text-xs opacity-75 mt-1">
-                      Generate grounded video titles, captions, hashtags, and variations using Gemini API.
-                    </p>
-                  </div>
-                  <LiquidGlassSurface
-                    enabled={glassEnabled}
-                    isLight={isLight}
-                    className="p-6 space-y-4 max-w-2xl"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <Sparkles className="w-4 h-4 text-amber-400" />
-                      <h3 className="text-sm font-extrabold">Gemini API Integration Status</h3>
-                    </div>
-                    <p className="text-xs opacity-80 leading-relaxed">
-                      {keyStatus.hasGeminiKey
-                        ? 'Your Gemini API key is encrypted and active on the backend. Launch Upload Video anytime to analyze footage and generate grounded titles.'
-                        : 'Gemini API key is not yet connected. Connect your key below to unlock automated AI video inspection and title generation.'}
-                    </p>
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                      {!keyStatus.hasGeminiKey ? (
-                        <LiquidGlassButton
-                          isLight={isLight}
-                          liquidGlass={glassEnabled}
-                          onClick={() => handleOpenKeyModal(2)}
-                        >
-                          Connect Gemini Key
-                        </LiquidGlassButton>
-                      ) : (
-                        <LiquidGlassButton
-                          isLight={isLight}
-                          liquidGlass={glassEnabled}
-                          onClick={() => {
-                            setTargetDateKey(nextOpenSpot.dateKey);
-                            setTargetTime(undefined);
-                            setIsUploadWizardOpen(true);
-                          }}
-                        >
-                          Analyze & Schedule Video
-                        </LiquidGlassButton>
-                      )}
-                    </div>
-                  </LiquidGlassSurface>
-                </div>
-              ) : activeTab === 'analytics' ? (
-                <AnalyticsView
-                  channels={channels}
-                  keyStatus={keyStatus}
-                  theme={studioTheme}
-                  liquidGlass={glassEnabled}
-                  onOpenKeyModal={handleOpenKeyModal}
-                />
-              ) : activeTab === 'social' ? (
-                <div className="flex-1 p-5 sm:p-8 overflow-y-auto space-y-5 font-sans pb-24 md:pb-8">
-                  <div>
-                    <h2 className="text-xl font-extrabold tracking-tight">
-                      Connected Social Accounts
-                    </h2>
-                    <p className="text-xs opacity-75 mt-1">
-                      Manage your Buffer-connected channels and platforms.
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {channels.length === 0 ? (
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={`tab-${activeTab}`}
+                  initial={effectiveReduceMotion ? false : { opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={effectiveReduceMotion ? undefined : { opacity: 0, y: -4 }}
+                  transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                  className="flex-1 flex flex-col min-h-0 overflow-hidden"
+                >
+                  {activeTab === 'home' ? (
+                    <HomeDashboardView
+                      currentUser={authUser}
+                      appName={settings.appName}
+                      channels={channels}
+                      posts={scheduledPosts}
+                      keyStatus={keyStatus}
+                      rateLimit={rateLimit}
+                      nextOpenTimeLabel={nextOpenSpot.label}
+                      onEditPost={(post) => setEditingPost(post)}
+                      onOpenUpload={() => {
+                        setTargetDateKey(nextOpenSpot.dateKey);
+                        setTargetTime(undefined);
+                        setIsUploadWizardOpen(true);
+                      }}
+                      onOpenSettings={() => setIsSettingsOpen(true)}
+                      onOpenKeyModal={handleOpenKeyModal}
+                      onNavigateTab={handleSelectTab}
+                    />
+                  ) : activeTab === 'library' ? (
+                    <ContentLibraryView
+                      posts={scheduledPosts}
+                      channels={channels}
+                      theme={studioTheme}
+                      liquidGlass={glassEnabled}
+                      onEditPost={(post) => setEditingPost(post)}
+                      onDeletePost={handleDeletePost}
+                      onDuplicateDraft={handleDuplicateDraft}
+                      onOpenUpload={() => {
+                        setTargetDateKey(nextOpenSpot.dateKey);
+                        setTargetTime(undefined);
+                        setIsUploadWizardOpen(true);
+                      }}
+                    />
+                  ) : activeTab === 'ai-studio' ? (
+                    <div className="flex-1 p-5 sm:p-8 overflow-y-auto space-y-6 pb-28 md:pb-10">
+                      <div>
+                        <h2 className="text-[26px] apple-title text-[var(--text-primary)]">
+                          AI Studio
+                        </h2>
+                        <p className="text-[13px] text-[var(--text-secondary)] mt-1">
+                          Generate grounded video titles, captions, and variations from your uploaded footage.
+                        </p>
+                      </div>
                       <LiquidGlassSurface
+                        material="frosted"
                         enabled={glassEnabled}
                         isLight={isLight}
-                        className="p-8 text-center space-y-3 col-span-full"
+                        className="p-6 space-y-4 max-w-xl"
                       >
-                        <p className="text-xs opacity-75">
-                          No social channels connected via Buffer yet.
-                        </p>
-                        <LiquidGlassButton
-                          isLight={isLight}
-                          liquidGlass={glassEnabled}
-                          onClick={() => handleOpenKeyModal(1)}
-                        >
-                          Connect Buffer Account
-                        </LiquidGlassButton>
-                      </LiquidGlassSurface>
-                    ) : (
-                      channels.map((ch) => (
-                        <LiquidGlassSurface
-                          key={ch.id}
-                          enabled={glassEnabled}
-                          isLight={isLight}
-                          className="p-4 flex items-center justify-between gap-3"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-10 h-10 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center font-bold shrink-0">
-                              {ch.service.charAt(0).toUpperCase()}
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-xs font-extrabold truncate">{ch.name}</p>
-                              <p className="text-[11px] opacity-70 capitalize truncate">
-                                {ch.service} {ch.isQueuePaused ? '· Paused' : ''}
-                              </p>
-                            </div>
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5">
+                            <Sparkles className="w-[18px] h-[18px] text-[var(--accent)]" strokeWidth={1.8} />
+                            <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
+                              Gemini Integration
+                            </h3>
                           </div>
-                          <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-400/30 shrink-0">
-                            Connected
+                          <span
+                            className={`text-[12px] font-medium ${
+                              keyStatus.hasGeminiKey
+                                ? 'text-[var(--semantic-green)]'
+                                : 'text-[var(--text-tertiary)]'
+                            }`}
+                          >
+                            {keyStatus.hasGeminiKey ? 'Connected' : 'Not Connected'}
                           </span>
-                        </LiquidGlassSurface>
-                      ))
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <CalendarGrid
-                  currentDate={currentCalendarDate}
-                  onPrevMonth={() =>
-                    setCurrentCalendarDate(
-                      (d) => new Date(d.getFullYear(), d.getMonth() - 1, 1)
-                    )
-                  }
-                  onNextMonth={() =>
-                    setCurrentCalendarDate(
-                      (d) => new Date(d.getFullYear(), d.getMonth() + 1, 1)
-                    )
-                  }
-                  onToday={() => {
-                    const now = new Date();
-                    setCurrentCalendarDate(new Date(now.getFullYear(), now.getMonth(), 1));
-                  }}
-                  scheduledPosts={
-                    selectedChannelId && selectedChannelId !== 'all'
-                      ? scheduledPosts.filter(
-                          (p) => p.channelId === selectedChannelId || p.channelId === 'all'
+                        </div>
+                        <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
+                          {keyStatus.hasGeminiKey
+                            ? 'Your Gemini API key is encrypted on the backend and ready to inspect footage, summarize visual content, and propose publish-ready titles.'
+                            : 'Connect your Gemini API key to unlock automated video analysis and grounded title generation during uploads.'}
+                        </p>
+                        <div className="pt-1 flex items-center gap-2.5 flex-wrap">
+                          {!keyStatus.hasGeminiKey ? (
+                            <LiquidGlassButton
+                              variant="accent"
+                              isLight={isLight}
+                              liquidGlass={glassEnabled}
+                              onClick={() => handleOpenKeyModal(2)}
+                            >
+                              Connect Gemini Key
+                            </LiquidGlassButton>
+                          ) : (
+                            <LiquidGlassButton
+                              variant="accent"
+                              isLight={isLight}
+                              liquidGlass={glassEnabled}
+                              onClick={() => {
+                                setTargetDateKey(nextOpenSpot.dateKey);
+                                setTargetTime(undefined);
+                                setIsUploadWizardOpen(true);
+                              }}
+                            >
+                              Analyze & Schedule Video
+                            </LiquidGlassButton>
+                          )}
+                        </div>
+                      </LiquidGlassSurface>
+                    </div>
+                  ) : activeTab === 'analytics' ? (
+                    <AnalyticsView
+                      channels={channels}
+                      posts={scheduledPosts}
+                      keyStatus={keyStatus}
+                      theme={studioTheme}
+                      liquidGlass={glassEnabled}
+                      onOpenKeyModal={handleOpenKeyModal}
+                    />
+                  ) : activeTab === 'social' ? (
+                    <div className="flex-1 p-5 sm:p-8 overflow-y-auto space-y-6 pb-28 md:pb-10">
+                      <div>
+                        <h2 className="text-[26px] apple-title text-[var(--text-primary)]">
+                          Social Accounts
+                        </h2>
+                        <p className="text-[13px] text-[var(--text-secondary)] mt-1">
+                          Buffer-connected publishing channels and queue status.
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-4xl">
+                        {channels.length === 0 ? (
+                          <LiquidGlassSurface
+                            material="frosted"
+                            enabled={glassEnabled}
+                            isLight={isLight}
+                            className="p-8 text-center space-y-3 col-span-full"
+                          >
+                            <p className="text-[13px] text-[var(--text-secondary)]">
+                              No social channels connected via Buffer yet.
+                            </p>
+                            <LiquidGlassButton
+                              variant="accent"
+                              isLight={isLight}
+                              liquidGlass={glassEnabled}
+                              onClick={() => handleOpenKeyModal(1)}
+                            >
+                              Connect Buffer Account
+                            </LiquidGlassButton>
+                          </LiquidGlassSurface>
+                        ) : (
+                          channels.map((ch) => (
+                            <LiquidGlassSurface
+                              key={ch.id}
+                              material="frosted"
+                              enabled={glassEnabled}
+                              isLight={isLight}
+                              className="p-4 flex items-center justify-between gap-3"
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="w-10 h-10 rounded-[12px] bg-[var(--control-bg)] border border-[var(--divider-subtle)] flex items-center justify-center shrink-0">
+                                  <PlatformIcon service={ch.service} size={20} />
+                                </div>
+                                <div className="min-w-0">
+                                  <p className="text-[14px] font-medium truncate text-[var(--text-primary)]">
+                                    {ch.name}
+                                  </p>
+                                  <p className="text-[12px] text-[var(--text-secondary)] capitalize truncate">
+                                    {ch.service}
+                                    {ch.isQueuePaused ? ' · Paused' : ''}
+                                  </p>
+                                </div>
+                              </div>
+                              <span
+                                className={`text-[12px] font-medium shrink-0 ${
+                                  ch.isQueuePaused
+                                    ? 'text-[var(--semantic-amber)]'
+                                    : 'text-[var(--semantic-green)]'
+                                }`}
+                              >
+                                {ch.isQueuePaused ? 'Paused' : 'Connected'}
+                              </span>
+                            </LiquidGlassSurface>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <CalendarGrid
+                      currentDate={currentCalendarDate}
+                      onPrevMonth={() =>
+                        setCurrentCalendarDate(
+                          (d) => new Date(d.getFullYear(), d.getMonth() - 1, 1)
                         )
-                      : scheduledPosts
-                  }
-                  nextOpenDateKey={nextOpenSpot.dateKey}
-                  nextOpenTime={nextOpenSpot.time}
-                  nextOpenTimeLabel={nextOpenSpot.label}
-                  onOpenUploadForDate={handleOpenUploadForDate}
-                  onEditPost={(post) => setEditingPost(post)}
-                  onDeletePost={handleDeletePost}
-                  onSyncMonthHistory={handleSyncMonthHistory}
-                  isSyncingHistory={isSyncingHistory}
-                  hasBufferKey={keyStatus.hasBufferKey}
-                  channels={channels}
-                  selectedChannelId={selectedChannelId}
-                  theme={studioTheme}
-                />
-              )}
+                      }
+                      onNextMonth={() =>
+                        setCurrentCalendarDate(
+                          (d) => new Date(d.getFullYear(), d.getMonth() + 1, 1)
+                        )
+                      }
+                      onToday={() => {
+                        const now = new Date();
+                        setCurrentCalendarDate(new Date(now.getFullYear(), now.getMonth(), 1));
+                      }}
+                      scheduledPosts={
+                        selectedChannelId && selectedChannelId !== 'all'
+                          ? scheduledPosts.filter(
+                              (p) => p.channelId === selectedChannelId || p.channelId === 'all'
+                            )
+                          : scheduledPosts
+                      }
+                      nextOpenDateKey={nextOpenSpot.dateKey}
+                      nextOpenTime={nextOpenSpot.time}
+                      nextOpenTimeLabel={nextOpenSpot.label}
+                      onOpenUploadForDate={handleOpenUploadForDate}
+                      onEditPost={(post) => setEditingPost(post)}
+                      onDeletePost={handleDeletePost}
+                      onSyncMonthHistory={handleSyncMonthHistory}
+                      isSyncingHistory={isSyncingHistory}
+                      hasBufferKey={keyStatus.hasBufferKey}
+                      channels={channels}
+                      selectedChannelId={selectedChannelId}
+                      theme={studioTheme}
+                    />
+                  )}
+                </motion.div>
+              </AnimatePresence>
             </main>
 
             {/* 4-Step Upload Wizard Modal */}
@@ -1018,6 +1276,16 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
               onClose={() => setIsInstallModalOpen(false)}
               theme={studioTheme}
               liquidGlass={glassEnabled}
+            />
+
+            {/* Organizations, Members & Invite Management Modal */}
+            <OrganizationSettingsModal
+              isOpen={isOrgModalOpen}
+              onClose={() => setIsOrgModalOpen(false)}
+              currentUserId={authUser.id}
+              organizations={organizations}
+              activeOrgId={activeOrgId}
+              onOrganizationsChanged={refreshOrganizations}
             />
           </motion.div>
         </div>
