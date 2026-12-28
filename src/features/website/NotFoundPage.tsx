@@ -14,11 +14,12 @@ export const NotFoundPage: React.FC<NotFoundPageProps> = ({ path, isAuthenticate
       <div className="max-w-md w-full text-center space-y-6">
         <button
           type="button"
-          onClick={() => navigateToPath(isAuthenticated ? '/dashboard' : '/')}
+          onClick={() => navigateToPath('/')}
           className="inline-flex items-center gap-2.5 mx-auto cursor-pointer group"
+          aria-label="BufferPlus home"
         >
-          <div className="w-10 h-10 rounded-xl bg-white text-[#0A0B0E] flex items-center justify-center">
-            <BufferPlusLogo size={24} markColor="#0A0B0E" sparkleColor="#0A0B0E" />
+          <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center transition-transform group-hover:scale-[1.03]">
+            <BufferPlusLogo size={24} />
           </div>
           <span className="text-[16px] font-semibold tracking-[-0.02em] group-hover:opacity-90">
             BufferPlus

@@ -47,6 +47,7 @@ export const TeamAiConfigPanel: React.FC<TeamAiConfigPanelProps> = ({ isLight, g
   const [providers, setProviders] = useState<Record<string, { configured: boolean }>>({});
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -106,6 +107,7 @@ export const TeamAiConfigPanel: React.FC<TeamAiConfigPanelProps> = ({ isLight, g
       setError(res.error || 'Could not remove team key.');
       return;
     }
+    setConfirmRemove(null);
     setNotice(`Removed team ${provider} key.`);
     await load();
   };
@@ -223,17 +225,35 @@ export const TeamAiConfigPanel: React.FC<TeamAiConfigPanelProps> = ({ isLight, g
                   >
                     {busy === p.id ? 'Saving…' : 'Save'}
                   </LiquidGlassButton>
-                  {isConfigured && (
+                  {isConfigured && confirmRemove === p.id ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRemove(null)}
+                        className="px-2 py-1 rounded-[8px] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy === p.id}
+                        onClick={() => handleRemoveKey(p.id)}
+                        className="px-2.5 py-1 rounded-[8px] text-[11px] font-semibold text-[var(--semantic-red)] bg-[var(--semantic-red-soft)] cursor-pointer"
+                      >
+                        Confirm
+                      </button>
+                    </div>
+                  ) : isConfigured ? (
                     <button
                       type="button"
                       disabled={busy === p.id}
-                      onClick={() => handleRemoveKey(p.id)}
+                      onClick={() => setConfirmRemove(p.id)}
                       aria-label={`Remove team ${p.id} key`}
                       className="w-8 h-8 rounded-[10px] flex items-center justify-center text-[var(--text-tertiary)] hover:text-[var(--semantic-red)] hover:bg-[var(--semantic-red-soft)] cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
-                  )}
+                  ) : null}
                 </div>
               )}
             </div>

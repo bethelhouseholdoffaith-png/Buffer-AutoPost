@@ -450,12 +450,41 @@ export function registerWebsiteRoutes(app: Express) {
             },
           ],
         },
-        mobile: {
-          pwaLive: true,
-          androidAppStatus: 'coming_soon',
-          androidBuildNotes:
-            'Responsive mobile web and PWA install are live. Signed Android APK / Google Play distribution is in progress.',
-        },
+        mobile: (() => {
+          const releaseUrl = (process.env.ANDROID_RELEASE_DOWNLOAD_URL || '').trim();
+          const releaseVersion = (process.env.ANDROID_RELEASE_VERSION || '').trim();
+          const releaseChannel = (process.env.ANDROID_RELEASE_CHANNEL || 'preview').trim().toLowerCase();
+          const releasesPageUrl = (
+            process.env.ANDROID_RELEASE_PAGE_URL ||
+            process.env.GITHUB_RELEASES_URL ||
+            ''
+          ).trim();
+          const hasValidReleaseUrl = /^https:\/\//i.test(releaseUrl);
+          const hasValidPageUrl = /^https:\/\//i.test(releasesPageUrl);
+          const androidAppStatus = hasValidReleaseUrl
+            ? releaseChannel === 'production'
+              ? 'available'
+              : 'preview'
+            : 'coming_soon';
+          return {
+            pwaLive: true,
+            androidAppStatus,
+            androidReleaseVersion: hasValidReleaseUrl && releaseVersion ? releaseVersion : null,
+            androidReleaseChannel: hasValidReleaseUrl
+              ? releaseChannel === 'production'
+                ? 'production'
+                : 'preview'
+              : null,
+            androidDownloadUrl: hasValidReleaseUrl ? releaseUrl : null,
+            androidReleasesPageUrl: hasValidPageUrl ? releasesPageUrl : null,
+            androidBuildNotes:
+              androidAppStatus === 'available'
+                ? `BufferPlus Android ${releaseVersion || 'release'} is available via GitHub Releases.`
+                : androidAppStatus === 'preview'
+                ? `BufferPlus Android ${releaseVersion || 'preview'} build is available for testing via GitHub Releases.`
+                : 'Responsive mobile web and PWA install are live. Signed Android APK distribution via GitHub Releases is coming soon.',
+          };
+        })(),
         billing: {
           providerConfigured: billingStatus.providerConfigured,
           providerName: billingStatus.providerName,

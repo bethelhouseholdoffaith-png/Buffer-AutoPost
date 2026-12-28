@@ -88,3 +88,20 @@ export function decryptSecret(payload: string | null | undefined): string {
     return '';
   }
 }
+
+/**
+ * Returns a non-sensitive masked preview of a secret for UI display.
+ * Never returns the full secret.
+ */
+export function maskSecret(plaintext: string | null | undefined): string {
+  const clean = String(plaintext || '').trim();
+  if (!clean) return '';
+  if (clean.length <= 6) {
+    return '••••';
+  }
+  if (clean.length <= 12) {
+    return `••••${clean.slice(-4)}`;
+  }
+  return `${clean.slice(0, 4)}••••${clean.slice(-4)}`;
+}
+

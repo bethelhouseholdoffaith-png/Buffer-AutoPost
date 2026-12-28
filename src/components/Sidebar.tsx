@@ -36,6 +36,7 @@ import { useAppearance } from '../context/AppearanceContext';
 import { LiquidGlassButton } from './LiquidGlassButton';
 import { LiquidGlassSidebar } from './LiquidGlassChrome';
 import { BufferPlusLogo } from './BufferPlusLogo';
+import { navigateToPath } from '../utils/router';
 
 interface SidebarProps {
   currentUser: AuthUser;
@@ -43,7 +44,7 @@ interface SidebarProps {
   selectedChannelId: string | null;
   onSelectChannel: (id: string | null) => void;
   onOpenUpload: () => void;
-  onOpenKeyModal: (step?: 1 | 2) => void;
+  onOpenKeyModal: () => void;
   onOpenSettings: () => void;
   onOpenAdmin?: () => void;
   onOpenInstall?: () => void;
@@ -67,6 +68,7 @@ interface SidebarProps {
   organizations?: OrganizationSummary[];
   activeOrgId?: string | null;
   onOpenOrganizations?: () => void;
+  onLogoClick?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -87,8 +89,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseMobile,
   isCollapsed,
   onToggleCollapse,
-  appName = 'AutoBuffer',
-  appSubtitle = 'Video Schedule Studio',
+  appName = 'BufferPlus',
+  appSubtitle = 'Giving Buffer the tools it needs',
   avatarUrl = '',
   bufferPlan = 'free',
   weeklyPostCounts = {},
@@ -99,12 +101,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   organizations = [],
   activeOrgId = null,
   onOpenOrganizations,
+  onLogoClick,
 }) => {
   const { appearance, isLight: appearanceIsLight } = useAppearance();
   const isLight = appearanceIsLight || theme === 'light';
   const glassEnabled = appearance.enableLiquidGlass;
   const isAllSelected = selectedChannelId === null || selectedChannelId === 'all';
-  const bothConnected = keyStatus.hasBufferKey && keyStatus.hasGeminiKey;
 
   const planLabels: Record<BufferPlanTier, { label: string; toneClass: string }> = {
     free: { label: 'Free Plan', toneClass: 'text-[var(--text-tertiary)]' },
@@ -162,38 +164,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               type="button"
               onClick={() => {
-                onSelectTab('home');
+                if (onLogoClick) onLogoClick();
+                else navigateToPath('/');
                 onCloseMobile();
               }}
               className={`flex items-center gap-2.5 min-w-0 text-left cursor-pointer group ${
                 collapsed ? 'justify-center' : ''
               }`}
-              aria-label="Go to Dashboard"
+              aria-label="BufferPlus home"
             >
-              <div
-                className={`w-8 h-8 rounded-[10px] font-semibold flex items-center justify-center text-[13px] overflow-hidden shrink-0 border transition-transform group-hover:scale-[1.03] ${
-                  isLight
-                    ? 'bg-[#1d1d1f] text-white border-black/10'
-                    : 'bg-white/95 text-[#0b0d12] border-white/30'
-                }`}
-              >
-                {avatarUrl ? (
-                  <img src={avatarUrl} alt={appName} className="w-full h-full object-cover" />
-                ) : (
-                  <BufferPlusLogo
-                    size={20}
-                    markColor={isLight ? '#FFFFFF' : '#0B0D12'}
-                    sparkleColor={isLight ? '#FFFFFF' : '#0B0D12'}
-                  />
-                )}
+              <div className="w-8 h-8 rounded-[10px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center overflow-hidden shrink-0 transition-transform group-hover:scale-[1.03]">
+                <BufferPlusLogo size={20} />
               </div>
               {!collapsed && (
                 <div className="min-w-0">
                   <h1 className="text-[14px] font-semibold tracking-[-0.02em] leading-tight truncate text-[var(--text-primary)]">
-                    {appName}
+                    BufferPlus
                   </h1>
-                  <p className="text-[11px] text-[var(--text-tertiary)] truncate leading-tight mt-0.5">
-                    {appSubtitle}
+                  <p className="text-[10.5px] text-[var(--text-tertiary)] truncate leading-tight mt-0.5">
+                    Giving Buffer the tools it needs
                   </p>
                 </div>
               )}
@@ -511,13 +500,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={() => {
-              onOpenKeyModal(!keyStatus.hasBufferKey ? 1 : !keyStatus.hasGeminiKey ? 2 : 1);
+              onOpenKeyModal();
               onCloseMobile();
             }}
             title={
-              bothConnected
-                ? `Buffer & Gemini Connected · ${rateLimitSummary}`
-                : 'Configure Buffer & Gemini API Keys'
+              keyStatus.hasBufferKey
+                ? `Buffer Connected · ${rateLimitSummary}`
+                : 'Connect Buffer API Key'
             }
             className={`flex items-center rounded-[12px] text-[12px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] transition-colors cursor-pointer ${
               collapsed ? 'w-10 h-10 justify-center p-0' : 'w-full justify-between px-2.5 py-2'
@@ -526,7 +515,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className={`flex items-center min-w-0 ${collapsed ? 'justify-center' : 'gap-2.5'}`}>
               <KeyRound
                 className={`w-[15px] h-[15px] shrink-0 ${
-                  bothConnected ? 'text-[var(--semantic-green)]' : 'text-[var(--text-tertiary)]'
+                  keyStatus.hasBufferKey ? 'text-[var(--semantic-green)]' : 'text-[var(--text-tertiary)]'
                 }`}
                 strokeWidth={1.75}
               />
@@ -536,11 +525,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     API Connections
                   </span>
                   <p className="text-[10.5px] text-[var(--text-tertiary)] mt-0.5 truncate tabular-nums">
-                    {bothConnected
-                      ? rateLimitSummary
-                      : `Buffer ${keyStatus.hasBufferKey ? '✓' : '—'} · Gemini ${
-                          keyStatus.hasGeminiKey ? '✓' : '—'
-                        }`}
+                    {keyStatus.hasBufferKey ? rateLimitSummary : 'Buffer — Connect key'}
                   </p>
                 </div>
               )}
@@ -549,15 +534,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
 
           {!collapsed && (
-            <a
-              href="https://publish.buffer.com/settings/api"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="w-full flex items-center justify-between px-2.5 py-1 rounded-[8px] text-[11px] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
-            >
-              <span>Buffer API Settings</span>
-              <ExternalLink className="w-3 h-3 shrink-0" />
-            </a>
+            <div className="space-y-0.5">
+              <a
+                href="/roadmap"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full flex items-center justify-between px-2.5 py-1 rounded-[8px] text-[11px] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
+              >
+                <span>Product Roadmap</span>
+                <ExternalLink className="w-3 h-3 shrink-0" />
+              </a>
+              <a
+                href="https://publish.buffer.com/settings/api"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full flex items-center justify-between px-2.5 py-1 rounded-[8px] text-[11px] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
+              >
+                <span>Buffer API Settings</span>
+                <ExternalLink className="w-3 h-3 shrink-0" />
+              </a>
+            </div>
           )}
 
           {!collapsed ? (

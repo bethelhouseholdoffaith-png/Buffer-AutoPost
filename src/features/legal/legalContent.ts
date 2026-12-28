@@ -20,21 +20,21 @@ export const PRIVACY_POLICY_DOCUMENT: LegalDocument = {
   page: 'privacy',
   title: 'Privacy Policy',
   subtitle:
-    'How AutoBuffer Studio collects, uses, stores, and protects information when you use the application.',
+    'How BufferPlus collects, uses, stores, and protects information when you use the application.',
   sections: [
     {
       id: 'overview',
       heading: '1. Overview & Operator Details',
       paragraphs: [
-        'AutoBuffer Studio ("the Service") is operated by [LEGAL_ENTITY_NAME], located at [BUSINESS_ADDRESS]. For privacy questions or data requests, contact [PRIVACY_CONTACT_EMAIL].',
-        'Draft notice: this policy is grounded in the actual technical behavior of the AutoBuffer Studio codebase. Before publishing live, the operator and qualified legal counsel must replace all bracketed [PLACEHOLDER] fields and confirm jurisdiction-specific notices (such as GDPR, UK GDPR, or CCPA/CPRA where applicable).',
+        'BufferPlus ("the Service") is operated by [LEGAL_ENTITY_NAME], located at [BUSINESS_ADDRESS]. For privacy questions or data requests, contact [PRIVACY_CONTACT_EMAIL].',
+        'Draft notice: this policy is grounded in the actual technical behavior of the BufferPlus codebase. Before publishing live, the operator and qualified legal counsel must replace all bracketed [PLACEHOLDER] fields and confirm jurisdiction-specific notices (such as GDPR, UK GDPR, or CCPA/CPRA where applicable).',
       ],
     },
     {
       id: 'data-collected',
       heading: '2. Information We Collect & Store',
       paragraphs: [
-        'Depending on how you use AutoBuffer Studio, the backend database (Turso / libSQL) and your browser store the following categories of data:',
+        'Depending on how you use BufferPlus, the backend database (Turso / libSQL) and your browser store the following categories of data:',
       ],
       bullets: [
         'Account & Profile Information: Your email address, display name, optional company/organization name, user role, account status, onboarding progress, login timestamps, and (for new registrations) accepted policy version and timestamp.',
@@ -51,12 +51,12 @@ export const PRIVACY_POLICY_DOCUMENT: LegalDocument = {
       id: 'ai-and-third-parties',
       heading: '3. Third-Party Services & AI Processing',
       paragraphs: [
-        'AutoBuffer Studio integrates with external providers strictly to deliver requested features. When you use those features, relevant data is sent to the corresponding provider under that provider’s own terms and privacy policy:',
+        'BufferPlus integrates with external providers strictly to deliver requested features. When you use those features, relevant data is sent to the corresponding provider under that provider’s own terms and privacy policy:',
       ],
       bullets: [
         'Buffer (GraphQL API): Used to verify your connection, list connected channels, schedule/edit/delete posts, import published history, and retrieve analytics available via Buffer’s API.',
         'Google Gemini (Files API & Generation): When you upload a video and have connected a Gemini API key, the video file is uploaded to Gemini Files API so Gemini can analyze visual and audio content and suggest grounded titles, alternatives, and summaries.',
-        'Cloudflare Workers AI: When you use text-only writing shortcuts (captioning, rewriting, polishing, or generating text variations), your text prompt is routed through the AutoBuffer Studio backend to Cloudflare Workers AI using server-configured credentials. Your personal Gemini key is not used for Cloudflare text requests.',
+        'Cloudflare Workers AI: When you use text-only writing shortcuts (captioning, rewriting, polishing, or generating text variations), your text prompt is routed through the BufferPlus backend to Cloudflare Workers AI using server-configured credentials. Your personal Gemini key is not used for Cloudflare text requests.',
         'Turso / libSQL & Hosting Infrastructure: Application records, encrypted credentials, organizations, sessions, and custom wallpapers are hosted on Turso/libSQL and the configured backend hosting environment (e.g., Render). The static web frontend may be hosted on GitHub Pages.',
         'Transactional Email (Optional): If password reset emails are configured via Resend, your email address and reset link are transmitted to send that email.',
       ],
@@ -80,7 +80,7 @@ export const PRIVACY_POLICY_DOCUMENT: LegalDocument = {
       id: 'tracking-rights',
       heading: '6. Cookies, Tracking & Your Rights',
       paragraphs: [
-        'AutoBuffer Studio does not include third-party advertising trackers or cross-site ad pixels. Authentication relies on session cookies, and appearance/offline features rely on browser storage and IndexedDB.',
+        'BufferPlus does not include third-party advertising trackers or cross-site ad pixels. Authentication relies on session cookies, and appearance/offline features rely on browser storage and IndexedDB.',
         'Depending on your location ([GOVERNING_LAW_JURISDICTION]), you may have rights to access, correct, delete, or restrict processing of your personal information. Submit requests to [PRIVACY_CONTACT_EMAIL].',
       ],
     },
@@ -98,13 +98,13 @@ export const TERMS_OF_SERVICE_DOCUMENT: LegalDocument = {
   page: 'terms',
   title: 'Terms of Service',
   subtitle:
-    'The rules and responsibilities for accessing and using AutoBuffer Studio.',
+    'The rules and responsibilities for accessing and using BufferPlus.',
   sections: [
     {
       id: 'acceptance',
       heading: '1. Acceptance of Terms',
       paragraphs: [
-        'These Terms of Service ("Terms") govern your access to and use of AutoBuffer Studio, operated by [LEGAL_ENTITY_NAME] ([BUSINESS_ADDRESS]). By creating an account or using the Service, you agree to these Terms.',
+        'These Terms of Service ("Terms") govern your access to and use of BufferPlus, operated by [LEGAL_ENTITY_NAME] ([BUSINESS_ADDRESS]). By creating an account or using the Service, you agree to these Terms.',
         'Draft notice: bracketed [PLACEHOLDER] details must be completed and reviewed by legal counsel prior to live enforcement.',
       ],
     },
@@ -120,7 +120,7 @@ export const TERMS_OF_SERVICE_DOCUMENT: LegalDocument = {
       id: 'third-party-integrations',
       heading: '3. Third-Party Integrations & API Keys',
       paragraphs: [
-        'AutoBuffer Studio connects to third-party platforms including Buffer, Google Gemini, and Cloudflare Workers AI. You are responsible for ensuring your use of those platforms complies with their respective terms, API rate limits, and acceptable use policies.',
+        'BufferPlus connects to third-party platforms including Buffer, Google Gemini, and Cloudflare Workers AI. You are responsible for ensuring your use of those platforms complies with their respective terms, API rate limits, and acceptable use policies.',
         'We are not responsible for outages, schema changes, rate limits, pricing changes, or data handling decisions made by third-party providers.',
       ],
     },

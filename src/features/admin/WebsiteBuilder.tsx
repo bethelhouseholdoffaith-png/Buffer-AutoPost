@@ -87,7 +87,7 @@ function createEmptySection(type: WebsiteSectionType): WebsiteSection {
 
   if (type === 'hero' || type === 'showcase_split') {
     base.imageUrl = 'builtin:hero_studio';
-    base.imageAlt = 'AutoBuffer Studio visual';
+    base.imageAlt = 'BufferPlus visual';
     base.imagePosition = 'right';
     base.primaryButton = { label: 'Create Account', href: '/register', variant: 'accent' };
   }
@@ -100,7 +100,7 @@ function createEmptySection(type: WebsiteSectionType): WebsiteSection {
         id: `item-${Date.now().toString(36)}-1`,
         eyebrow: '01',
         title: type === 'faq' ? 'Common question' : 'First item',
-        description: 'Clear, factual description grounded in what AutoBuffer actually does.',
+        description: 'Clear, factual description grounded in what BufferPlus actually does.',
         icon: 'sparkles',
         bullets: type === 'pricing_cards' ? ['Core feature included'] : undefined,
         meta: type === 'pricing_cards' ? 'Free to start' : undefined,

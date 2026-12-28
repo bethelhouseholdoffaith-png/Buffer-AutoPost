@@ -9,11 +9,12 @@ import { LiquidGlassButton } from './components/LiquidGlassButton';
 import { LiquidGlassSurface } from './components/LiquidGlassSurface';
 import { LiquidGlassNavbar } from './components/LiquidGlassChrome';
 import { BufferPlusLogo } from './components/BufferPlusLogo';
+import { MobileAppDownloadBanner } from './components/MobileAppDownloadBanner';
 import { HomeDashboardView } from './components/HomeDashboardView';
-import { MobileWelcomeScreen } from './features/auth/MobileWelcomeScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { isNativeOrStandaloneApp } from './utils/capacitor';
+import { peekPendingRoadmapAction } from './features/roadmap/roadmapConstants';
 
 const CalendarGrid = lazy(() => import('./components/CalendarGrid').then((m) => ({ default: m.CalendarGrid })));
 const UploadWizardModal = lazy(() => import('./components/UploadWizardModal').then((m) => ({ default: m.UploadWizardModal })));
@@ -77,9 +78,36 @@ import {
   updateCloudPost,
 } from './services/studioApi';
 
+const WELCOME_PLAYED_SESSION_KEY = 'bufferplus_welcome_played_v1';
+
+function isMobileViewportOrApp(): boolean {
+  if (isNativeOrStandaloneApp()) return true;
+  if (typeof window === 'undefined') return false;
+  return window.innerWidth < 768;
+}
+
+function shouldPlayDesktopWelcome(needsOnboarding: boolean): boolean {
+  if (needsOnboarding || typeof window === 'undefined') return false;
+  if (isMobileViewportOrApp()) return false;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
+  try {
+    return sessionStorage.getItem(WELCOME_PLAYED_SESSION_KEY) !== '1';
+  } catch {
+    return false;
+  }
+}
+
+function markSessionWelcomePlayed(): void {
+  try {
+    sessionStorage.setItem(WELCOME_PLAYED_SESSION_KEY, '1');
+  } catch {
+    // ignore storage failures
+  }
+}
+
 const DEFAULT_SETTINGS: AppSettings = {
-  appName: 'AutoBuffer',
-  appSubtitle: 'Video Schedule Studio',
+  appName: 'BufferPlus',
+  appSubtitle: 'Giving Buffer the tools it needs',
   avatarUrl: '',
   theme: 'black',
   liquidGlass: true,
@@ -163,7 +191,6 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
   const [initialResetToken, setInitialResetToken] = useState<string | null>(() =>
     readResetTokenFromUrl()
   );
-  const [allowWebsiteOnMobile, setAllowWebsiteOnMobile] = useState(false);
   const [route, setRoute] = useState<AppRoute>(() => {
     const restored = restorePendingSpaPath();
     return parseRoute(restored || window.location.pathname);
@@ -218,7 +245,6 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
 
   // Modals & Drawers
   const [isKeyModalOpen, setIsKeyModalOpen] = useState(false);
-  const [keyModalInitialStep, setKeyModalInitialStep] = useState<1 | 2>(1);
   const [isUploadWizardOpen, setIsUploadWizardOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsInitialSection, setSettingsInitialSection] =
@@ -306,10 +332,9 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
 
       if (snapshot.preferences) {
         setSettings({
-          appName:
-            snapshot.preferences.appName || snapshot.user.companyName || DEFAULT_SETTINGS.appName,
-          appSubtitle: snapshot.preferences.appSubtitle || DEFAULT_SETTINGS.appSubtitle,
-          avatarUrl: snapshot.preferences.avatarUrl || '',
+          appName: DEFAULT_SETTINGS.appName,
+          appSubtitle: DEFAULT_SETTINGS.appSubtitle,
+          avatarUrl: '',
           theme: snapshot.preferences.theme || 'black',
           liquidGlass: snapshot.preferences.liquidGlass ?? true,
         });
@@ -323,10 +348,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
           setSavedAppearance(DEFAULT_APPEARANCE_SETTINGS);
         }
       } else {
-        setSettings({
-          ...DEFAULT_SETTINGS,
-          appName: snapshot.user.companyName || DEFAULT_SETTINGS.appName,
-        });
+        setSettings(DEFAULT_SETTINGS);
         setIsSidebarCollapsed(false);
         setCloudAppearance(DEFAULT_APPEARANCE_SETTINGS);
         setSavedAppearance(DEFAULT_APPEARANCE_SETTINGS);
@@ -356,7 +378,8 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
       }
 
       const needsOnboarding = snapshot.user.onboardingCompleted === false;
-      if (!needsOnboarding && options?.triggerWelcome !== false) {
+      if (options?.triggerWelcome && shouldPlayDesktopWelcome(needsOnboarding)) {
+        markSessionWelcomePlayed();
         setWelcomeState({
           active: true,
           isNewUser: Boolean(snapshot.isNewUser || !snapshot.user.hasSeenWelcome),
@@ -388,10 +411,19 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
           });
       }
 
-      // Redirect away from /login or /register straight to /dashboard after sign-in
+      // Redirect away from /login or /register straight back to pending roadmap action or /dashboard
       const activeRoute = parseRoute(window.location.pathname);
       if (!needsOnboarding && (activeRoute.kind === 'login' || activeRoute.kind === 'register')) {
-        navigateToPath('/dashboard', true);
+        const pendingRoadmap = peekPendingRoadmapAction();
+        if (pendingRoadmap) {
+          const returnPath =
+            pendingRoadmap.type === 'submit_suggestion'
+              ? '/roadmap/suggestions'
+              : `/roadmap/${encodeURIComponent(pendingRoadmap.itemSlug)}`;
+          navigateToPath(returnPath, true);
+        } else {
+          navigateToPath('/dashboard', true);
+        }
       }
     },
     [loadBufferBootstrap, pendingInviteCode, setAuthUser, setCloudAppearance, setSavedAppearance]
@@ -405,7 +437,9 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
     setNeedsAdminBootstrap(Boolean(snap.needsAdminBootstrap));
 
     if (snap.authenticated && snap.user) {
-      hydrateAuthenticatedSnapshot(snap, { triggerWelcome: false });
+      hydrateAuthenticatedSnapshot(snap, {
+        triggerWelcome: shouldPlayDesktopWelcome(snap.user.onboardingCompleted === false),
+      });
     } else {
       setAuthUser(null);
       setCloudAppearance(undefined);
@@ -448,10 +482,16 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
     setRateLimit({});
     setWelcomeState({ active: false, isNewUser: false });
     setSettings(DEFAULT_SETTINGS);
-    navigateToPath('/');
+    try {
+      sessionStorage.removeItem(WELCOME_PLAYED_SESSION_KEY);
+    } catch {
+      // ignore storage failures
+    }
+    navigateToPath('/register');
   };
 
   const handleWelcomeComplete = useCallback(() => {
+    markSessionWelcomePlayed();
     setWelcomeState((prev) => ({ ...prev, active: false }));
     if (authUser && !authUser.hasSeenWelcome) {
       markWelcomeAnimationSeen();
@@ -460,8 +500,17 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
   }, [authUser, setAuthUser]);
 
   const handleSaveSettings = async (newSettings: AppSettings) => {
-    setSettings(newSettings);
-    await saveCloudPreferences(newSettings);
+    const lockedSettings: AppSettings = {
+      ...newSettings,
+      appName: DEFAULT_SETTINGS.appName,
+      appSubtitle: DEFAULT_SETTINGS.appSubtitle,
+      avatarUrl: '',
+    };
+    setSettings(lockedSettings);
+    await saveCloudPreferences({
+      theme: lockedSettings.theme,
+      liquidGlass: lockedSettings.liquidGlass,
+    });
   };
 
   const handleToggleSidebarCollapse = () => {
@@ -523,23 +572,22 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
     return counts;
   }, [channels, scheduledPosts]);
 
-  const handleOpenKeyModal = (step: 1 | 2 = 1) => {
-    setKeyModalInitialStep(step);
+  const handleOpenKeyModal = () => {
     setIsKeyModalOpen(true);
   };
 
   const handleBufferConnected = (payload: {
     channels: BufferChannel[];
     rateLimit?: BufferRateLimitInfo;
+    maskedKey?: string;
   }) => {
     setChannels(payload.channels);
     if (payload.rateLimit) setRateLimit(payload.rateLimit);
-    setKeyStatus((prev) => ({ ...prev, hasBufferKey: true }));
-    setAppBanner(null);
-  };
-
-  const handleGeminiConnected = () => {
-    setKeyStatus((prev) => ({ ...prev, hasGeminiKey: true }));
+    setKeyStatus((prev) => ({
+      ...prev,
+      hasBufferKey: true,
+      bufferKeyMask: payload.maskedKey ?? prev.bufferKeyMask,
+    }));
     setAppBanner(null);
   };
 
@@ -730,24 +778,6 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
     }
   }, [authLoaded, authUser, initialResetToken, route.kind]);
 
-  // Distinct mobile/Capacitor app launch behavior:
-  // Returning authenticated users open the dashboard directly (or last safe /dashboard/* tab)
-  useEffect(() => {
-    if (!authLoaded || !authUser || initialResetToken) return;
-    if (isNativeOrStandaloneApp() && route.kind === 'public' && route.slug === 'home') {
-      let target = '/dashboard';
-      try {
-        const saved = localStorage.getItem('bufferplus_last_route');
-        if (saved && saved.startsWith('/dashboard') && !saved.startsWith('/dashboard/admin')) {
-          target = saved;
-        }
-      } catch {
-        // ignore storage errors
-      }
-      navigateToPath(target, true);
-    }
-  }, [authLoaded, authUser, initialResetToken, route]);
-
   // Persist last safe dashboard path for returning mobile sessions
   useEffect(() => {
     if (!authUser || route.kind !== 'dashboard' || route.tab === 'admin') return;
@@ -789,6 +819,8 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
       title = 'Suggestions — BufferPlus';
     } else if (route.kind === 'legal') {
       title = route.page === 'privacy' ? 'Privacy Policy — BufferPlus' : 'Terms of Service — BufferPlus';
+    } else if (route.kind === 'auth') {
+      title = 'Account Entry — BufferPlus';
     } else if (route.kind === 'login') {
       title = 'Sign In — BufferPlus';
     } else if (route.kind === 'register') {
@@ -808,11 +840,17 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
         material="frosted"
         enabled={glassEnabled}
         isLight={isLight}
-        className="px-6 py-3.5"
+        className="px-6 py-4 flex items-center gap-3"
       >
-        <span className="text-[13px] font-medium text-[var(--text-secondary)]">
-          Loading…
-        </span>
+        <BufferPlusLogo size={24} />
+        <div className="flex flex-col">
+          <span className="text-[13px] font-semibold tracking-tight text-[var(--text-primary)]">
+            BufferPlus
+          </span>
+          <span className="text-[11px] text-[var(--text-tertiary)]">
+            Loading workspace…
+          </span>
+        </div>
       </LiquidGlassSurface>
     </div>
   );
@@ -830,21 +868,49 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
     );
   }
 
-  // Distinct unauthenticated native Capacitor / installed mobile app welcome screen
-  if (
-    !authUser &&
-    !initialResetToken &&
-    isNativeOrStandaloneApp() &&
-    !allowWebsiteOnMobile &&
-    route.kind === 'public' &&
-    route.slug === 'home'
-  ) {
+  // Dedicated /auth entry page (when clicking the top-left BufferPlus logo)
+  if (route.kind === 'auth' && !initialResetToken) {
     return (
-      <MobileWelcomeScreen
-        onSignIn={() => navigateToPath('/login')}
-        onCreateAccount={() => navigateToPath('/register')}
-        onExploreWebsite={() => setAllowWebsiteOnMobile(true)}
-      />
+      <AnimatePresence mode="wait">
+        <motion.div
+          key="route-auth-entry"
+          initial={effectiveReduceMotion ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+        >
+          <MobileAppDownloadBanner />
+          <Suspense fallback={routeFallback}>
+            <AuthScreen
+              backendReachable={backendReachable}
+              backendStatus={backendStatus}
+              backendError={backendError}
+              needsAdminBootstrap={needsAdminBootstrap}
+              initialMode="register"
+              initialInviteCode={pendingInviteCode}
+              authenticatedUser={
+                authUser
+                  ? { displayName: authUser.displayName, email: authUser.email }
+                  : null
+              }
+              onContinueToDashboard={() => navigateToPath('/dashboard')}
+              onSignOut={handleLogout}
+              onBackToSite={() => navigateToPath('/')}
+              onModeChange={(nextMode) =>
+                navigateToPath(nextMode === 'register' ? '/register' : '/login', true)
+              }
+              onBackendConnected={bootSession}
+              onAuthenticated={(snapshot) =>
+                hydrateAuthenticatedSnapshot(snapshot, {
+                  triggerWelcome: shouldPlayDesktopWelcome(
+                    snapshot.user?.onboardingCompleted === false
+                  ),
+                })
+              }
+            />
+          </Suspense>
+        </motion.div>
+      </AnimatePresence>
     );
   }
 
@@ -920,7 +986,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
     );
   }
 
-  // Public Roadmap (/roadmap)
+  // Public Roadmap (/roadmap, /roadmap/:slug, /roadmap/suggestions, /roadmap/whats-new)
   if (route.kind === 'roadmap' && !initialResetToken) {
     return (
       <AnimatePresence mode="wait">
@@ -929,11 +995,14 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
           initial={effectiveReduceMotion ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
-          transition={{ duration: effectiveReduceMotion ? 0.1 : 0.35, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: effectiveReduceMotion ? 0.1 : 0.25, ease: [0.22, 1, 0.36, 1] }}
         >
           <Suspense fallback={routeFallback}>
             <RoadmapPage
+              initialTab={route.tab || 'board'}
+              initialItemSlug={route.itemSlug}
               isAuthenticated={Boolean(authUser)}
+              userRole={authUser?.role}
               userDisplayName={authUser?.displayName}
               onNavigate={navigateToPath}
             />
@@ -1037,6 +1106,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
           exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
           transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
         >
+          <MobileAppDownloadBanner />
           <Suspense fallback={routeFallback}>
             <AuthScreen
               backendReachable={backendReachable}
@@ -1044,14 +1114,16 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
               backendError={backendError}
               needsAdminBootstrap={needsAdminBootstrap}
               initialResetToken={initialResetToken}
-              initialMode={route.kind === 'register' ? 'register' : 'login'}
+              initialMode={route.kind === 'login' ? 'login' : 'register'}
               initialInviteCode={pendingInviteCode}
               onBackToSite={() => navigateToPath('/')}
               onModeChange={(nextMode) => navigateToPath(nextMode === 'register' ? '/register' : '/login', true)}
               onBackendConnected={bootSession}
               onAuthenticated={(snapshot) =>
                 hydrateAuthenticatedSnapshot(snapshot, {
-                  triggerWelcome: Boolean(snapshot.user && !snapshot.user.hasSeenWelcome),
+                  triggerWelcome: shouldPlayDesktopWelcome(
+                    snapshot.user?.onboardingCompleted === false
+                  ),
                 })
               }
             />
@@ -1083,13 +1155,15 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
             setKeyStatus(nextKeys);
             if (nextChannels) setChannels(nextChannels);
             if (importedPosts) setScheduledPosts(importedPosts);
-            setSettings((prev) => ({
-              ...prev,
-              appName: user.companyName || prev.appName,
+            setSettings({
+              appName: DEFAULT_SETTINGS.appName,
+              appSubtitle: DEFAULT_SETTINGS.appSubtitle,
+              avatarUrl: '',
               theme: toStudioTheme(nextApp.appearanceMode),
               liquidGlass: nextApp.enableLiquidGlass,
-            }));
-            if (!user.hasSeenWelcome) {
+            });
+            if (shouldPlayDesktopWelcome(false)) {
+              markSessionWelcomePlayed();
               setWelcomeState({ active: true, isNewUser: true });
             }
           }}
@@ -1117,23 +1191,22 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
           <AdminDashboard
             currentUser={authUser}
             onBackToStudio={navigateToStudio}
+            onLogoClick={() => navigateToPath('/')}
             onLogout={handleLogout}
           />
         </Suspense>
       ) : (
         <div className="h-screen w-screen flex flex-col md:flex-row font-sans overflow-hidden select-none">
-          {/* Quick API Key Modal (when triggered later from settings/banner) */}
+          {/* Quick Buffer Key Modal (when triggered later from settings/banner) */}
           <Suspense fallback={null}>
             <OnboardingModal
               isOpen={isKeyModalOpen}
               isFirstVisitBlocking={false}
-              initialStep={keyModalInitialStep}
               keyStatus={keyStatus}
               theme={studioTheme}
               liquidGlass={glassEnabled}
               onClose={() => setIsKeyModalOpen(false)}
               onBufferConnected={handleBufferConnected}
-              onGeminiConnected={handleGeminiConnected}
               onKeyCleared={handleKeyCleared}
             />
           </Suspense>
@@ -1164,31 +1237,15 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleSelectTab('home')}
+                    onClick={() => navigateToPath('/')}
                     className="flex items-center gap-2 min-w-0 cursor-pointer"
-                    aria-label="Go to Dashboard"
+                    aria-label="BufferPlus home"
                   >
-                    <div
-                      className={`w-7 h-7 rounded-[9px] font-semibold flex items-center justify-center text-[12px] overflow-hidden shrink-0 ${
-                        isLight ? 'bg-[#1d1d1f] text-white' : 'bg-white/95 text-[#0b0d12]'
-                      }`}
-                    >
-                      {settings.avatarUrl ? (
-                        <img
-                          src={settings.avatarUrl}
-                          alt="Logo"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <BufferPlusLogo
-                          size={18}
-                          markColor={isLight ? '#FFFFFF' : '#0B0D12'}
-                          sparkleColor={isLight ? '#FFFFFF' : '#0B0D12'}
-                        />
-                      )}
+                    <div className="w-7 h-7 rounded-[9px] flex items-center justify-center border border-[var(--divider-subtle)] bg-[var(--control-bg)] overflow-hidden shrink-0">
+                      <BufferPlusLogo size={18} />
                     </div>
                     <span className="font-semibold text-[14px] tracking-[-0.015em] truncate text-[var(--text-primary)]">
-                      {settings.appName}
+                      BufferPlus
                     </span>
                   </button>
                 </div>
@@ -1257,6 +1314,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
               organizations={organizations}
               activeOrgId={activeOrgId}
               onOpenOrganizations={() => setIsOrgModalOpen(true)}
+              onLogoClick={() => navigateToPath('/')}
             />
 
             {/* Floating Mobile Dock */}
@@ -1270,7 +1328,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
 
             {/* Main Workspace Viewport */}
             <main className="flex-1 flex flex-col h-full overflow-hidden relative">
-              {(!keyStatus.hasBufferKey || !keyStatus.hasGeminiKey) && (
+              {!keyStatus.hasBufferKey && (
                 <div className="px-4 sm:px-7 pt-3 shrink-0">
                   <LiquidGlassSurface
                     material="frosted"
@@ -1280,20 +1338,16 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                     style={{ borderRadius: '14px' }}
                   >
                     <span className="text-[var(--text-secondary)]">
-                      {!keyStatus.hasBufferKey && !keyStatus.hasGeminiKey
-                        ? 'Connect your Buffer and Gemini API keys to sync channels and analyze videos.'
-                        : !keyStatus.hasBufferKey
-                        ? 'Connect your Buffer API key to load your channels and schedule.'
-                        : 'Connect your Gemini API key to generate grounded video titles automatically.'}
+                      Connect your Buffer API key to load your channels, queue slots, and analytics.
                     </span>
                     <LiquidGlassButton
                       size="sm"
                       variant="accent"
                       isLight={isLight}
                       liquidGlass={glassEnabled}
-                      onClick={() => handleOpenKeyModal(!keyStatus.hasBufferKey ? 1 : 2)}
+                      onClick={() => handleOpenKeyModal()}
                     >
-                      Connect Keys
+                      Connect Buffer
                     </LiquidGlassButton>
                   </LiquidGlassSurface>
                 </div>

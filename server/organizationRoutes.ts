@@ -2,10 +2,94 @@ import crypto from 'crypto';
 import type { Express, Request, Response } from 'express';
 import multer from 'multer';
 import { getClientIp, requireAuth } from './authRoutes.js';
-import { generateOpaqueToken, hashToken } from './crypto.js';
-import { getDb, initDatabase, recordAuditLog } from './db.js';
+import { encryptSecret, generateOpaqueToken, hashToken, maskSecret } from './crypto.js';
+import { getDb, initDatabase, recordAuditLog, setUserBufferToken } from './db.js';
+import { fetchBufferBootstrap } from './bufferService.js';
+import { redactSecrets } from './cookies.js';
 import { sanitizePlainText, sanitizeSafeImageUrl } from './sanitize.js';
-import type { OrganizationRole } from '../src/types/platform.js';
+import type { OrganizationRole, SharedTeamResourcesSummary } from '../src/types/platform.js';
+
+export async function loadOrgSharedResourceSummary(
+  organizationId: string
+): Promise<SharedTeamResourcesSummary> {
+  const db = getDb();
+  let sharedBufferConnectionCount = 0;
+  let sharedChannelCount = 0;
+  let hasSharedGemini = false;
+  const sharedAiProviders: string[] = [];
+  let allowMemberUseTeamKeys = true;
+
+  try {
+    const connRes = await db.execute({
+      sql: `SELECT COUNT(*) AS cnt FROM organization_buffer_connections WHERE organization_id = ?`,
+      args: [organizationId],
+    });
+    sharedBufferConnectionCount = Number(connRes.rows[0]?.cnt || 0);
+  } catch {
+    // Table may not exist yet in legacy tests
+  }
+
+  try {
+    const chRes = await db.execute({
+      sql: `SELECT COUNT(*) AS cnt FROM organization_buffer_channels WHERE organization_id = ?`,
+      args: [organizationId],
+    });
+    sharedChannelCount = Number(chRes.rows[0]?.cnt || 0);
+  } catch {
+    // Fallback to user_channels count below
+  }
+
+  if (sharedChannelCount === 0) {
+    try {
+      const legCh = await db.execute({
+        sql: `SELECT COUNT(*) AS cnt FROM user_channels WHERE organization_id = ?`,
+        args: [organizationId],
+      });
+      sharedChannelCount = Number(legCh.rows[0]?.cnt || 0);
+    } catch {
+      // ignore
+    }
+  }
+
+  try {
+    const setRes = await db.execute({
+      sql: `SELECT allow_member_use_team_keys FROM organization_ai_settings WHERE organization_id = ? LIMIT 1`,
+      args: [organizationId],
+    });
+    if (setRes.rows.length > 0) {
+      allowMemberUseTeamKeys = Boolean(setRes.rows[0].allow_member_use_team_keys);
+    }
+  } catch {
+    // ignore
+  }
+
+  if (allowMemberUseTeamKeys) {
+    try {
+      const aiRes = await db.execute({
+        sql: `SELECT provider FROM organization_ai_credentials WHERE organization_id = ?`,
+        args: [organizationId],
+      });
+      for (const r of aiRes.rows) {
+        const p = String(r.provider || '').toLowerCase();
+        if (p && !sharedAiProviders.includes(p)) {
+          sharedAiProviders.push(p);
+        }
+        if (p === 'gemini') hasSharedGemini = true;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return {
+    hasSharedBuffer: sharedBufferConnectionCount > 0 || sharedChannelCount > 0,
+    sharedBufferConnectionCount,
+    sharedChannelCount,
+    hasSharedGemini,
+    sharedAiProviders,
+    allowMemberUseTeamKeys,
+  };
+}
 
 const LOGO_MAX_BYTES = 512 * 1024; // 512 KB logo limit
 const logoUpload = multer({
@@ -815,18 +899,23 @@ export function registerOrganizationRoutes(app: Express) {
         return res.json({ valid: false, reason: 'This invitation has reached its usage limit.' });
       }
 
+      const orgId = String(row.organization_id);
+      const sharedResources = await loadOrgSharedResourceSummary(orgId);
+
       return res.json({
         valid: true,
+        organizationId: orgId,
         organizationName: String(row.org_name),
         organizationDescription: String(row.org_desc || ''),
         organizationLogoUrl: mapOrgLogoUrl(
-          String(row.organization_id),
+          orgId,
           String(row.org_logo || ''),
           Boolean(row.has_blob)
         ),
         role: String(row.role) as OrganizationRole,
         expiresAt: row.expires_at != null ? Number(row.expires_at) : null,
         remainingUses: Math.max(0, maxUses - usesCount),
+        sharedResources,
       });
     } catch {
       return res.status(500).json({ valid: false, reason: 'Could not verify invitation right now.' });
@@ -956,9 +1045,12 @@ export function registerOrganizationRoutes(app: Express) {
         };
       });
 
+      const sharedResources = await loadOrgSharedResourceSummary(outcome.organizationId);
+
       return res.json({
         success: true,
         ...outcome,
+        sharedResources,
       });
     } catch (err: any) {
       if (err instanceof HttpFlowError) {
@@ -1049,6 +1141,42 @@ export function registerOrganizationRoutes(app: Express) {
         });
       }
 
+      const rawToken =
+        typeof req.body?.bufferToken === 'string'
+          ? req.body.bufferToken.trim()
+          : typeof req.body?.bufferApiKey === 'string'
+          ? req.body.bufferApiKey.trim()
+          : '';
+      const cleanedToken = rawToken.toLowerCase().startsWith('bearer ')
+        ? rawToken.slice(7).trim()
+        : rawToken;
+
+      if (!cleanedToken) {
+        return res.status(400).json({
+          success: false,
+          errorCode: 'BUFFER_KEY_REQUIRED',
+          error: 'A valid Buffer API key is required to create a new team workspace.',
+        });
+      }
+
+      let verifiedBuffer: Awaited<ReturnType<typeof fetchBufferBootstrap>>;
+      try {
+        verifiedBuffer = await fetchBufferBootstrap(cleanedToken, { forceRefresh: true });
+      } catch (err: any) {
+        const status = err?.statusCode === 429 ? 429 : 401;
+        return res.status(status).json({
+          success: false,
+          errorCode: status === 429 ? 'BUFFER_RATE_LIMITED' : 'INVALID_BUFFER_KEY',
+          error:
+            status === 401
+              ? 'Buffer API key could not be verified. Check your key and try again.'
+              : redactSecrets(
+                  err?.message || 'Buffer API key could not be verified right now.',
+                  [cleanedToken]
+                ),
+        });
+      }
+
       const orgId = crypto.randomUUID();
       const now = Date.now();
       const slug = slugifyOrgName(name);
@@ -1069,8 +1197,71 @@ export function registerOrganizationRoutes(app: Express) {
         });
       });
 
+      // Persist the verified Buffer token encrypted server-side for the new team
+      const db = getDb();
+      const connId = crypto.randomUUID();
+      await setUserBufferToken(req.authUser!.id, cleanedToken);
+      try {
+        await db.execute({
+          sql: `INSERT INTO organization_buffer_connections
+                (id, organization_id, owner_user_id, label, token_enc, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 'connected', ?, ?)`,
+          args: [
+            connId,
+            orgId,
+            req.authUser!.id,
+            'Primary Buffer Connection',
+            encryptSecret(cleanedToken),
+            now,
+            now,
+          ],
+        });
+        for (const ch of verifiedBuffer.channels) {
+          if (!ch?.id) continue;
+          const chId = String(ch.id);
+          const enriched = JSON.stringify({ ...ch, connectionId: connId });
+          await db.execute({
+            sql: `INSERT INTO organization_buffer_channels
+                  (organization_id, connection_id, channel_id, owner_user_id, data_json, updated_at)
+                  VALUES (?, ?, ?, ?, ?, ?)
+                  ON CONFLICT(organization_id, channel_id) DO UPDATE SET
+                    connection_id = excluded.connection_id,
+                    owner_user_id = excluded.owner_user_id,
+                    data_json = excluded.data_json,
+                    updated_at = excluded.updated_at`,
+            args: [orgId, connId, chId, req.authUser!.id, enriched, now],
+          });
+          await db.execute({
+            sql: `INSERT INTO user_channels (id, user_id, organization_id, data_json, updated_at)
+                  VALUES (?, ?, ?, ?, ?)
+                  ON CONFLICT(organization_id, id) DO UPDATE SET
+                    data_json = excluded.data_json,
+                    updated_at = excluded.updated_at`,
+            args: [chId, req.authUser!.id, orgId, enriched, now],
+          });
+        }
+      } catch {
+        // Fallback: keep personal channel sync if enhancement tables are absent in minimal test DB
+        for (const ch of verifiedBuffer.channels) {
+          if (!ch?.id) continue;
+          await db.execute({
+            sql: `INSERT INTO user_channels (id, user_id, organization_id, data_json, updated_at)
+                  VALUES (?, ?, ?, ?, ?)
+                  ON CONFLICT(organization_id, id) DO UPDATE SET
+                    data_json = excluded.data_json,
+                    updated_at = excluded.updated_at`,
+            args: [String(ch.id), req.authUser!.id, orgId, JSON.stringify(ch), now],
+          });
+        }
+      }
+
       return res.status(201).json({
         success: true,
+        bufferConnection: {
+          connected: true,
+          maskedKey: maskSecret(cleanedToken),
+          channelCount: verifiedBuffer.channels.length,
+        },
         organization: {
           id: orgId,
           name,

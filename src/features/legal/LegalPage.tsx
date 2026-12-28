@@ -11,6 +11,7 @@ import {
 import { useAppearance } from '../../context/AppearanceContext';
 import { LiquidGlassSurface } from '../../components/LiquidGlassSurface';
 import { LiquidGlassButton } from '../../components/LiquidGlassButton';
+import { BufferPlusLogo } from '../../components/BufferPlusLogo';
 
 interface LegalPageProps {
   page: 'privacy' | 'terms';
@@ -57,21 +58,24 @@ export const LegalPage: React.FC<LegalPageProps> = ({
             className="px-4 sm:px-5 h-14 flex items-center justify-between gap-3 rounded-[18px]"
             style={{ borderRadius: '18px' }}
           >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <LiquidGlassButton
-                variant="ghost"
-                size="sm"
-                isLight={isLight}
-                liquidGlass={appearance.enableLiquidGlass}
-                icon={<ArrowLeft className="w-3.5 h-3.5" />}
-                onClick={() => onNavigate(isAuthenticated ? '/dashboard' : '/')}
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => onNavigate('/')}
+                className="flex items-center gap-2 shrink-0 cursor-pointer group"
+                aria-label="BufferPlus home"
               >
-                {isAuthenticated ? 'Dashboard' : 'Home'}
-              </LiquidGlassButton>
-              <span className="hidden sm:inline text-[13px] font-medium text-[var(--text-tertiary)]">
+                <div className="w-7 h-7 rounded-[9px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center transition-transform group-hover:scale-[1.03]">
+                  <BufferPlusLogo size={17} />
+                </div>
+                <span className="hidden sm:inline text-[13.5px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+                  BufferPlus
+                </span>
+              </button>
+              <span className="text-[13px] font-medium text-[var(--text-tertiary)]">
                 ·
               </span>
-              <span className="hidden sm:inline text-[13px] font-semibold truncate">
+              <span className="text-[13px] font-semibold truncate">
                 {doc.title}
               </span>
             </div>
@@ -115,7 +119,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({
             <div className="space-y-0.5 text-[var(--text-primary)]">
               <p className="font-semibold">Draft document — attorney review required</p>
               <p className="text-[var(--text-secondary)]">
-                Technical practices reflect the current AutoBuffer Studio codebase. Replace all{' '}
+                Technical practices reflect the current BufferPlus codebase. Replace all{' '}
                 <code className="font-mono text-[11.5px]">[PLACEHOLDER]</code> entries with your verified legal entity, address, contact email, retention periods, and governing law before publishing live.
               </p>
             </div>
@@ -162,7 +166,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({
                     ) : (
                       <FileText className="w-4 h-4" />
                     )}
-                    <span>AutoBuffer Studio Legal</span>
+                    <span>BufferPlus Legal</span>
                   </div>
                   <h1 className="text-[28px] sm:text-[34px] apple-title text-[var(--text-primary)]">
                     {doc.title}
@@ -203,7 +207,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({
                 </div>
 
                 <footer className="pt-6 border-t border-[var(--divider-subtle)] flex flex-wrap items-center justify-between gap-3 text-[12px] text-[var(--text-tertiary)]">
-                  <span>AutoBuffer Studio · Draft Policy ({LEGAL_POLICY_VERSION})</span>
+                  <span>BufferPlus · Draft Policy ({LEGAL_POLICY_VERSION})</span>
                   <div className="flex items-center gap-4">
                     <button
                       type="button"

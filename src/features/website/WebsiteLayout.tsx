@@ -4,6 +4,7 @@ import { ArrowRight, Menu, X } from 'lucide-react';
 import { useAppearance } from '../../context/AppearanceContext';
 import { isExternalHref, navigateToPath } from '../../utils/router';
 import { BufferPlusLogo } from '../../components/BufferPlusLogo';
+import { MobileAppDownloadBanner } from '../../components/MobileAppDownloadBanner';
 
 export interface WebsiteLayoutProps {
   activePath: string;
@@ -54,6 +55,7 @@ export const WebsiteLayout: React.FC<WebsiteLayoutProps> = ({
 
   return (
     <div className="min-h-screen flex flex-col relative z-10 text-white selection:bg-white selection:text-[#0C0D10]">
+      <MobileAppDownloadBanner />
       {/* Header Navigation */}
       <header className="sticky top-0 z-40 px-3 sm:px-6 pt-3 sm:pt-4">
         <div className="max-w-7xl mx-auto liquid-glass rounded-2xl border border-white/[0.14] px-4 sm:px-5 h-16 flex items-center justify-between gap-4 shadow-[0_18px_48px_rgba(0,0,0,0.34)]">
@@ -62,6 +64,7 @@ export const WebsiteLayout: React.FC<WebsiteLayoutProps> = ({
             type="button"
             onClick={() => go('/')}
             className="flex items-center gap-2.5 shrink-0 cursor-pointer group"
+            aria-label="BufferPlus home"
           >
             <div className="w-8 h-8 rounded-xl bg-white text-[#0C0D10] flex items-center justify-center shadow-sm">
               <BufferPlusLogo size={20} markColor="#0C0D10" sparkleColor="#0C0D10" />
@@ -75,11 +78,15 @@ export const WebsiteLayout: React.FC<WebsiteLayoutProps> = ({
           <nav className="hidden lg:flex items-center gap-1" aria-label="Primary navigation">
             {PRIMARY_NAV_LINKS.map((link) => {
               const active = isNavActive(link.href);
+              const isRoadmapLink = link.href === '/roadmap';
               return (
                 <a
                   key={link.id}
                   href={link.href}
+                  target={isRoadmapLink ? '_blank' : undefined}
+                  rel={isRoadmapLink ? 'noopener noreferrer' : undefined}
                   onClick={(e) => {
+                    if (isRoadmapLink) return;
                     e.preventDefault();
                     go(link.href);
                   }}
@@ -150,6 +157,24 @@ export const WebsiteLayout: React.FC<WebsiteLayoutProps> = ({
             >
               {PRIMARY_NAV_LINKS.map((link) => {
                 const active = isNavActive(link.href);
+                if (link.href === '/roadmap') {
+                  return (
+                    <a
+                      key={link.id}
+                      href="/roadmap"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={`block w-full text-left px-4 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-white/[0.14] text-white'
+                          : 'text-white/75 hover:bg-white/[0.08] hover:text-white'
+                      }`}
+                    >
+                      {link.label}
+                    </a>
+                  );
+                }
                 return (
                   <button
                     key={link.id}
@@ -226,8 +251,9 @@ export const WebsiteLayout: React.FC<WebsiteLayoutProps> = ({
             <div className="md:col-span-5 space-y-3">
               <button
                 type="button"
-                onClick={() => go(isAuthenticated ? '/dashboard' : '/')}
+                onClick={() => go('/')}
                 className="flex items-center gap-2.5 cursor-pointer group"
+                aria-label="BufferPlus home"
               >
                 <div className="w-7 h-7 rounded-lg bg-white text-[#0C0D10] flex items-center justify-center">
                   <BufferPlusLogo size={18} markColor="#0C0D10" sparkleColor="#0C0D10" />
@@ -273,16 +299,28 @@ export const WebsiteLayout: React.FC<WebsiteLayoutProps> = ({
                     { label: 'Suggestions', href: '/suggestions' },
                     { label: 'FAQ', href: '/faq' },
                     { label: 'Contact', href: '/contact' },
-                  ].map((item) => (
-                    <button
-                      key={item.href}
-                      type="button"
-                      onClick={() => go(item.href)}
-                      className="text-xs text-white/68 hover:text-white transition-colors cursor-pointer"
-                    >
-                      {item.label}
-                    </button>
-                  ))}
+                  ].map((item) =>
+                    item.href === '/roadmap' ? (
+                      <a
+                        key={item.href}
+                        href="/roadmap"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs text-white/68 hover:text-white transition-colors cursor-pointer"
+                      >
+                        {item.label}
+                      </a>
+                    ) : (
+                      <button
+                        key={item.href}
+                        type="button"
+                        onClick={() => go(item.href)}
+                        className="text-xs text-white/68 hover:text-white transition-colors cursor-pointer"
+                      >
+                        {item.label}
+                      </button>
+                    )
+                  )}
                 </div>
               </div>
 

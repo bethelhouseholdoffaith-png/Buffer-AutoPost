@@ -244,14 +244,15 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                   </p>
                 </div>
                 <div className="lg:col-span-4 flex flex-col sm:flex-row lg:flex-col gap-3 lg:items-end">
-                  <button
-                    type="button"
-                    onClick={() => go('/roadmap')}
+                  <a
+                    href="/roadmap"
+                    target="_blank"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center justify-center gap-2 rounded-2xl px-5 py-3 text-sm font-semibold bg-white text-[#0C0D10] hover:bg-white/90 transition-colors cursor-pointer"
                   >
                     <Smartphone className="w-4 h-4" />
                     <span>View Release Roadmap</span>
-                  </button>
+                  </a>
                   <button
                     type="button"
                     onClick={() => go('/faq')}

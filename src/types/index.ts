@@ -61,6 +61,10 @@ export interface KeyStatus {
   hasGeminiKey: boolean;
   hasOpenaiKey?: boolean;
   hasDeepseekKey?: boolean;
+  bufferKeyMask?: string | null;
+  geminiKeyMask?: string | null;
+  openaiKeyMask?: string | null;
+  deepseekKeyMask?: string | null;
 }
 
 export type UserRole = 'user' | 'admin';

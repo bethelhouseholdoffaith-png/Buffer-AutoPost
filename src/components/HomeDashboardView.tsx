@@ -49,7 +49,7 @@ interface HomeDashboardViewProps {
   onEditPost: (post: ScheduledPostItem) => void;
   onOpenUpload: () => void;
   onOpenSettings: () => void;
-  onOpenKeyModal: (step?: 1 | 2) => void;
+  onOpenKeyModal: () => void;
   onNavigateTab: (tab: StudioTab) => void;
 }
 
@@ -243,21 +243,7 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
         actionLabel: 'Connect',
         onAction: () => {
           setIsAlertsOpen(false);
-          onOpenKeyModal(1);
-        },
-      });
-    }
-
-    if (!keyStatus.hasGeminiKey) {
-      list.push({
-        id: 'missing-gemini',
-        severity: 'info',
-        title: 'Gemini AI disconnected',
-        detail: 'Connect Gemini to unlock automated video analysis.',
-        actionLabel: 'Connect',
-        onAction: () => {
-          setIsAlertsOpen(false);
-          onOpenKeyModal(2);
+          onOpenKeyModal();
         },
       });
     }
@@ -565,8 +551,8 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
         </div>
       </motion.div>
 
-      {/* Onboarding Prompts for Unconfigured Accounts */}
-      {(isBrandNewUser || !keyStatus.hasBufferKey || !keyStatus.hasGeminiKey) && (
+      {/* Buffer Setup Prompt for Unconfigured Accounts */}
+      {(isBrandNewUser || !keyStatus.hasBufferKey) && (
         <LiquidGlassSurface
           material="frosted"
           enabled={glassEnabled}
@@ -577,15 +563,13 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
             <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
               <KeyRound className="w-4 h-4 text-[var(--accent)] shrink-0" />
               <span>
-                {isBrandNewUser
-                  ? 'Finish setting up your studio workspace'
-                  : !keyStatus.hasBufferKey
+                {!keyStatus.hasBufferKey
                   ? 'Connect Buffer to sync social accounts and analytics'
-                  : 'Connect Gemini to enable automated video analysis'}
+                  : 'Your studio workspace is ready'}
               </span>
             </div>
             <p className="text-[12.5px] text-[var(--text-secondary)]">
-              API credentials are encrypted on the backend and scoped to your account.
+              API credentials are encrypted on the server and scoped to your workspace.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
@@ -595,20 +579,9 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
                 variant="accent"
                 isLight={isLight}
                 liquidGlass={glassEnabled}
-                onClick={() => onOpenKeyModal(1)}
+                onClick={() => onOpenKeyModal()}
               >
                 Connect Buffer
-              </LiquidGlassButton>
-            )}
-            {!keyStatus.hasGeminiKey && (
-              <LiquidGlassButton
-                size="sm"
-                variant="secondary"
-                isLight={isLight}
-                liquidGlass={glassEnabled}
-                onClick={() => onOpenKeyModal(2)}
-              >
-                Connect Gemini
               </LiquidGlassButton>
             )}
           </div>
@@ -848,7 +821,7 @@ export const HomeDashboardView: React.FC<HomeDashboardViewProps> = ({
                     variant="secondary"
                     isLight={isLight}
                     liquidGlass={glassEnabled}
-                    onClick={() => onOpenKeyModal(1)}
+                    onClick={() => onOpenKeyModal()}
                   >
                     Connect Buffer
                   </LiquidGlassButton>

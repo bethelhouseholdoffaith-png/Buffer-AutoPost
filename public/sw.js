@@ -1,11 +1,13 @@
-const CACHE_NAME = 'autobuffer-pwa-v3';
+const CACHE_NAME = 'bufferplus-pwa-v4';
 const STATIC_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './icons/icon-192.jpg',
-  './icons/icon-512.jpg',
-  './icons/apple-touch-icon.jpg',
+  './icons/favicon.svg',
+  './icons/bufferplus-logo.svg',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/apple-touch-icon.png',
   './wallpapers/mountain-twilight.jpg',
   './wallpapers/architectural-glass.jpg',
   './wallpapers/ocean-aurora.jpg',

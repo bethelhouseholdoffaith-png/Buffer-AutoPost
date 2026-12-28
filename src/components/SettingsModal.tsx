@@ -42,6 +42,7 @@ import {
   LiquidGlassToggle,
 } from './LiquidGlassPrimitives';
 import { PlatformIcon } from './PlatformIcon';
+import { BufferPlusLogo } from './BufferPlusLogo';
 import { useAppearance } from '../context/AppearanceContext';
 import { navigateToPath } from '../utils/router';
 import { TeamConnectionsPanel } from '../features/settings/TeamConnectionsPanel';
@@ -104,7 +105,7 @@ interface SettingsModalProps {
   channels: BufferChannel[];
   onChannelsUpdated: (channels: BufferChannel[]) => void;
   rateLimit?: BufferRateLimitInfo;
-  onOpenKeyOnboarding: (step: 1 | 2) => void;
+  onOpenKeyOnboarding: () => void;
   onClearIntegrationKey: (target: 'buffer' | 'gemini' | 'openai' | 'deepseek') => Promise<void>;
   onRuntimeChanged?: () => void;
 }
@@ -191,11 +192,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [themeSubpage, setThemeSubpage] = useState<'overview' | 'custom'>('overview');
 
   // Studio Profile
-  const [appName, setAppName] = useState(settings.appName || 'AutoBuffer');
-  const [appSubtitle, setAppSubtitle] = useState(
-    settings.appSubtitle || 'Video Schedule Studio'
-  );
-  const [avatarUrl, setAvatarUrl] = useState(settings.avatarUrl || '');
+  const [appName, setAppName] = useState('BufferPlus');
+  const [appSubtitle, setAppSubtitle] = useState('Giving Buffer the tools it needs');
+  const [avatarUrl, setAvatarUrl] = useState('');
 
   // Live Appearance Studio Draft
   const [draftAppearance, setDraftAppearance] = useState<AppearanceSettings>(savedAppearance);
@@ -240,6 +239,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     deepseek: '',
   });
   const [editingProviderKey, setEditingProviderKey] = useState<'gemini' | 'openai' | 'deepseek' | null>(null);
+  const [confirmRemoveTarget, setConfirmRemoveTarget] = useState<
+    'buffer' | 'gemini' | 'openai' | 'deepseek' | null
+  >(null);
   const [providerBusy, setProviderBusy] = useState<ConcreteAiTitleProvider | null>(null);
   const [providerFeedback, setProviderFeedback] = useState<
     Partial<Record<ConcreteAiTitleProvider, { ok: boolean; message: string }>>
@@ -250,9 +252,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setActiveTab(initialSection || 'themes');
       setThemeSubpage('overview');
 
-      setAppName(settings.appName || 'AutoBuffer');
-      setAppSubtitle(settings.appSubtitle || 'Video Schedule Studio');
-      setAvatarUrl(settings.avatarUrl || '');
+      setAppName('BufferPlus');
+      setAppSubtitle('Giving Buffer the tools it needs');
+      setAvatarUrl('');
       setDraftAppearance({
         ...savedAppearance,
         preset: normalizePresetId(savedAppearance.preset),
@@ -273,6 +275,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setPasswordErr(null);
 
       setEditingProviderKey(null);
+      setConfirmRemoveTarget(null);
       setProviderInputs({ gemini: '', openai: '', deepseek: '' });
       setProviderFeedback({});
 
@@ -352,9 +355,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     try {
       await commitAppearance(draftAppearance);
       onSaveSettings({
-        appName: appName.trim() || 'AutoBuffer',
-        appSubtitle: appSubtitle.trim() || 'Video Schedule Studio',
-        avatarUrl,
+        appName: 'BufferPlus',
+        appSubtitle: 'Giving Buffer the tools it needs',
+        avatarUrl: '',
         theme: toStudioTheme(draftAppearance.appearanceMode),
         liquidGlass: draftAppearance.enableLiquidGlass,
       });
@@ -420,9 +423,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleSaveStudio = () => {
     onSaveSettings({
-      appName: appName.trim() || 'AutoBuffer',
-      appSubtitle: appSubtitle.trim() || 'Video Schedule Studio',
-      avatarUrl,
+      appName: 'BufferPlus',
+      appSubtitle: 'Giving Buffer the tools it needs',
+      avatarUrl: '',
       theme: toStudioTheme(draftAppearance.appearanceMode),
       liquidGlass: draftAppearance.enableLiquidGlass,
     });
@@ -488,6 +491,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setClearingTarget(target);
     await onClearIntegrationKey(target);
     setClearingTarget(null);
+    setConfirmRemoveTarget(null);
     if (target !== 'buffer') {
       setProviderFeedback((prev) => ({
         ...prev,
@@ -547,10 +551,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       hasGeminiKey: provider === 'gemini' ? true : keyStatus.hasGeminiKey,
       hasOpenaiKey: provider === 'openai' ? true : keyStatus.hasOpenaiKey,
       hasDeepseekKey: provider === 'deepseek' ? true : keyStatus.hasDeepseekKey,
+      geminiKeyMask: provider === 'gemini' ? (res.maskedKey ?? keyStatus.geminiKeyMask) : keyStatus.geminiKeyMask,
+      openaiKeyMask: provider === 'openai' ? (res.maskedKey ?? keyStatus.openaiKeyMask) : keyStatus.openaiKeyMask,
+      deepseekKeyMask: provider === 'deepseek' ? (res.maskedKey ?? keyStatus.deepseekKeyMask) : keyStatus.deepseekKeyMask,
     };
     onKeyStatusUpdated?.(updatedStatus);
     setProviderInputs((prev) => ({ ...prev, [provider]: '' }));
     setEditingProviderKey(null);
+    setConfirmRemoveTarget(null);
     setProviderFeedback((prev) => ({
       ...prev,
       [provider]: {
@@ -1396,6 +1404,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     const feedback = providerFeedback[card.id];
                     const busy = providerBusy === card.id;
                     const isEditingKey = card.id !== 'cloudflare' && editingProviderKey === card.id;
+                    const maskedPreview =
+                      card.id === 'gemini'
+                        ? keyStatus.geminiKeyMask
+                        : card.id === 'openai'
+                        ? keyStatus.openaiKeyMask
+                        : card.id === 'deepseek'
+                        ? keyStatus.deepseekKeyMask
+                        : null;
+                    const confirmingRemoval =
+                      card.id !== 'cloudflare' && confirmRemoveTarget === card.id;
                     const modelLabel =
                       aiStatus?.titleProviders?.[card.id]?.model || card.defaultModel;
 
@@ -1404,9 +1422,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={card.id}
                         className="p-4 rounded-[14px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] space-y-3"
                       >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
+                        <div className="flex items-start justify-between gap-3 flex-wrap">
+                          <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
+                              {card.id === 'gemini' && (
+                                <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                              )}
                               <span className="text-[13.5px] font-semibold text-[var(--text-primary)]">
                                 {card.label}
                               </span>
@@ -1426,9 +1447,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <p className="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
                               {card.description}
                             </p>
-                            <p className="text-[11px] font-mono text-[var(--text-tertiary)] mt-1">
-                              Model: {modelLabel}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-3 mt-1">
+                              <p className="text-[11px] font-mono text-[var(--text-tertiary)]">
+                                Model: {modelLabel}
+                              </p>
+                              {connected && maskedPreview && (
+                                <p className="text-[11px] font-mono text-[var(--text-secondary)]">
+                                  Saved key: {maskedPreview}
+                                </p>
+                              )}
+                            </div>
                           </div>
 
                           <div className="flex items-center gap-1.5 shrink-0">
@@ -1450,11 +1478,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   variant="primary"
                                   isLight={isLight}
                                   liquidGlass={glassEnabled}
-                                  onClick={() =>
+                                  onClick={() => {
+                                    setConfirmRemoveTarget(null);
                                     setEditingProviderKey((prev) =>
                                       prev === card.id ? null : (card.id as 'gemini' | 'openai' | 'deepseek')
-                                    )
-                                  }
+                                    );
+                                  }}
                                 >
                                   {connected ? 'Update Key' : 'Connect'}
                                 </LiquidGlassButton>
@@ -1466,9 +1495,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     liquidGlass={glassEnabled}
                                     disabled={clearingTarget === card.id}
                                     onClick={() =>
-                                      handleClear(card.id as 'gemini' | 'openai' | 'deepseek')
+                                      setConfirmRemoveTarget((prev) =>
+                                        prev === card.id ? null : (card.id as 'gemini' | 'openai' | 'deepseek')
+                                      )
                                     }
                                     title={`Remove ${card.label} key`}
+                                    aria-label={`Remove ${card.label} key`}
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </LiquidGlassButton>
@@ -1478,10 +1510,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </div>
                         </div>
 
+                        {confirmingRemoval && (
+                          <div className="pt-2.5 border-t border-[var(--divider-subtle)] flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                            <span className="text-[var(--text-secondary)]">
+                              Remove your encrypted {card.label} API key from this account?
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <LiquidGlassButton
+                                size="sm"
+                                variant="ghost"
+                                isLight={isLight}
+                                liquidGlass={glassEnabled}
+                                onClick={() => setConfirmRemoveTarget(null)}
+                              >
+                                Cancel
+                              </LiquidGlassButton>
+                              <LiquidGlassButton
+                                size="sm"
+                                variant="danger"
+                                isLight={isLight}
+                                liquidGlass={glassEnabled}
+                                disabled={clearingTarget === card.id}
+                                onClick={() =>
+                                  handleClear(card.id as 'gemini' | 'openai' | 'deepseek')
+                                }
+                              >
+                                {clearingTarget === card.id ? 'Removing…' : 'Confirm Remove'}
+                              </LiquidGlassButton>
+                            </div>
+                          </div>
+                        )}
+
                         {isEditingKey && card.id !== 'cloudflare' && (
                           <div className="pt-2 border-t border-[var(--divider-subtle)] flex items-center gap-2">
                             <LiquidGlassInput
                               type="password"
+                              autoComplete="off"
                               value={providerInputs[card.id]}
                               onChange={(e) =>
                                 setProviderInputs((prev) => ({
@@ -1506,7 +1570,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 )
                               }
                             >
-                              {busy ? 'Saving…' : 'Save Key'}
+                              {busy ? 'Saving…' : connected ? 'Update Key' : 'Save Key'}
                             </LiquidGlassButton>
                           </div>
                         )}
@@ -1563,62 +1627,99 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 {/* Buffer Key */}
-                <div className="p-3.5 rounded-[14px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-[12.5px] font-semibold text-[var(--text-primary)]">
-                      Buffer API ·{' '}
-                      <span
-                        className={
-                          keyStatus.hasBufferKey
-                            ? 'text-[var(--semantic-green)]'
-                            : 'text-[var(--text-tertiary)]'
-                        }
-                      >
-                        {keyStatus.hasBufferKey ? 'Connected' : 'Not connected'}
-                      </span>
-                    </p>
-                    {typeof rateLimit.remaining15m === 'number' && (
-                      <p className="text-[11px] text-[var(--text-tertiary)] tabular-nums mt-0.5">
-                        Live window remaining: {rateLimit.remaining15m}
-                        {rateLimit.limit15m ? ` / ${rateLimit.limit15m}` : ''}
+                <div className="p-3.5 rounded-[14px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] space-y-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                        Buffer API ·{' '}
+                        <span
+                          className={
+                            keyStatus.hasBufferKey
+                              ? 'text-[var(--semantic-green)]'
+                              : 'text-[var(--text-tertiary)]'
+                          }
+                        >
+                          {keyStatus.hasBufferKey ? 'Connected' : 'Not connected'}
+                        </span>
+                        {keyStatus.bufferKeyMask && (
+                          <span className="ml-2 font-mono text-[11px] font-normal text-[var(--text-tertiary)]">
+                            ({keyStatus.bufferKeyMask})
+                          </span>
+                        )}
                       </p>
-                    )}
-                  </div>
+                      {typeof rateLimit.remaining15m === 'number' && (
+                        <p className="text-[11px] text-[var(--text-tertiary)] tabular-nums mt-0.5">
+                          Live window remaining: {rateLimit.remaining15m}
+                          {rateLimit.limit15m ? ` / ${rateLimit.limit15m}` : ''}
+                        </p>
+                      )}
+                    </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <LiquidGlassButton
-                      size="sm"
-                      variant="secondary"
-                      isLight={isLight}
-                      liquidGlass={glassEnabled}
-                      onClick={() => {
-                        handleCloseDiscardPreview();
-                        onOpenKeyOnboarding(1);
-                      }}
-                    >
-                      {keyStatus.hasBufferKey ? 'Update' : 'Connect'}
-                    </LiquidGlassButton>
-                    {keyStatus.hasBufferKey && (
+                    <div className="flex items-center gap-2 shrink-0">
                       <LiquidGlassButton
                         size="sm"
-                        variant="danger"
+                        variant="secondary"
                         isLight={isLight}
                         liquidGlass={glassEnabled}
-                        disabled={clearingTarget === 'buffer'}
-                        onClick={() => handleClear('buffer')}
-                        title="Disconnect Buffer key"
+                        onClick={() => {
+                          handleCloseDiscardPreview();
+                          onOpenKeyOnboarding();
+                        }}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        {keyStatus.hasBufferKey ? 'Update' : 'Connect'}
                       </LiquidGlassButton>
-                    )}
+                      {keyStatus.hasBufferKey && (
+                        <LiquidGlassButton
+                          size="sm"
+                          variant="danger"
+                          isLight={isLight}
+                          liquidGlass={glassEnabled}
+                          disabled={clearingTarget === 'buffer'}
+                          onClick={() =>
+                            setConfirmRemoveTarget((prev) => (prev === 'buffer' ? null : 'buffer'))
+                          }
+                          title="Disconnect Buffer key"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </LiquidGlassButton>
+                      )}
+                    </div>
                   </div>
+                  {confirmRemoveTarget === 'buffer' && (
+                    <div className="pt-2 border-t border-[var(--divider-subtle)] flex items-center justify-between gap-2 text-[11.5px]">
+                      <span className="text-[var(--text-secondary)]">
+                        Remove your saved Buffer API key?
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <LiquidGlassButton
+                          size="sm"
+                          variant="ghost"
+                          isLight={isLight}
+                          liquidGlass={glassEnabled}
+                          onClick={() => setConfirmRemoveTarget(null)}
+                        >
+                          Cancel
+                        </LiquidGlassButton>
+                        <LiquidGlassButton
+                          size="sm"
+                          variant="danger"
+                          isLight={isLight}
+                          liquidGlass={glassEnabled}
+                          disabled={clearingTarget === 'buffer'}
+                          onClick={() => handleClear('buffer')}
+                        >
+                          {clearingTarget === 'buffer' ? 'Removing…' : 'Confirm Remove'}
+                        </LiquidGlassButton>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
-                {/* Gemini Video Key */}
+                {/* Google Gemini Reference Row (managed in Settings → AI Providers) */}
                 <div className="p-3.5 rounded-[14px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-[12.5px] font-semibold text-[var(--text-primary)]">
-                      Gemini API ·{' '}
+                      Google Gemini ·{' '}
                       <span
                         className={
                           keyStatus.hasGeminiKey
@@ -1626,11 +1727,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             : 'text-[var(--text-tertiary)]'
                         }
                       >
-                        {keyStatus.hasGeminiKey ? 'Connected' : 'Not connected'}
+                        {keyStatus.hasGeminiKey ? 'Connected' : 'Optional'}
                       </span>
+                      {keyStatus.geminiKeyMask && (
+                        <span className="ml-2 font-mono text-[11px] font-normal text-[var(--text-tertiary)]">
+                          ({keyStatus.geminiKeyMask})
+                        </span>
+                      )}
                     </p>
                     <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-                      Encrypted per-user on backend for video inspection and title generation.
+                      Configured in Settings → AI Providers → Google Gemini for uploaded video analysis.
                     </p>
                   </div>
 
@@ -1640,26 +1746,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       variant="secondary"
                       isLight={isLight}
                       liquidGlass={glassEnabled}
-                      onClick={() => {
-                        handleCloseDiscardPreview();
-                        onOpenKeyOnboarding(2);
-                      }}
+                      onClick={() => setActiveTab('ai-providers')}
                     >
-                      {keyStatus.hasGeminiKey ? 'Update' : 'Connect'}
+                      Open AI Providers
                     </LiquidGlassButton>
-                    {keyStatus.hasGeminiKey && (
-                      <LiquidGlassButton
-                        size="sm"
-                        variant="danger"
-                        isLight={isLight}
-                        liquidGlass={glassEnabled}
-                        disabled={clearingTarget === 'gemini'}
-                        onClick={() => handleClear('gemini')}
-                        title="Disconnect Gemini key"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </LiquidGlassButton>
-                    )}
                   </div>
                 </div>
 
@@ -1912,79 +2002,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </>
             )}
 
-            {/* TAB 5: STUDIO */}
+            {/* TAB 5: STUDIO (Locked Platform Branding) */}
             {activeTab === 'studio' && (
               <div className="space-y-4">
-                <h3 className="text-[12.5px] font-semibold text-[var(--text-primary)]">
-                  Studio Identity
-                </h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                    Platform Identity
+                  </h3>
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-tertiary)]">
+                    <Lock className="w-3 h-3" />
+                    Managed by BufferPlus
+                  </span>
+                </div>
 
-                <div className="flex items-center gap-4">
-                  <div
-                    className={`w-12 h-12 rounded-[14px] font-bold flex items-center justify-center text-lg overflow-hidden shrink-0 border ${
-                      isLight
-                        ? 'bg-zinc-900 text-white border-black/10'
-                        : 'bg-white text-zinc-950 border-white/20'
-                    }`}
-                  >
-                    {avatarUrl ? (
-                      <img src={avatarUrl} alt="Avatar" className="w-full h-full object-cover" />
-                    ) : (
-                      <span>{appName.charAt(0) || 'A'}</span>
-                    )}
+                <div className="rounded-[14px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] p-4 flex items-center gap-4">
+                  <div className="w-12 h-12 rounded-[14px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center shrink-0">
+                    <BufferPlusLogo size={26} />
                   </div>
-
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <label className="px-3 py-1.5 rounded-[10px] border border-[var(--control-border)] bg-[var(--control-bg)] hover:bg-[var(--control-bg-hover)] text-xs font-semibold transition cursor-pointer flex items-center gap-1.5">
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>Upload Avatar</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={handleFileUpload}
-                      />
-                    </label>
-
-                    {avatarUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setAvatarUrl('')}
-                        className="text-xs text-[var(--text-secondary)] hover:underline px-2 py-1 cursor-pointer"
-                      >
-                        Reset
-                      </button>
-                    )}
+                  <div className="min-w-0">
+                    <p className="text-[14.5px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+                      BufferPlus
+                    </p>
+                    <p className="text-[12px] text-[var(--text-secondary)]">
+                      Giving Buffer the tools it needs
+                    </p>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <div className="space-y-1">
-                    <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
-                      Studio Name
-                    </label>
-                    <LiquidGlassInput
-                      type="text"
-                      isLight={isLight}
-                      liquidGlass={glassEnabled}
-                      value={appName}
-                      onChange={(e) => setAppName(e.target.value)}
-                    />
-                  </div>
+                <p className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
+                  The official BufferPlus name and layered logo automatically adapt to your chosen dashboard theme. Personal accounts cannot replace shared platform branding; only authorized platform administrators manage official brand assets.
+                </p>
 
-                  <div className="space-y-1">
-                    <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
-                      Subtitle
-                    </label>
-                    <LiquidGlassInput
-                      type="text"
-                      isLight={isLight}
-                      liquidGlass={glassEnabled}
-                      value={appSubtitle}
-                      onChange={(e) => setAppSubtitle(e.target.value)}
-                    />
-                  </div>
-                </div>
+                <p className="text-[12px] text-[var(--text-tertiary)] leading-relaxed">
+                  You can still personalize your workspace theme, light/dark mode, glass intensity, and wallpaper anytime under <strong className="text-[var(--text-secondary)] font-medium">Appearance</strong>.
+                </p>
               </div>
             )}
           </div>

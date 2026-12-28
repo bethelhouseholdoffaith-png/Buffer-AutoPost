@@ -1,6 +1,6 @@
 {
 	"appId": "com.autobuffer.studio",
-	"appName": "AutoBuffer",
+	"appName": "BufferPlus",
 	"webDir": "dist",
 	"server": {
 		"androidScheme": "https",

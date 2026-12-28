@@ -108,9 +108,9 @@ export function detectPwaEnvironment(input: PwaDetectInput): PwaGuide {
       supportsNativePrompt: false,
       supportsInstall: false,
       title: 'Already Installed',
-      subtitle: 'AutoBuffer Studio is running as a standalone app.',
+      subtitle: 'BufferPlus is running as a standalone app.',
       steps: [],
-      copyText: 'AutoBuffer Studio is already installed on this device.',
+      copyText: 'BufferPlus is already installed on this device.',
     };
   }
 
@@ -119,7 +119,7 @@ export function detectPwaEnvironment(input: PwaDetectInput): PwaGuide {
     const steps = [
       'Click "Install App" below to open your browser’s native install prompt.',
       'Confirm the installation in the dialog shown by your browser.',
-      'Launch AutoBuffer Studio directly from your home screen, taskbar, or dock.',
+      'Launch BufferPlus directly from your home screen, taskbar, or dock.',
     ];
     return {
       os,
@@ -132,7 +132,7 @@ export function detectPwaEnvironment(input: PwaDetectInput): PwaGuide {
       title: 'Ready for One-Tap Install',
       subtitle: `Your browser (${environmentLabel}) supports direct app installation.`,
       steps,
-      copyText: [`Install AutoBuffer Studio (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
+      copyText: [`Install BufferPlus (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
     };
   }
 
@@ -143,7 +143,7 @@ export function detectPwaEnvironment(input: PwaDetectInput): PwaGuide {
       os === 'ios' || os === 'ipados'
         ? 'Choose "Open in Safari".'
         : 'Choose "Open in Chrome" or your default system browser.',
-      'Then install AutoBuffer Studio from the browser menu.',
+      'Then install BufferPlus from the browser menu.',
     ];
     return {
       os,
@@ -157,7 +157,7 @@ export function detectPwaEnvironment(input: PwaDetectInput): PwaGuide {
       subtitle: 'In-app browsers do not allow adding web apps directly.',
       steps,
       note: 'Switching to Safari or Chrome unlocks full installation support.',
-      copyText: [`Install AutoBuffer Studio (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
+      copyText: [`Install BufferPlus (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
     };
   }
 
@@ -178,9 +178,9 @@ export function detectPwaEnvironment(input: PwaDetectInput): PwaGuide {
         supportsNativePrompt: false,
         supportsInstall: true,
         title: `Install on ${osLabelMap[os]} Safari`,
-        subtitle: 'Add AutoBuffer Studio to your Home Screen for full-screen launch.',
+        subtitle: 'Add BufferPlus to your Home Screen for full-screen launch.',
         steps,
-        copyText: [`Install AutoBuffer Studio (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
+        copyText: [`Install BufferPlus (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
       };
     }
 
@@ -200,7 +200,7 @@ export function detectPwaEnvironment(input: PwaDetectInput): PwaGuide {
       title: `Install on ${osLabelMap[os]}`,
       subtitle: 'Safari provides the most reliable Home Screen installation on iOS.',
       steps,
-      copyText: [`Install AutoBuffer Studio (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
+      copyText: [`Install BufferPlus (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
     };
   }
 
@@ -210,7 +210,7 @@ export function detectPwaEnvironment(input: PwaDetectInput): PwaGuide {
       const steps = [
         'Tap the three-dot menu (⋮) in the top right corner of Chrome.',
         'Select "Install app" or "Add to Home screen".',
-        'Tap "Install" to add AutoBuffer Studio to your app drawer.',
+        'Tap "Install" to add BufferPlus to your app drawer.',
       ];
       return {
         os,
@@ -223,7 +223,7 @@ export function detectPwaEnvironment(input: PwaDetectInput): PwaGuide {
         title: 'Install on Android Chrome',
         subtitle: 'Use Chrome’s menu if the automatic prompt has not appeared yet.',
         steps,
-        copyText: [`Install AutoBuffer Studio (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
+        copyText: [`Install BufferPlus (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
       };
     }
 
@@ -242,9 +242,9 @@ export function detectPwaEnvironment(input: PwaDetectInput): PwaGuide {
         supportsNativePrompt: false,
         supportsInstall: true,
         title: 'Install on Samsung Internet',
-        subtitle: 'Add AutoBuffer Studio directly to your Android home screen.',
+        subtitle: 'Add BufferPlus directly to your Android home screen.',
         steps,
-        copyText: [`Install AutoBuffer Studio (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
+        copyText: [`Install BufferPlus (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
       };
     }
 
@@ -264,7 +264,7 @@ export function detectPwaEnvironment(input: PwaDetectInput): PwaGuide {
       title: 'Install on Android',
       subtitle: 'Steps may vary slightly depending on your browser.',
       steps,
-      copyText: [`Install AutoBuffer Studio (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
+      copyText: [`Install BufferPlus (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
     };
   }
 
@@ -274,7 +274,7 @@ export function detectPwaEnvironment(input: PwaDetectInput): PwaGuide {
       const steps = [
         'In the macOS menu bar, click File.',
         'Select "Add to Dock…".',
-        'Click "Add" to launch AutoBuffer Studio like a native Mac app.',
+        'Click "Add" to launch BufferPlus like a native Mac app.',
       ];
       return {
         os,
@@ -287,14 +287,14 @@ export function detectPwaEnvironment(input: PwaDetectInput): PwaGuide {
         title: 'Add to Dock on macOS Safari',
         subtitle: 'Requires macOS Sonoma (14) or newer.',
         steps,
-        copyText: [`Install AutoBuffer Studio (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
+        copyText: [`Install BufferPlus (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
       };
     }
 
     if (browser === 'chrome' || browser === 'edge') {
       const steps = [
         `Look for the install icon on the right side of the ${browserLabelMap[browser]} address bar.`,
-        `Or open the menu → ${browser === 'edge' ? 'Apps → "Install this site as an app"' : 'Save and share → "Install AutoBuffer"'}.`,
+        `Or open the menu → ${browser === 'edge' ? 'Apps → "Install this site as an app"' : 'Save and share → "Install BufferPlus"'}.`,
         'Confirm installation to add it to your Applications & Dock.',
       ];
       return {
@@ -306,9 +306,9 @@ export function detectPwaEnvironment(input: PwaDetectInput): PwaGuide {
         supportsNativePrompt: false,
         supportsInstall: true,
         title: `Install on macOS ${browserLabelMap[browser]}`,
-        subtitle: 'Run AutoBuffer Studio in its own dedicated window.',
+        subtitle: 'Run BufferPlus in its own dedicated window.',
         steps,
-        copyText: [`Install AutoBuffer Studio (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
+        copyText: [`Install BufferPlus (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
       };
     }
   }
@@ -317,8 +317,8 @@ export function detectPwaEnvironment(input: PwaDetectInput): PwaGuide {
   if (os === 'windows' && (browser === 'edge' || browser === 'chrome')) {
     const steps = [
       `Click the install icon inside the right edge of the ${browserLabelMap[browser]} address bar.`,
-      `Or open the menu (⋯ / ⋮) → ${browser === 'edge' ? 'Apps → "Install AutoBuffer"' : 'Cast, save, and share → "Install AutoBuffer"'}.`,
-      'Click "Install" to pin AutoBuffer Studio to your Start Menu or Taskbar.',
+      `Or open the menu (⋯ / ⋮) → ${browser === 'edge' ? 'Apps → "Install BufferPlus"' : 'Cast, save, and share → "Install BufferPlus"'}.`,
+      'Click "Install" to pin BufferPlus to your Start Menu or Taskbar.',
     ];
     return {
       os,
@@ -329,9 +329,9 @@ export function detectPwaEnvironment(input: PwaDetectInput): PwaGuide {
       supportsNativePrompt: false,
       supportsInstall: true,
       title: `Install on Windows ${browserLabelMap[browser]}`,
-      subtitle: 'Launch AutoBuffer Studio as a desktop window.',
+      subtitle: 'Launch BufferPlus as a desktop window.',
       steps,
-      copyText: [`Install AutoBuffer Studio (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
+      copyText: [`Install BufferPlus (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
     };
   }
 
@@ -339,8 +339,8 @@ export function detectPwaEnvironment(input: PwaDetectInput): PwaGuide {
   if (browser === 'firefox') {
     const steps = [
       'Desktop Firefox does not natively support installing web apps.',
-      'For a standalone app window, open AutoBuffer Studio in Chrome, Edge, or Safari.',
-      'You can still bookmark this page or use AutoBuffer Studio directly in your browser.',
+      'For a standalone app window, open BufferPlus in Chrome, Edge, or Safari.',
+      'You can still bookmark this page or use BufferPlus directly in your browser.',
     ];
     return {
       os,
@@ -353,14 +353,14 @@ export function detectPwaEnvironment(input: PwaDetectInput): PwaGuide {
       title: 'Browser Installation Not Supported',
       subtitle: 'Desktop Firefox does not include a built-in web app installer.',
       steps,
-      copyText: [`Install AutoBuffer Studio (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
+      copyText: [`Install BufferPlus (${environmentLabel})`, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
     };
   }
 
   const fallbackSteps = [
     'Open your browser menu (usually in the top right corner).',
     'Look for "Install app", "Add to Home screen", or "Add to Dock".',
-    'If unavailable, open AutoBuffer Studio in Chrome, Edge, or Safari.',
+    'If unavailable, open BufferPlus in Chrome, Edge, or Safari.',
   ];
   return {
     os,
@@ -373,6 +373,6 @@ export function detectPwaEnvironment(input: PwaDetectInput): PwaGuide {
     title: 'Manual Installation Steps',
     subtitle: 'Your browser did not expose an automatic install prompt.',
     steps: fallbackSteps,
-    copyText: [`Install AutoBuffer Studio (${environmentLabel})`, ...fallbackSteps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
+    copyText: [`Install BufferPlus (${environmentLabel})`, ...fallbackSteps.map((s, i) => `${i + 1}. ${s}`)].join('\n'),
   };
 }

@@ -14,9 +14,7 @@ import {
   Mail,
   Moon,
   RefreshCw,
-  Server,
   ShieldCheck,
-  Sparkles,
   Sun,
   User,
 } from 'lucide-react';
@@ -28,7 +26,9 @@ import {
   BufferChannel,
   BuiltinWallpaperId,
   KeyStatus,
+  OrganizationInvitationPreview,
   OrganizationPublicMatch,
+  SharedTeamResourcesSummary,
 } from '../../types';
 import {
   APPEARANCE_PRESETS,
@@ -39,6 +39,7 @@ import {
 import { useAppearance } from '../../context/AppearanceContext';
 import { LiquidGlassSurface } from '../../components/LiquidGlassSurface';
 import { LiquidGlassButton } from '../../components/LiquidGlassButton';
+import { BufferPlusLogo } from '../../components/BufferPlusLogo';
 import {
   LiquidGlassInput,
   LiquidGlassSegmentedControl,
@@ -48,15 +49,11 @@ import {
   bootstrapFirstAdmin,
   checkEmailAvailability,
   connectBufferKey,
-  connectGeminiKey,
-  getRuntimeInfo,
   importBufferMonthlyHistory,
   markWelcomeAnimationSeen,
   previewInvitation,
   registerAccount,
   resolveBackendAssetUrl,
-  resolveStudioBackend,
-  saveCloudPreferences,
   searchOrganizationsPublic,
   updateOnboardingProgress,
 } from '../../services/studioApi';
@@ -113,14 +110,14 @@ function clearDraft(): void {
   }
 }
 
+const TOTAL_STEPS = 5;
+
 const STEP_META = [
   { step: 1, title: 'Your Name', label: 'Profile' },
   { step: 2, title: 'Email & Password', label: 'Account' },
-  { step: 3, title: 'Business or Channel', label: 'Workspace' },
-  { step: 4, title: 'Server Connection', label: 'Connection' },
-  { step: 5, title: 'Social Accounts', label: 'Buffer' },
-  { step: 6, title: 'AI Providers', label: 'AI Setup' },
-  { step: 7, title: 'Theme & Complete', label: 'Finish' },
+  { step: 3, title: 'Business or Team', label: 'Workspace' },
+  { step: 4, title: 'Connect Buffer', label: 'Buffer' },
+  { step: 5, title: 'Theme & Complete', label: 'Finish' },
 ];
 
 interface AppleOnboardingWizardProps {
@@ -165,9 +162,13 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
 
   const [step, setStep] = useState<number>(() => {
     if (existingUser) {
-      return Math.max(4, Math.min(7, existingUser.onboardingStep || 5));
+      const rawStep = existingUser.onboardingStep || 4;
+      if (rawStep >= 6 || (rawStep === 5 && existingKeyStatus?.hasBufferKey)) {
+        return 5;
+      }
+      return 4;
     }
-    return initialDraft?.step || 1;
+    return Math.min(4, initialDraft?.step || 1);
   });
   const [direction, setDirection] = useState<1 | -1>(1);
 
@@ -194,16 +195,14 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
     initialInviteCode ? 'invite' : 'search'
   );
   const [inviteCodeInput, setInviteCodeInput] = useState(initialInviteCode || '');
+  const [invitePreview, setInvitePreview] = useState<OrganizationInvitationPreview | null>(null);
+  const [inviteConfirmed, setInviteConfirmed] = useState(false);
+  const [inviteChecking, setInviteChecking] = useState(false);
+  const [joinedSharedResources, setJoinedSharedResources] = useState<SharedTeamResourcesSummary | null>(null);
+  const [joinedTeamName, setJoinedTeamName] = useState<string | null>(null);
   const [rejectedOrgIds, setRejectedOrgIds] = useState<string[]>([]);
 
-  // Step 4 Backend verification state (canonical build-time config — no user URL entry)
-  const [backendStatus, setBackendStatus] = useState<
-    'checking' | 'connected' | 'unreachable' | 'misconfigured'
-  >(() => (getRuntimeInfo().mode === 'backend' ? 'connected' : 'checking'));
-  const [backendErrorDetail, setBackendErrorDetail] = useState<string | null>(null);
-  const [isRetryingBackend, setIsRetryingBackend] = useState(false);
-
-  // Authenticated state during steps 5-7
+  // Authenticated state across steps 3-5
   const [authedUser, setAuthedUser] = useState<AuthUser | null>(existingUser);
   const [keyStatus, setKeyStatus] = useState<KeyStatus>(
     existingKeyStatus || { hasBufferKey: false, hasGeminiKey: false }
@@ -211,16 +210,16 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
   const [connectedChannels, setConnectedChannels] = useState<BufferChannel[]>(existingChannels);
   const [importedPosts, setImportedPosts] = useState<any[] | undefined>(undefined);
 
-  // Step 5-6 transient inputs (never saved to localStorage/sessionStorage)
+  // Step 4 transient Buffer key input (never saved to localStorage/sessionStorage)
   const [bufferKeyInput, setBufferKeyInput] = useState('');
-  const [geminiKeyInput, setGeminiKeyInput] = useState('');
+  const [showBufferKey, setShowBufferKey] = useState(false);
   const [historyImportStatus, setHistoryImportStatus] = useState<{
     running: boolean;
     summary?: string;
     warning?: string;
   }>({ running: false });
 
-  // Step 7 preview state
+  // Step 5 preview state
   const [selectedAppearance, setSelectedAppearance] = useState<AppearanceSettings>(
     savedAppearance
   );
@@ -230,6 +229,10 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [conflictEmailExists, setConflictEmailExists] = useState(false);
 
+  const usingInvite =
+    Boolean(joinedTeamName) || (orgJoinMode === 'invite' && inviteCodeInput.trim().length > 0 && inviteConfirmed);
+  const requiresBufferKeyForStep4 = !usingInvite && !needsAdminBootstrap;
+
   // Keep draft updated before account creation
   useEffect(() => {
     if (!authedUser && step <= 4) {
@@ -237,31 +240,9 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
     }
   }, [authedUser, displayName, email, companyName, step]);
 
-  // Probe live backend when Step 4 opens
+  // Apply live CSS preview during Step 5
   useEffect(() => {
-    if (step !== 4) return;
-    let active = true;
-    setBackendStatus('checking');
-    setBackendErrorDetail(null);
-    resolveStudioBackend()
-      .then((res) => {
-        if (!active) return;
-        setBackendStatus(res.connected ? 'connected' : res.status);
-        setBackendErrorDetail(res.error || null);
-      })
-      .catch(() => {
-        if (!active) return;
-        setBackendStatus('unreachable');
-        setBackendErrorDetail('Could not reach the studio backend server. Please retry.');
-      });
-    return () => {
-      active = false;
-    };
-  }, [step]);
-
-  // Apply live CSS preview during Step 7
-  useEffect(() => {
-    if (step === 7) {
+    if (step === 5) {
       setPreviewAppearance(selectedAppearance);
     } else {
       setPreviewAppearance(null);
@@ -275,7 +256,10 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
     setStep(next);
   };
 
-  const persistAuthStep = async (nextStep: number, extra?: { companyName?: string; onboardingCompleted?: boolean }) => {
+  const persistAuthStep = async (
+    nextStep: number,
+    extra?: { companyName?: string; onboardingCompleted?: boolean }
+  ) => {
     if (!authedUser) return null;
     try {
       const res = await updateOnboardingProgress({
@@ -289,45 +273,60 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
         return res.user;
       }
     } catch {
-      // Non-blocking step save; user can still proceed locally
+      // Non-blocking step save
     }
     return null;
   };
 
-  const handleRetryBackendCheck = async () => {
-    if (isRetryingBackend) return;
-    setErrorMsg(null);
-    setBackendErrorDetail(null);
-    setIsRetryingBackend(true);
-    setBackendStatus('checking');
+  const syncInitialMonthlyHistory = async () => {
     try {
-      const res = await resolveStudioBackend();
-      setBackendStatus(res.connected ? 'connected' : res.status);
-      setBackendErrorDetail(res.error || null);
+      setHistoryImportStatus({ running: true, summary: 'Syncing current month post history...' });
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      const importRes = await importBufferMonthlyHistory(tz);
+      if (importRes.success) {
+        if (importRes.posts) setImportedPosts(importRes.posts);
+        const summaryMsg =
+          importRes.importedCount > 0
+            ? `Imported ${importRes.importedCount} published post${importRes.importedCount === 1 ? '' : 's'} for ${importRes.monthLabel || 'this month'}.`
+            : `No new published posts found for ${importRes.monthLabel || 'this month'}.`;
+        const warningMsg = importRes.partial
+          ? `Some channels stopped early due to Buffer rate limits (${importRes.retryAfterSeconds ? `retry in ${importRes.retryAfterSeconds}s` : 'you can retry from Calendar anytime'}).`
+          : importRes.channelWarnings?.[0];
+        setHistoryImportStatus({
+          running: false,
+          summary: summaryMsg,
+          warning: warningMsg,
+        });
+      } else {
+        setHistoryImportStatus({
+          running: false,
+          warning: importRes.error || 'History sync skipped; you can sync anytime in Calendar.',
+        });
+      }
     } catch {
-      setBackendStatus('unreachable');
-      setBackendErrorDetail('Could not reach the studio backend server. Please retry.');
-    } finally {
-      setIsRetryingBackend(false);
+      setHistoryImportStatus({ running: false });
     }
   };
 
-  const createBackendAccountIfNeeded = async (): Promise<boolean> => {
-    if (authedUser) return true;
-    const cleanedCompany = companyName.trim();
-    const usingInvite = orgJoinMode === 'invite' && inviteCodeInput.trim().length > 0;
+  const createBackendAccount = async (options: {
+    skipPersonalOrg: boolean;
+    bufferToken?: string;
+    requireBufferKey?: boolean;
+  }): Promise<AuthUser | null> => {
+    if (authedUser) return authedUser;
 
+    const cleanedCompany = companyName.trim();
     if (displayName.trim().length < 2) {
       setErrorMsg('Please go back to Step 1 and enter your name.');
-      return false;
+      return null;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim().toLowerCase())) {
       setErrorMsg('Please go back to Step 2 and enter a valid email address.');
-      return false;
+      return null;
     }
     if (password.length < 8) {
       setErrorMsg('Please go back to Step 2 and set a password (at least 8 characters).');
-      return false;
+      return null;
     }
 
     const res = needsAdminBootstrap
@@ -335,35 +334,50 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
           displayName.trim(),
           email.trim(),
           password,
-          cleanedCompany || 'AutoBuffer'
+          cleanedCompany || 'BufferPlus'
         )
-      : await registerAccount(displayName.trim(), email.trim(), password, cleanedCompany || displayName.trim(), {
-          skipPersonalOrg: usingInvite,
-          acceptedTermsVersion: LEGAL_POLICY_VERSION,
-          acceptedPrivacyVersion: LEGAL_POLICY_VERSION,
-        });
+      : await registerAccount(
+          displayName.trim(),
+          email.trim(),
+          password,
+          cleanedCompany || displayName.trim(),
+          {
+            skipPersonalOrg: options.skipPersonalOrg,
+            bufferToken: options.bufferToken,
+            requireBufferKey: options.requireBufferKey,
+            acceptedTermsVersion: LEGAL_POLICY_VERSION,
+            acceptedPrivacyVersion: LEGAL_POLICY_VERSION,
+          }
+        );
 
     if (!res.success || !res.user) {
       if ((res as any).status === 409) {
         setConflictEmailExists(true);
       }
       setErrorMsg(res.error || 'Could not create your account.');
-      return false;
+      return null;
     }
 
-    if (usingInvite) {
-      const acc = await acceptInvitation(inviteCodeInput.trim(), matchedOrgCandidate?.id);
+    if (options.skipPersonalOrg && inviteCodeInput.trim()) {
+      const acc = await acceptInvitation(
+        inviteCodeInput.trim(),
+        matchedOrgCandidate?.id || invitePreview?.organizationId
+      );
       if (!acc.success) {
         setErrorMsg(acc.error || 'Account created, but invite code could not be accepted.');
-        return false;
+        return null;
       }
+      if (acc.sharedResources) setJoinedSharedResources(acc.sharedResources);
+      if (acc.organizationName) setJoinedTeamName(acc.organizationName);
     }
 
     clearDraft();
     setPassword('');
     setAuthedUser(res.user);
+    if (res.keyStatus) setKeyStatus(res.keyStatus);
+    if (res.channels) setConnectedChannels(res.channels);
     onRegisteredUser?.(res);
-    return true;
+    return res.user;
   };
 
   const handleNext = async (e?: React.FormEvent) => {
@@ -421,166 +435,196 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
       return;
     }
 
-    // Step 3: Account / Business / Channel Name
+    // Step 3: Team Invitation or Workspace Creation
     if (step === 3) {
       const cleanedCompany = companyName.trim();
-      const usingInvite = orgJoinMode === 'invite' && inviteCodeInput.trim().length > 0;
+      const joiningWithInvite = orgJoinMode === 'invite' && inviteCodeInput.trim().length > 0;
 
       if (orgJoinMode === 'confirm' && matchedOrgCandidate) {
         setErrorMsg('Please choose Yes (with an invite code) or No to continue.');
         return;
       }
 
-      if (orgJoinMode === 'search' && !usingInvite) {
+      if (orgJoinMode === 'search' && !joiningWithInvite) {
         if (cleanedCompany.length < 2) {
           setErrorMsg('Enter your business, studio, or channel name (at least 2 characters).');
           return;
         }
-        if (backendStatus === 'connected' || getRuntimeInfo().mode === 'backend') {
-          setOrgSearching(true);
-          try {
-            const searchRes = await searchOrganizationsPublic(cleanedCompany);
-            const filtered = (searchRes.organizations || []).filter(
-              (o) => !rejectedOrgIds.includes(o.id)
-            );
-            setOrgMatches(filtered);
-            setOrgSearchDone(true);
-            if (filtered.length > 0) {
-              setMatchedOrgCandidate(filtered[0]);
-              setOrgJoinMode('confirm');
-              return;
-            }
-            setOrgJoinMode('create');
-          } catch {
-            setOrgJoinMode('create');
-          } finally {
-            setOrgSearching(false);
+        setOrgSearching(true);
+        try {
+          const searchRes = await searchOrganizationsPublic(cleanedCompany);
+          const filtered = (searchRes.organizations || []).filter(
+            (o) => !rejectedOrgIds.includes(o.id)
+          );
+          setOrgMatches(filtered);
+          setOrgSearchDone(true);
+          if (filtered.length > 0) {
+            setMatchedOrgCandidate(filtered[0]);
+            setOrgJoinMode('confirm');
+            return;
           }
+          setOrgJoinMode('create');
+        } catch {
+          setOrgJoinMode('create');
+        } finally {
+          setOrgSearching(false);
         }
       }
 
-      if (usingInvite) {
+      if (joiningWithInvite) {
         const rawCode = inviteCodeInput.trim();
+        if (!invitePreview?.valid) {
+          setInviteChecking(true);
+          try {
+            const prev = await previewInvitation(rawCode);
+            if (!prev.valid) {
+              setInvitePreview(prev);
+              setInviteConfirmed(false);
+              setErrorMsg(prev.reason || 'That invitation link or code is invalid, revoked, or expired.');
+              return;
+            }
+            setInvitePreview(prev);
+            if (prev.sharedResources) setJoinedSharedResources(prev.sharedResources);
+            if (prev.organizationName) setJoinedTeamName(prev.organizationName);
+            setInviteConfirmed(false);
+            return;
+          } catch {
+            setErrorMsg('Could not validate that invite link right now.');
+            return;
+          } finally {
+            setInviteChecking(false);
+          }
+        }
+        if (!inviteConfirmed) {
+          setErrorMsg('Please confirm joining the team above to continue.');
+          return;
+        }
+
+        // Invited users create & join immediately so team's shared Buffer status loads cleanly in Step 4
         setIsBusy(true);
         try {
-          const prev = await previewInvitation(rawCode);
-          if (!prev.valid) {
-            setErrorMsg(prev.reason || 'That invite link or code is invalid or expired.');
-            return;
+          if (!authedUser) {
+            const created = await createBackendAccount({ skipPersonalOrg: true });
+            if (!created) return;
+          } else {
+            const acc = await acceptInvitation(
+              inviteCodeInput.trim(),
+              matchedOrgCandidate?.id || invitePreview?.organizationId
+            );
+            if (!acc.success) {
+              setErrorMsg(acc.error || 'Could not join team with that invite.');
+              return;
+            }
+            if (acc.sharedResources) setJoinedSharedResources(acc.sharedResources);
+            if (acc.organizationName) setJoinedTeamName(acc.organizationName);
+            await persistAuthStep(4, { companyName: cleanedCompany || undefined });
           }
-        } catch {
-          setErrorMsg('Could not validate that invite code right now.');
-          return;
+          goToStep(4);
         } finally {
           setIsBusy(false);
         }
-      } else if (cleanedCompany.length < 2) {
-        setErrorMsg('Please enter your account, business, or channel name.');
+        return;
+      }
+
+      if (cleanedCompany.length < 2) {
+        setErrorMsg('Please enter your account, business, or channel name, or paste a team invitation link.');
         return;
       }
 
       if (authedUser) {
-        if (usingInvite) {
-          setIsBusy(true);
-          const acc = await acceptInvitation(inviteCodeInput.trim(), matchedOrgCandidate?.id);
-          setIsBusy(false);
-          if (!acc.success) {
-            setErrorMsg(acc.error || 'Could not join organization with that invite.');
-            return;
-          }
-        }
         await persistAuthStep(4, { companyName: cleanedCompany || undefined });
       }
       goToStep(4);
       return;
     }
 
-    // Step 4: Verify configured backend connection -> creates backend account if needed & moves to Step 5
+    // Step 4: Connect Buffer Account (required for new teams, optional for invited members)
     if (step === 4) {
-      setIsBusy(true);
-      try {
-        if (backendStatus !== 'connected') {
-          const probe = await resolveStudioBackend();
-          if (!probe.connected) {
-            setBackendStatus(probe.status);
-            setBackendErrorDetail(probe.error || null);
-            setErrorMsg(
-              probe.status === 'misconfigured'
-                ? 'This deployment is missing its configured backend URL (VITE_API_BASE_URL). Please ask the site administrator to update deployment settings.'
-                : 'The studio backend is currently unreachable. Wait a moment and click Retry Check.'
-            );
-            return;
-          }
-          setBackendStatus('connected');
-          setBackendErrorDetail(null);
+      const cleanedToken = bufferKeyInput.trim().replace(/^bearer\s+/i, '');
+
+      // Case 1: New user creating their own workspace/team — require & verify Buffer key server-side with registration
+      if (!authedUser) {
+        if (!needsAdminBootstrap && !cleanedToken) {
+          setErrorMsg('Enter and verify your Buffer API key to create your team workspace.');
+          return;
         }
-
-        const ok = await createBackendAccountIfNeeded();
-        if (!ok) return;
-
-        await persistAuthStep(5, { companyName: companyName.trim() || undefined });
-        goToStep(5);
-      } catch {
-        setErrorMsg('Could not connect to studio server. Please retry in a moment.');
-      } finally {
-        setIsBusy(false);
-      }
-      return;
-    }
-
-    // Step 5: Buffer Social Account Connection
-    if (step === 5) {
-      if (keyStatus.hasBufferKey && !bufferKeyInput.trim()) {
         setIsBusy(true);
-        await persistAuthStep(6);
-        setIsBusy(false);
-        goToStep(6);
+        try {
+          const created = await createBackendAccount({
+            skipPersonalOrg: false,
+            bufferToken: cleanedToken || undefined,
+            requireBufferKey: !needsAdminBootstrap,
+          });
+          if (!created) return;
+
+          setBufferKeyInput('');
+          if (cleanedToken) {
+            if (needsAdminBootstrap) {
+              const conn = await connectBufferKey(cleanedToken);
+              if (conn.success) {
+                setKeyStatus((prev) => ({
+                  ...prev,
+                  hasBufferKey: true,
+                  bufferKeyMask: conn.maskedKey ?? prev.bufferKeyMask,
+                }));
+                setConnectedChannels(conn.channels || []);
+              }
+            } else {
+              setKeyStatus((prev) => ({ ...prev, hasBufferKey: true }));
+            }
+            await syncInitialMonthlyHistory();
+          }
+
+          await persistAuthStep(5);
+          goToStep(5);
+        } catch {
+          setErrorMsg('Could not verify your Buffer API key. Please check the key and try again.');
+        } finally {
+          setIsBusy(false);
+        }
         return;
       }
 
-      if (!bufferKeyInput.trim()) {
-        setErrorMsg('Enter your Buffer API key or click Skip for now.');
+      // Case 2: Already signed-in user in Step 4 entering or keeping a Buffer key
+      if (keyStatus.hasBufferKey && !cleanedToken) {
+        setIsBusy(true);
+        await persistAuthStep(5);
+        setIsBusy(false);
+        goToStep(5);
+        return;
+      }
+
+      if (!cleanedToken) {
+        if (requiresBufferKeyForStep4) {
+          setErrorMsg('Enter a valid Buffer API key to finish creating your workspace.');
+          return;
+        }
+        setIsBusy(true);
+        await persistAuthStep(5);
+        setIsBusy(false);
+        goToStep(5);
         return;
       }
 
       setIsBusy(true);
       try {
-        const conn = await connectBufferKey(bufferKeyInput);
+        const conn = await connectBufferKey(cleanedToken);
         if (!conn.success) {
-          setErrorMsg(conn.error || 'Could not verify Buffer API key.');
+          setErrorMsg(conn.error || 'Could not verify Buffer API key. Check your token and try again.');
           return;
         }
         setBufferKeyInput('');
-        setKeyStatus((prev) => ({ ...prev, hasBufferKey: true }));
+        setShowBufferKey(false);
+        setKeyStatus((prev) => ({
+          ...prev,
+          hasBufferKey: true,
+          bufferKeyMask: conn.maskedKey ?? prev.bufferKeyMask,
+        }));
         setConnectedChannels(conn.channels || []);
 
-        // Automatically import current-month historical published posts (strictly using sentAt)
-        setHistoryImportStatus({ running: true, summary: 'Syncing current month post history...' });
-        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-        const importRes = await importBufferMonthlyHistory(tz);
-        if (importRes.success) {
-          if (importRes.posts) setImportedPosts(importRes.posts);
-          const summaryMsg =
-            importRes.importedCount > 0
-              ? `Imported ${importRes.importedCount} published post${importRes.importedCount === 1 ? '' : 's'} for ${importRes.monthLabel || 'this month'}.`
-              : `No new published posts found for ${importRes.monthLabel || 'this month'}.`;
-          const warningMsg = importRes.partial
-            ? `Some channels stopped early due to Buffer rate limits (${importRes.retryAfterSeconds ? `retry in ${importRes.retryAfterSeconds}s` : 'you can retry from Calendar anytime'}).`
-            : importRes.channelWarnings?.[0];
-          setHistoryImportStatus({
-            running: false,
-            summary: summaryMsg,
-            warning: warningMsg,
-          });
-        } else {
-          setHistoryImportStatus({
-            running: false,
-            warning: importRes.error || 'History sync skipped; you can sync anytime in Calendar.',
-          });
-        }
-
-        await persistAuthStep(6);
-        goToStep(6);
+        await syncInitialMonthlyHistory();
+        await persistAuthStep(5);
+        goToStep(5);
       } catch {
         setErrorMsg('Buffer connection error. Please verify your key and retry.');
       } finally {
@@ -589,46 +633,14 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
       return;
     }
 
-    // Step 6: AI Provider Setup
-    if (step === 6) {
-      if (!geminiKeyInput.trim()) {
-        setIsBusy(true);
-        await persistAuthStep(7);
-        setIsBusy(false);
-        goToStep(7);
-        return;
-      }
-
-      setIsBusy(true);
-      try {
-        const conn = await connectGeminiKey(geminiKeyInput);
-        if (!conn.success) {
-          setErrorMsg(conn.error || 'Could not verify Gemini API key.');
-          return;
-        }
-        setGeminiKeyInput('');
-        setKeyStatus((prev) => ({ ...prev, hasGeminiKey: true }));
-        await persistAuthStep(7);
-        goToStep(7);
-      } catch {
-        setErrorMsg('Could not verify Gemini API key.');
-      } finally {
-        setIsBusy(false);
-      }
-      return;
-    }
-
-    // Step 7: Completion & Theme Selection
-    if (step === 7) {
+    // Step 5: Theme & Completion
+    if (step === 5) {
       setIsBusy(true);
       try {
         await commitAppearance(selectedAppearance);
-        if (companyName.trim()) {
-          await saveCloudPreferences({ appName: companyName.trim() });
-        }
         const doneRes = authedUser
           ? await updateOnboardingProgress({
-              onboardingStep: 7,
+              onboardingStep: 5,
               onboardingCompleted: true,
             })
           : { success: true, user: undefined };
@@ -640,13 +652,13 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
         const fallbackUser: AuthUser = authedUser || {
           id: `local-${Date.now()}`,
           email: email.trim(),
-          displayName: displayName.trim() || 'Studio Creator',
-          companyName: companyName.trim() || 'AutoBuffer Studio',
+          displayName: displayName.trim() || 'Creator',
+          companyName: companyName.trim() || joinedTeamName || 'BufferPlus',
           role: 'user',
           status: 'active',
           hasSeenWelcome: true,
           onboardingCompleted: true,
-          onboardingStep: 7,
+          onboardingStep: 5,
           createdAt: Date.now(),
           updatedAt: Date.now(),
           lastLoginAt: Date.now(),
@@ -655,7 +667,7 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
         const finalUser: AuthUser = {
           ...(doneRes.user || fallbackUser),
           onboardingCompleted: true,
-          onboardingStep: 7,
+          onboardingStep: 5,
           hasSeenWelcome: true,
         };
 
@@ -680,44 +692,15 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
     }
   };
 
-  // Single-click Skip handler: strictly advances forward & syncs parent user cleanly
+  // Skip handler only permitted in Step 4 when joining via valid team invite or admin bootstrap
   const handleSkipStep = async () => {
-    if (isBusy) return;
+    if (isBusy || step !== 4 || requiresBufferKeyForStep4) return;
     setErrorMsg(null);
     setConflictEmailExists(false);
     setIsBusy(true);
     try {
-      if (step === 4) {
-        if (backendStatus === 'connected' && !authedUser) {
-          const ok = await createBackendAccountIfNeeded();
-          if (!ok) {
-            goToStep(7);
-            return;
-          }
-          await persistAuthStep(5, { companyName: companyName.trim() || undefined });
-          goToStep(5);
-          return;
-        }
-        if (authedUser) {
-          await persistAuthStep(5);
-          goToStep(5);
-          return;
-        }
-        // Static / offline mode skips integrations directly to Theme selection
-        goToStep(7);
-        return;
-      }
-
-      if (step === 5) {
-        await persistAuthStep(6);
-        goToStep(6);
-        return;
-      }
-
-      if (step === 6) {
-        await persistAuthStep(7);
-        goToStep(7);
-      }
+      await persistAuthStep(5);
+      goToStep(5);
     } finally {
       setIsBusy(false);
     }
@@ -754,7 +737,7 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
   };
 
   const currentMeta = STEP_META[step - 1] || STEP_META[0];
-  const progressPct = Math.round((step / 7) * 100);
+  const progressPct = Math.round((step / TOTAL_STEPS) * 100);
 
   return (
     <motion.div
@@ -762,28 +745,27 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
       transition={{ duration: 0.2, ease: 'easeOut' }}
       className="min-h-screen w-screen flex flex-col justify-between p-4 sm:p-8 select-none overflow-y-auto"
     >
-      {/* Top Bar + Segmented Progress Indicator */}
+      {/* Top Bar + Segmented 5-Step Progress Indicator */}
       <header className="max-w-3xl w-full mx-auto flex flex-col gap-4 pt-safe">
         <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div
-              className={`w-9 h-9 rounded-[11px] font-semibold flex items-center justify-center text-[14px] border ${
-                isLight
-                  ? 'bg-[#18181b] text-white border-black/10'
-                  : 'bg-white text-[#0b0d12] border-white/30'
-              }`}
-            >
-              A
+          <button
+            type="button"
+            onClick={() => navigateToPath('/')}
+            className="flex items-center gap-3 cursor-pointer group text-left"
+            aria-label="BufferPlus home"
+          >
+            <div className="w-9 h-9 rounded-[11px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center transition-transform group-hover:scale-[1.03]">
+              <BufferPlusLogo size={22} />
             </div>
             <div>
-              <span className="text-[14px] font-semibold tracking-[-0.02em] block leading-none text-[var(--text-primary)]">
-                {companyName.trim() || 'AutoBuffer Studio'}
+              <span className="text-[14.5px] font-semibold tracking-[-0.02em] block leading-none text-[var(--text-primary)]">
+                BufferPlus
               </span>
-              <span className="text-[11.5px] text-[var(--text-tertiary)] block mt-1">
-                {needsAdminBootstrap ? 'Administrator Setup' : 'Workspace Setup'}
+              <span className="text-[11px] text-[var(--text-tertiary)] block mt-1">
+                {needsAdminBootstrap ? 'Administrator Setup' : 'Create your account'}
               </span>
             </div>
-          </div>
+          </button>
 
           <div className="flex items-center gap-2">
             {!authedUser && onSwitchToSignIn && (
@@ -798,14 +780,14 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
               </LiquidGlassButton>
             )}
             <span className="text-[12px] font-medium tabular-nums text-[var(--text-secondary)]">
-              Step {step} of 7
+              Step {step} of {TOTAL_STEPS}
             </span>
           </div>
         </div>
 
-        {/* 7-step progress bar */}
+        {/* 5-step progress bar */}
         <div className="space-y-1.5">
-          <div className="grid grid-cols-7 gap-1.5">
+          <div className="grid grid-cols-5 gap-1.5">
             {STEP_META.map((item) => {
               const completed = item.step < step;
               const current = item.step === step;
@@ -836,7 +818,7 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
 
       {/* Main Centered Onboarding Card */}
       <main className="flex-1 flex items-center justify-center py-6">
-        <div className={`w-full ${step === 7 ? 'max-w-3xl' : 'max-w-lg'}`}>
+        <div className={`w-full ${step === 5 ? 'max-w-3xl' : 'max-w-lg'}`}>
           <LiquidGlassSurface
             material="frosted"
             enabled={appearance.enableLiquidGlass}
@@ -900,7 +882,7 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                           Your email and password
                         </h1>
                         <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-                          Used to sign in and keep your studio settings synced across devices.
+                          Used to sign in and keep your studio workspace synced across devices.
                         </p>
                       </div>
 
@@ -963,33 +945,77 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                     </div>
                   )}
 
-                  {/* STEP 3: Account / Business / Channel Name */}
+                  {/* STEP 3: Team Invitation Link or New Workspace */}
                   {step === 3 && (
                     <div className="space-y-4">
                       <div className="space-y-1.5">
                         <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
-                          Step 3 · Workspace Identity
+                          Step 3 · Team or Personal Workspace
                         </span>
                         <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
                           {orgJoinMode === 'confirm'
                             ? 'Join existing workspace?'
-                            : orgJoinMode === 'invite'
-                            ? 'Enter invitation code'
-                            : 'Business or channel name'}
+                            : orgJoinMode === 'create' || orgJoinMode === 'search'
+                            ? 'Do you have a team invitation link?'
+                            : 'Verify your team invitation'}
                         </h1>
                         <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
                           {orgJoinMode === 'confirm'
                             ? 'Joining a shared workspace requires an invitation link or code.'
                             : orgJoinMode === 'invite'
-                            ? 'Paste the invitation code provided by your workspace admin.'
-                            : 'Name your studio, business, or primary creator channel.'}
+                            ? 'Paste the invitation link or code from your team admin to view team details before joining.'
+                            : 'Join an existing team with an invite link (no personal Buffer key required), or create your own workspace.'}
                         </p>
                       </div>
 
                       {(orgJoinMode === 'search' || orgJoinMode === 'create') && (
                         <div className="space-y-3">
+                          <div className="rounded-xl border border-[var(--divider-subtle)] bg-[var(--control-bg)] p-3.5 space-y-2.5">
+                            <p className="text-xs font-medium text-[var(--text-primary)]">
+                              Have a team invitation link or code?
+                            </p>
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              <div className="flex-1 min-w-0">
+                                <LiquidGlassInput
+                                  type="text"
+                                  isLight={isLight}
+                                  liquidGlass={appearance.enableLiquidGlass}
+                                  leadingIcon={<KeyRound className="w-4 h-4" />}
+                                  value={inviteCodeInput}
+                                  onChange={(e) => {
+                                    setInviteCodeInput(e.target.value);
+                                    setInvitePreview(null);
+                                    setInviteConfirmed(false);
+                                    if (e.target.value.trim()) setOrgJoinMode('invite');
+                                  }}
+                                  placeholder="https://.../invite/CODE or CODE"
+                                  className="py-2.5 text-sm"
+                                />
+                              </div>
+                              <LiquidGlassButton
+                                type="button"
+                                variant="secondary"
+                                size="md"
+                                isLight={isLight}
+                                liquidGlass={appearance.enableLiquidGlass}
+                                disabled={!inviteCodeInput.trim()}
+                                onClick={() => {
+                                  setErrorMsg(null);
+                                  setOrgJoinMode('invite');
+                                }}
+                              >
+                                Check Invite
+                              </LiquidGlassButton>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-3 text-[11px] uppercase tracking-wider text-[var(--text-tertiary)]">
+                            <span className="h-px flex-1 bg-[var(--divider-subtle)]" />
+                            <span>Or create a new team / workspace</span>
+                            <span className="h-px flex-1 bg-[var(--divider-subtle)]" />
+                          </div>
+
                           <LiquidGlassInput
-                            autoFocus
                             type="text"
                             required
                             minLength={2}
@@ -1002,20 +1028,29 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                               if (orgJoinMode === 'create') setOrgJoinMode('search');
                               setOrgSearchDone(false);
                             }}
-                            placeholder="Northstar Media"
+                            placeholder="Your business, studio, or channel name"
                             className="py-3 text-sm"
                           />
                           {orgSearchDone && orgJoinMode === 'create' && (
                             <p className="text-xs text-[var(--text-secondary)]">
-                              No existing workspace matched “{companyName}”. Continuing will create a new workspace.
+                              No existing workspace matched “{companyName}”. Next, connect your Buffer account to finish creating this workspace.
                             </p>
                           )}
                           <button
                             type="button"
-                            onClick={() => setOrgJoinMode('invite')}
+                            onClick={() => {
+                              setErrorMsg(null);
+                              setInviteCodeInput('');
+                              setInvitePreview(null);
+                              setInviteConfirmed(false);
+                              if (companyName.trim().length < 2 && displayName.trim().length >= 2) {
+                                setCompanyName(`${displayName.trim()}'s Workspace`);
+                              }
+                              setOrgJoinMode('create');
+                            }}
                             className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline cursor-pointer"
                           >
-                            Have an invitation link or code instead?
+                            Use my name &amp; create new workspace
                           </button>
                         </div>
                       )}
@@ -1089,154 +1124,259 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
 
                       {orgJoinMode === 'invite' && (
                         <div className="space-y-3">
-                          <LiquidGlassInput
-                            autoFocus
-                            type="text"
-                            required
-                            isLight={isLight}
-                            liquidGlass={appearance.enableLiquidGlass}
-                            leadingIcon={<KeyRound className="w-4 h-4" />}
-                            value={inviteCodeInput}
-                            onChange={(e) => setInviteCodeInput(e.target.value)}
-                            placeholder="https://.../invite/CODE or CODE"
-                            className="py-3 text-sm"
-                          />
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <div className="flex-1 min-w-0">
+                              <LiquidGlassInput
+                                autoFocus
+                                type="text"
+                                required
+                                isLight={isLight}
+                                liquidGlass={appearance.enableLiquidGlass}
+                                leadingIcon={<KeyRound className="w-4 h-4" />}
+                                value={inviteCodeInput}
+                                onChange={(e) => {
+                                  setInviteCodeInput(e.target.value);
+                                  setInvitePreview(null);
+                                  setInviteConfirmed(false);
+                                  setErrorMsg(null);
+                                }}
+                                placeholder="https://.../invite/CODE or CODE"
+                                className="py-3 text-sm"
+                              />
+                            </div>
+                            <LiquidGlassButton
+                              type="button"
+                              variant="secondary"
+                              size="md"
+                              isLight={isLight}
+                              liquidGlass={appearance.enableLiquidGlass}
+                              disabled={inviteChecking || !inviteCodeInput.trim()}
+                              onClick={async () => {
+                                const rawCode = inviteCodeInput.trim();
+                                if (!rawCode) return;
+                                setErrorMsg(null);
+                                setInviteChecking(true);
+                                try {
+                                  const prev = await previewInvitation(rawCode);
+                                  setInvitePreview(prev);
+                                  if (!prev.valid) {
+                                    setInviteConfirmed(false);
+                                    setErrorMsg(
+                                      prev.reason ||
+                                        'This invitation link or code is invalid, revoked, or expired.'
+                                    );
+                                    return;
+                                  }
+                                  if (prev.sharedResources) {
+                                    setJoinedSharedResources(prev.sharedResources);
+                                  }
+                                  if (prev.organizationName) {
+                                    setJoinedTeamName(prev.organizationName);
+                                  }
+                                  setInviteConfirmed(false);
+                                } catch {
+                                  setErrorMsg('Could not verify that invitation right now.');
+                                } finally {
+                                  setInviteChecking(false);
+                                }
+                              }}
+                            >
+                              {inviteChecking ? 'Checking…' : 'Verify Link'}
+                            </LiquidGlassButton>
+                          </div>
+
+                          {invitePreview?.valid && (
+                            <div className="rounded-xl border border-[color-mix(in_srgb,var(--semantic-green)_32%,transparent)] bg-[var(--control-bg)] p-4 space-y-3">
+                              <div className="flex items-center gap-3">
+                                {invitePreview.organizationLogoUrl ? (
+                                  <img
+                                    src={resolveBackendAssetUrl(invitePreview.organizationLogoUrl)}
+                                    alt={invitePreview.organizationName || 'Team'}
+                                    className="w-10 h-10 rounded-lg object-cover border border-[var(--divider-subtle)] shrink-0"
+                                  />
+                                ) : (
+                                  <div className="w-10 h-10 rounded-lg bg-[var(--control-bg-hover)] border border-[var(--divider-subtle)] flex items-center justify-center shrink-0">
+                                    <Building2 className="w-5 h-5 text-[var(--text-secondary)]" />
+                                  </div>
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                                    {invitePreview.organizationName}
+                                  </p>
+                                  <p className="text-xs text-[var(--text-secondary)]">
+                                    Assigned Role:{' '}
+                                    <span className="font-medium capitalize">
+                                      {invitePreview.role || 'member'}
+                                    </span>
+                                    {typeof invitePreview.remainingUses === 'number'
+                                      ? ` · ${invitePreview.remainingUses} invite use${invitePreview.remainingUses === 1 ? '' : 's'} left`
+                                      : ''}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="rounded-lg border border-[var(--divider-subtle)] bg-[var(--surface-panel)] px-3 py-2 flex items-center gap-2 text-xs">
+                                <CheckCircle2
+                                  className={`w-3.5 h-3.5 shrink-0 ${
+                                    invitePreview.sharedResources?.hasSharedBuffer
+                                      ? 'text-[var(--semantic-green)]'
+                                      : 'text-[var(--text-tertiary)]'
+                                  }`}
+                                />
+                                <span className="text-[var(--text-secondary)]">
+                                  {invitePreview.sharedResources?.hasSharedBuffer
+                                    ? `Team Buffer connected (${invitePreview.sharedResources.sharedChannelCount ?? 0} channel${invitePreview.sharedResources.sharedChannelCount === 1 ? '' : 's'}) — no personal API key needed`
+                                    : 'You can join immediately without your own Buffer API key'}
+                                </span>
+                              </div>
+
+                              <label className="flex items-start gap-2.5 pt-1 cursor-pointer select-none">
+                                <input
+                                  type="checkbox"
+                                  checked={inviteConfirmed}
+                                  onChange={(e) => {
+                                    setInviteConfirmed(e.target.checked);
+                                    if (e.target.checked) setErrorMsg(null);
+                                  }}
+                                  className="mt-0.5 h-4 w-4 accent-[var(--accent)] cursor-pointer"
+                                />
+                                <span className="text-xs text-[var(--text-primary)] leading-snug">
+                                  Confirm &amp; join <strong>{invitePreview.organizationName}</strong>
+                                </span>
+                              </label>
+                            </div>
+                          )}
+
+                          {invitePreview && !invitePreview.valid && (
+                            <p className="text-xs text-[var(--semantic-red)]">
+                              {invitePreview.reason || 'This invitation link is invalid, revoked, or expired.'}
+                            </p>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => {
                               setInviteCodeInput('');
+                              setInvitePreview(null);
+                              setInviteConfirmed(false);
+                              setJoinedSharedResources(null);
+                              setJoinedTeamName(null);
                               setMatchedOrgCandidate(null);
+                              setErrorMsg(null);
                               setOrgJoinMode('search');
                             }}
                             className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                           >
-                            ← Create a new workspace instead
+                            ← Create a new team workspace instead
                           </button>
                         </div>
                       )}
                     </div>
                   )}
 
-                  {/* STEP 4: Canonical Backend Connection Check */}
+                  {/* STEP 4: Connect Buffer */}
                   {step === 4 && (
                     <div className="space-y-4">
                       <div className="space-y-1.5">
                         <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
-                          Step 4 · Account Sync
+                          Step 4 · Connect Buffer
                         </span>
                         <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
-                          Connecting your workspace
+                          {requiresBufferKeyForStep4
+                            ? 'Connect your Buffer account'
+                            : 'Team Buffer connection ready'}
                         </h1>
                         <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-                          Your account, encrypted API tokens, and scheduled posts sync automatically through the studio server so you never have to configure a server address on each device.
+                          {requiresBufferKeyForStep4
+                            ? 'Buffer access is required to create a new team workspace so BufferPlus can sync your social channels, queue slots, and scheduled posts. Your key is encrypted server-side.'
+                            : 'Because you joined an existing team via invitation, you can rely on your team’s authorized Buffer connection without entering a personal key.'}
                         </p>
                       </div>
 
-                      <div className="rounded-xl border border-[var(--divider-subtle)] bg-[var(--control-bg)] p-4 space-y-3">
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-2.5">
-                            <Server className="w-4 h-4 text-[var(--text-secondary)]" />
-                            <span className="text-[13px] font-medium text-[var(--text-primary)]">
-                              Studio Server
+                      {joinedTeamName && joinedSharedResources?.hasSharedBuffer ? (
+                        <div className="p-3.5 rounded-xl border border-[color-mix(in_srgb,var(--semantic-green)_32%,transparent)] bg-[var(--semantic-green-soft)] space-y-1">
+                          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--semantic-green)]">
+                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                            <span>
+                              Team Buffer active for {joinedTeamName} (
+                              {joinedSharedResources.sharedChannelCount ?? 0} channel
+                              {joinedSharedResources.sharedChannelCount === 1 ? '' : 's'})
                             </span>
                           </div>
-                          <span
-                            className={`text-[12px] font-medium ${
-                              backendStatus === 'connected'
-                                ? 'text-[var(--semantic-green)]'
-                                : backendStatus === 'checking'
-                                ? 'text-[var(--text-secondary)]'
-                                : 'text-[var(--semantic-amber)]'
-                            }`}
-                          >
-                            {backendStatus === 'connected'
-                              ? 'Connected & Ready'
-                              : backendStatus === 'checking'
-                              ? 'Checking…'
-                              : backendStatus === 'misconfigured'
-                              ? 'Configuration Required'
-                              : 'Temporarily Unavailable'}
-                          </span>
+                          <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                            Team credentials remain encrypted on the server and are never exposed. You can optionally add your own Buffer key below or continue directly.
+                          </p>
                         </div>
-
-                        <p className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
-                          {backendStatus === 'connected'
-                            ? 'Ready to create your account and sync your workspace securely across browsers and devices.'
-                            : backendStatus === 'checking'
-                            ? 'Verifying connection to the configured studio server…'
-                            : backendErrorDetail ||
-                              (backendStatus === 'misconfigured'
-                                ? 'This site deployment is missing its backend API configuration (VITE_API_BASE_URL). Please ask the site administrator to set it and rebuild.'
-                                : 'The configured studio server did not respond. It may be starting up or temporarily offline.')}
-                        </p>
-
-                        {backendStatus !== 'connected' && backendStatus !== 'checking' && (
-                          <LiquidGlassButton
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            isLight={isLight}
-                            liquidGlass={appearance.enableLiquidGlass}
-                            disabled={isRetryingBackend}
-                            onClick={handleRetryBackendCheck}
-                            icon={
-                              <RefreshCw
-                                className={`w-3.5 h-3.5 ${isRetryingBackend ? 'animate-spin' : ''}`}
-                              />
-                            }
-                          >
-                            {isRetryingBackend ? 'Checking…' : 'Retry Check'}
-                          </LiquidGlassButton>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* STEP 5: Social Account Connection (Buffer) */}
-                  {step === 5 && (
-                    <div className="space-y-4">
-                      <div className="space-y-1.5">
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
-                          Step 5 · Social Accounts
-                        </span>
-                        <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
-                          Connect your Buffer account
-                        </h1>
-                        <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-                          Connect Buffer to sync your channels, queue slots, and this month’s published posts. Your token is encrypted on the server.
-                        </p>
-                      </div>
+                      ) : joinedTeamName ? (
+                        <div className="p-3.5 rounded-xl border border-[var(--divider-subtle)] bg-[var(--control-bg)] text-xs text-[var(--text-secondary)] leading-relaxed">
+                          You joined <strong className="text-[var(--text-primary)]">{joinedTeamName}</strong>. A personal Buffer API key is optional—click Continue to pick your theme.
+                        </div>
+                      ) : null}
 
                       {keyStatus.hasBufferKey && (
                         <div className="p-3.5 rounded-xl border border-[color-mix(in_srgb,var(--semantic-green)_32%,transparent)] bg-[var(--semantic-green-soft)] flex items-center justify-between gap-3">
                           <div className="flex items-center gap-2 text-xs font-medium text-[var(--semantic-green)]">
                             <CheckCircle2 className="w-4 h-4 shrink-0" />
                             <span>
-                              Buffer connected ({connectedChannels.length} channel
-                              {connectedChannels.length === 1 ? '' : 's'})
+                              Buffer connected
+                              {keyStatus.bufferKeyMask ? ` (${keyStatus.bufferKeyMask})` : ''}
+                              {connectedChannels.length > 0
+                                ? ` · ${connectedChannels.length} channel${connectedChannels.length === 1 ? '' : 's'}`
+                                : ''}
                             </span>
                           </div>
                           <span className="text-[11px] text-[var(--text-secondary)]">
-                            Optional: replace below
+                            Verified
                           </span>
                         </div>
                       )}
 
-                      <LiquidGlassInput
-                        autoFocus={!keyStatus.hasBufferKey}
-                        type="password"
-                        isLight={isLight}
-                        liquidGlass={appearance.enableLiquidGlass}
-                        leadingIcon={<KeyRound className="w-4 h-4" />}
-                        value={bufferKeyInput}
-                        onChange={(e) => setBufferKeyInput(e.target.value)}
-                        placeholder={
-                          keyStatus.hasBufferKey
-                            ? 'Already connected — leave blank to continue'
-                            : 'Paste Buffer API Token'
-                        }
-                        className="py-3 text-sm"
-                      />
+                      <div className="space-y-2">
+                        <LiquidGlassInput
+                          autoFocus={requiresBufferKeyForStep4 && !keyStatus.hasBufferKey}
+                          type={showBufferKey ? 'text' : 'password'}
+                          required={requiresBufferKeyForStep4 && !keyStatus.hasBufferKey}
+                          isLight={isLight}
+                          liquidGlass={appearance.enableLiquidGlass}
+                          leadingIcon={<KeyRound className="w-4 h-4" />}
+                          value={bufferKeyInput}
+                          onChange={(e) => {
+                            setBufferKeyInput(e.target.value);
+                            setErrorMsg(null);
+                          }}
+                          placeholder={
+                            requiresBufferKeyForStep4 && !keyStatus.hasBufferKey
+                              ? 'Paste your Buffer API Token (required)'
+                              : 'Optional: Paste a personal Buffer API Token'
+                          }
+                          className="py-3 text-sm"
+                          trailingAction={
+                            <button
+                              type="button"
+                              onClick={() => setShowBufferKey((s) => !s)}
+                              aria-label={showBufferKey ? 'Hide Buffer key' : 'Show Buffer key'}
+                              className="p-1.5 rounded-lg cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            >
+                              {showBufferKey ? (
+                                <EyeOff className="w-4 h-4" />
+                              ) : (
+                                <Eye className="w-4 h-4" />
+                              )}
+                            </button>
+                          }
+                        />
+                        <p className="text-[11px] text-[var(--text-tertiary)] flex items-center justify-between gap-2">
+                          <span>Validated directly with Buffer before continuing.</span>
+                          <a
+                            href="https://publish.buffer.com/settings/api"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="underline hover:text-[var(--text-primary)] shrink-0"
+                          >
+                            Get Buffer API key
+                          </a>
+                        </p>
+                      </div>
 
                       {historyImportStatus.summary && (
                         <div className="p-3 rounded-xl border border-[var(--divider-subtle)] bg-[var(--control-bg)] text-xs text-[var(--text-primary)] flex items-center gap-2">
@@ -1252,64 +1392,19 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                     </div>
                   )}
 
-                  {/* STEP 6: AI Provider Setup */}
-                  {step === 6 && (
-                    <div className="space-y-4">
-                      <div className="space-y-1.5">
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
-                          Step 6 · AI Providers
-                        </span>
-                        <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
-                          Configure AI providers
-                        </h1>
-                        <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-                          Cloudflare Workers AI runs automatically on the server for captions and YouTube SEO titles with no personal key required. Optionally connect Gemini for full video understanding; ChatGPT and DeepSeek can also be connected anytime in Settings.
-                        </p>
-                      </div>
-
-                      {keyStatus.hasGeminiKey && (
-                        <div className="p-3.5 rounded-xl border border-[color-mix(in_srgb,var(--semantic-green)_32%,transparent)] bg-[var(--semantic-green-soft)] flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-2 text-xs font-medium text-[var(--semantic-green)]">
-                            <CheckCircle2 className="w-4 h-4 shrink-0" />
-                            <span>Gemini API key connected</span>
-                          </div>
-                          <span className="text-[11px] text-[var(--text-secondary)]">
-                            Optional: replace below
-                          </span>
-                        </div>
-                      )}
-
-                      <LiquidGlassInput
-                        autoFocus={!keyStatus.hasGeminiKey}
-                        type="password"
-                        isLight={isLight}
-                        liquidGlass={appearance.enableLiquidGlass}
-                        leadingIcon={<Sparkles className="w-4 h-4" />}
-                        value={geminiKeyInput}
-                        onChange={(e) => setGeminiKeyInput(e.target.value)}
-                        placeholder={
-                          keyStatus.hasGeminiKey
-                            ? 'Already connected — leave blank to continue'
-                            : 'Optional: Paste Gemini API Key (AIza...)'
-                        }
-                        className="py-3 text-sm"
-                      />
-                    </div>
-                  )}
-
-                  {/* STEP 7: Theme & Completion */}
-                  {step === 7 && (
+                  {/* STEP 5: Theme & Completion */}
+                  {step === 5 && (
                     <div className="space-y-5">
                       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                         <div className="space-y-1">
                           <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
-                            Step 7 · Finalize
+                            Step 5 · Finalize
                           </span>
                           <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
                             Choose your starting theme
                           </h1>
                           <p className="text-xs text-[var(--text-secondary)]">
-                            You can customize every detail later in Settings → Themes → Custom.
+                            You can customize themes or connect AI providers anytime in Settings.
                           </p>
                         </div>
 
@@ -1420,7 +1515,7 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
               {/* Step Action Footer */}
               <div className="flex items-center justify-between gap-3 pt-2">
                 <div>
-                  {step > 1 && !(authedUser && step === 5) ? (
+                  {step > 1 && !(authedUser && step === 4) ? (
                     <LiquidGlassButton
                       variant="ghost"
                       size="md"
@@ -1441,7 +1536,7 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2.5">
-                  {(step === 5 || step === 6) && (
+                  {step === 4 && !requiresBufferKeyForStep4 && (
                     <LiquidGlassButton
                       variant="ghost"
                       size="md"
@@ -1460,34 +1555,53 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                     size="md"
                     isLight={isLight}
                     liquidGlass={appearance.enableLiquidGlass}
-                    disabled={isBusy || orgSearching}
+                    disabled={isBusy || orgSearching || inviteChecking}
                     icon={
-                      isBusy || orgSearching ? (
+                      isBusy || orgSearching || inviteChecking ? (
                         <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      ) : step === 7 ? (
+                      ) : step === 5 ? (
                         <Check className="w-3.5 h-3.5" />
                       ) : undefined
                     }
                   >
-                    {isBusy || orgSearching
-                      ? step === 5
-                        ? 'Connecting…'
-                        : orgSearching
+                    {isBusy || orgSearching || inviteChecking
+                      ? step === 4
+                        ? 'Verifying Buffer…'
+                        : orgSearching || inviteChecking
                         ? 'Checking…'
                         : 'Saving…'
                       : step === 4
-                      ? authedUser
-                        ? 'Continue'
-                        : 'Create Account'
-                      : step === 7
-                      ? 'Finish & Enter Studio'
+                      ? !authedUser
+                        ? 'Verify & Create Workspace'
+                        : bufferKeyInput.trim()
+                        ? 'Verify & Continue'
+                        : 'Continue'
+                      : step === 5
+                      ? 'Finish & Enter BufferPlus'
                       : 'Continue'}
-                    {!isBusy && !orgSearching && step !== 7 && <ArrowRight className="w-3.5 h-3.5 ml-1" />}
+                    {!isBusy && !orgSearching && !inviteChecking && step !== 5 && (
+                      <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                    )}
                   </LiquidGlassButton>
                 </div>
               </div>
             </form>
           </LiquidGlassSurface>
+
+          {!authedUser && onSwitchToSignIn && (
+            <div className="mt-4 text-center">
+              <button
+                type="button"
+                onClick={() => onSwitchToSignIn(email || undefined)}
+                className="text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                Already have an account?{' '}
+                <span className="font-semibold underline underline-offset-4 text-[var(--text-primary)]">
+                  Click here to log in.
+                </span>
+              </button>
+            </div>
+          )}
         </div>
       </main>
 
@@ -1513,7 +1627,7 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
             .
           </p>
         )}
-        <p>AutoBuffer Studio · Social Media Workspace</p>
+        <p>BufferPlus · Giving Buffer the tools it needs</p>
       </footer>
     </motion.div>
   );

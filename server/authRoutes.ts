@@ -9,7 +9,9 @@ import {
   BUFFER_COOKIE_NAME,
   GEMINI_COOKIE_NAME,
 } from './cookies.js';
-import { verifyPassword } from './crypto.js';
+import { encryptSecret, maskSecret, verifyPassword } from './crypto.js';
+import { redactSecrets } from './cookies.js';
+import { fetchBufferBootstrap } from './bufferService.js';
 import {
   consumePasswordResetToken,
   countAdmins,
@@ -38,6 +40,7 @@ import {
   revokeSessionById,
   saveUserPreferences,
   saveUserWallpaper,
+  setUserBufferToken,
   updateLastLogin,
   updateUserOnboarding,
   updateUserPassword,
@@ -249,6 +252,10 @@ async function buildAccountSnapshot(user: DbUser) {
       hasGeminiKey: Boolean(creds.geminiKey),
       hasOpenaiKey: Boolean(creds.openaiKey),
       hasDeepseekKey: Boolean(creds.deepseekKey),
+      bufferKeyMask: creds.bufferToken ? maskSecret(creds.bufferToken) : null,
+      geminiKeyMask: creds.geminiKey ? maskSecret(creds.geminiKey) : null,
+      openaiKeyMask: creds.openaiKey ? maskSecret(creds.openaiKey) : null,
+      deepseekKeyMask: creds.deepseekKey ? maskSecret(creds.deepseekKey) : null,
     },
     channels,
     scheduledPosts,
@@ -324,7 +331,7 @@ export function registerAuthRoutes(app: Express) {
         password,
         role: 'admin',
         onboardingCompleted: true,
-        onboardingStep: 7,
+        onboardingStep: 5,
       });
 
       await ensurePersonalOrganization(user.id, user.companyName || 'AutoBuffer');
@@ -392,6 +399,45 @@ export function registerAuthRoutes(app: Express) {
 
       const companyName = String(req.body?.companyName || '').trim();
       const skipPersonalOrg = Boolean(req.body?.skipPersonalOrg);
+      const requireBufferKey = Boolean(req.body?.requireBufferKey);
+      const rawBufferToken =
+        typeof req.body?.bufferToken === 'string'
+          ? req.body.bufferToken.trim()
+          : typeof req.body?.bufferApiKey === 'string'
+          ? req.body.bufferApiKey.trim()
+          : '';
+      const cleanedBufferToken = rawBufferToken.toLowerCase().startsWith('bearer ')
+        ? rawBufferToken.slice(7).trim()
+        : rawBufferToken;
+
+      if (requireBufferKey && !skipPersonalOrg && !cleanedBufferToken) {
+        return res.status(400).json({
+          success: false,
+          errorCode: 'BUFFER_KEY_REQUIRED',
+          error: 'A valid Buffer API key is required to create your own team workspace.',
+        });
+      }
+
+      let verifiedBuffer: Awaited<ReturnType<typeof fetchBufferBootstrap>> | null = null;
+      if (cleanedBufferToken) {
+        try {
+          verifiedBuffer = await fetchBufferBootstrap(cleanedBufferToken, { forceRefresh: true });
+        } catch (err: any) {
+          const status = err?.statusCode === 429 ? 429 : 401;
+          return res.status(status).json({
+            success: false,
+            errorCode: status === 429 ? 'BUFFER_RATE_LIMITED' : 'INVALID_BUFFER_KEY',
+            error:
+              status === 401
+                ? 'Buffer API key could not be verified. Check your key and try again.'
+                : redactSecrets(
+                    err?.message || 'Buffer API key could not be verified right now.',
+                    [cleanedBufferToken]
+                  ),
+          });
+        }
+      }
+
       const acceptedTermsVersion =
         typeof req.body?.acceptedTermsVersion === 'string'
           ? req.body.acceptedTermsVersion.trim().slice(0, 64)
@@ -408,13 +454,67 @@ export function registerAuthRoutes(app: Express) {
         password,
         role: 'user',
         onboardingCompleted: false,
-        onboardingStep: 5,
+        onboardingStep: verifiedBuffer ? 5 : 4,
         acceptedTermsVersion,
         acceptedPrivacyVersion,
       });
 
+      let createdOrgId: string | null = null;
       if (!skipPersonalOrg) {
-        await ensurePersonalOrganization(user.id, companyName || `${displayName}'s Workspace`);
+        const createdOrg = await ensurePersonalOrganization(
+          user.id,
+          companyName || `${displayName}'s Workspace`
+        );
+        createdOrgId = createdOrg.id;
+      }
+
+      if (verifiedBuffer && cleanedBufferToken) {
+        await setUserBufferToken(user.id, cleanedBufferToken);
+        if (createdOrgId) {
+          const now = Date.now();
+          const db = getDb();
+          const connId = crypto.randomUUID();
+          await replaceOrgChannels(createdOrgId, user.id, verifiedBuffer.channels);
+          try {
+            await db.execute({
+              sql: `INSERT INTO organization_buffer_connections
+                    (id, organization_id, owner_user_id, label, token_enc, status, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, 'connected', ?, ?)`,
+              args: [
+                connId,
+                createdOrgId,
+                user.id,
+                'Primary Buffer Connection',
+                encryptSecret(cleanedBufferToken),
+                now,
+                now,
+              ],
+            });
+            for (const ch of verifiedBuffer.channels) {
+              if (!ch?.id) continue;
+              await db.execute({
+                sql: `INSERT INTO organization_buffer_channels
+                      (organization_id, connection_id, channel_id, owner_user_id, data_json, updated_at)
+                      VALUES (?, ?, ?, ?, ?, ?)
+                      ON CONFLICT(organization_id, channel_id) DO UPDATE SET
+                        connection_id = excluded.connection_id,
+                        owner_user_id = excluded.owner_user_id,
+                        data_json = excluded.data_json,
+                        updated_at = excluded.updated_at`,
+                args: [
+                  createdOrgId,
+                  connId,
+                  String(ch.id),
+                  user.id,
+                  JSON.stringify({ ...ch, connectionId: connId }),
+                  now,
+                ],
+              });
+            }
+          } catch {
+            // Optional table may not be initialized in minimal test setups
+          }
+        }
       }
 
       const session = await createSession({

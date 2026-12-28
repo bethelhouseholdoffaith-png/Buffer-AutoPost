@@ -210,13 +210,14 @@ export const SuggestionsPage: React.FC<SuggestionsPageProps> = ({
               <span>{submitting ? 'Submitting...' : 'Submit Suggestion'}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => go('/roadmap')}
+            <a
+              href="/roadmap"
+              target="_blank"
+              rel="noopener noreferrer"
               className="text-xs font-medium text-white/65 hover:text-white cursor-pointer"
             >
               View current roadmap →
-            </button>
+            </a>
           </div>
         </form>
       </div>

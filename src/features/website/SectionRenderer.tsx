@@ -89,6 +89,7 @@ const ActionButton: React.FC<ActionButtonProps> = ({ button, accentColor, onNavi
   if (!button || !button.label) return null;
   const href = getSafeHref(button.href);
   const external = isExternalHref(href);
+  const openInNewTab = external || href === '/roadmap' || href.startsWith('/roadmap/');
 
   const variantClasses =
     button.variant === 'accent'
@@ -104,7 +105,7 @@ const ActionButton: React.FC<ActionButtonProps> = ({ button, accentColor, onNavi
       e.preventDefault();
       return;
     }
-    if (!external) {
+    if (!openInNewTab) {
       e.preventDefault();
       if (onNavigate) onNavigate(href);
       else navigateToPath(href);
@@ -115,8 +116,8 @@ const ActionButton: React.FC<ActionButtonProps> = ({ button, accentColor, onNavi
     <a
       href={href}
       onClick={handleClick}
-      target={external ? '_blank' : undefined}
-      rel={external ? 'noopener noreferrer' : undefined}
+      target={openInNewTab ? '_blank' : undefined}
+      rel={openInNewTab ? 'noopener noreferrer' : undefined}
       className={`inline-flex items-center justify-center gap-2 rounded-2xl px-5 py-3 text-sm font-semibold transition-all duration-200 active:scale-[0.98] whitespace-nowrap cursor-pointer ${variantClasses}`}
       style={
         button.variant === 'accent'

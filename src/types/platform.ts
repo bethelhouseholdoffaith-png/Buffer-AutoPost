@@ -145,15 +145,26 @@ export interface OrganizationInvitation {
   code?: string;
 }
 
+export interface SharedTeamResourcesSummary {
+  hasSharedBuffer: boolean;
+  sharedBufferConnectionCount: number;
+  sharedChannelCount: number;
+  hasSharedGemini: boolean;
+  sharedAiProviders: string[];
+  allowMemberUseTeamKeys: boolean;
+}
+
 export interface OrganizationInvitationPreview {
   valid: boolean;
   reason?: string;
+  organizationId?: string;
   organizationName?: string;
   organizationLogoUrl?: string;
   organizationDescription?: string;
   role?: OrganizationRole;
   expiresAt?: number | null;
   remainingUses?: number;
+  sharedResources?: SharedTeamResourcesSummary;
 }
 
 // ==========================================
@@ -243,7 +254,11 @@ export interface PublicCapabilitiesPayload {
   };
   mobile: {
     pwaLive: boolean;
-    androidAppStatus: 'coming_soon';
+    androidAppStatus: 'available' | 'preview' | 'coming_soon';
+    androidReleaseVersion?: string | null;
+    androidReleaseChannel?: 'production' | 'preview' | null;
+    androidDownloadUrl?: string | null;
+    androidReleasesPageUrl?: string | null;
     androidBuildNotes: string;
   };
   billing: {

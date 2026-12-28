@@ -79,9 +79,9 @@ export const InviteAcceptPage: React.FC<InviteAcceptPageProps> = ({
           <button
             type="button"
             onClick={() => navigateToPath('/')}
-            className="text-xs text-white/60 hover:text-white cursor-pointer"
+            className="inline-flex items-center gap-2 text-xs text-white/75 hover:text-white cursor-pointer"
           >
-            ← Back to AutoBuffer
+            <span>← BufferPlus</span>
           </button>
           <span className="text-[11px] uppercase tracking-[0.18em] text-white/45 font-semibold">
             Invitation

@@ -49,11 +49,13 @@ import {
   AdminTeamsPanel,
   AdminUsageStatsPanel,
 } from './AdminOperationsPanels';
+import { AdminConnectedAccountsPrivacyPanel } from './AdminConnectedAccountsPrivacyPanel';
 import { BufferPlusLogo } from '../../components/BufferPlusLogo';
 
 interface AdminDashboardProps {
   currentUser: AuthUser;
   onBackToStudio: () => void;
+  onLogoClick?: () => void;
   onLogout: () => Promise<void>;
 }
 
@@ -86,6 +88,7 @@ function formatDateTime(ms: number): string {
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   currentUser,
   onBackToStudio,
+  onLogoClick,
   onLogout,
 }) => {
   const { appearance, isLight } = useAppearance();
@@ -289,6 +292,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       <header className="translucent-surface border-b border-[var(--divider-subtle)] px-5 sm:px-8 py-3.5 shrink-0 sticky top-0 z-30" style={{ borderRadius: 0, borderTop: 'none', borderLeft: 'none', borderRight: 'none' }}>
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => (onLogoClick ? onLogoClick() : onBackToStudio())}
+              className="flex items-center gap-2 shrink-0 cursor-pointer group"
+              aria-label="BufferPlus authentication entry"
+            >
+              <div className="w-8 h-8 rounded-[10px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center transition-transform group-hover:scale-[1.03]">
+                <BufferPlusLogo size={19} />
+              </div>
+              <span className="hidden sm:inline text-[14px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+                BufferPlus
+              </span>
+            </button>
+            <span className="hidden sm:inline text-[13px] text-[var(--text-tertiary)]" aria-hidden="true">/</span>
+            <span className="hidden sm:inline text-[13px] text-[var(--text-secondary)] truncate">Admin</span>
             <LiquidGlassButton
               variant="secondary"
               size="sm"
@@ -299,12 +317,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             >
               Studio
             </LiquidGlassButton>
-            <div className="hidden sm:flex items-center gap-2 text-[13px] text-[var(--text-tertiary)] min-w-0">
-              <BufferPlusLogo size={18} markColor="currentColor" sparkleColor="currentColor" className="text-[var(--text-primary)]" />
-              <span className="truncate font-medium text-[var(--text-primary)]">BufferPlus</span>
-              <span aria-hidden="true">/</span>
-              <span className="text-[var(--text-secondary)] truncate">Admin</span>
-            </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -434,7 +446,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {activeTab === 'overview' ? (
           <AdminSystemHealthPanel isLight={isLight} glassEnabled={glassEnabled} />
         ) : activeTab === 'teams' ? (
-          <AdminTeamsPanel isLight={isLight} glassEnabled={glassEnabled} />
+          <div className="space-y-6">
+            <AdminTeamsPanel isLight={isLight} glassEnabled={glassEnabled} />
+            <AdminConnectedAccountsPrivacyPanel isLight={isLight} glassEnabled={glassEnabled} />
+          </div>
         ) : activeTab === 'support' ? (
           <AdminSupportInboxPanel isLight={isLight} glassEnabled={glassEnabled} />
         ) : activeTab === 'controls' ? (

@@ -4,11 +4,15 @@ import {
   Building2,
   Check,
   Copy,
+  Eye,
+  EyeOff,
   ImagePlus,
+  KeyRound,
   Link2,
   LogOut,
   Plus,
   Shield,
+  ShieldCheck,
   Trash2,
   Users,
   X,
@@ -67,6 +71,8 @@ export const OrganizationSettingsModal: React.FC<OrganizationSettingsModalProps>
   // Create org form
   const [newOrgName, setNewOrgName] = useState('');
   const [newOrgDesc, setNewOrgDesc] = useState('');
+  const [newOrgBufferKey, setNewOrgBufferKey] = useState('');
+  const [showNewOrgBufferKey, setShowNewOrgBufferKey] = useState(false);
   // Invite form
   const [inviteRole, setInviteRole] = useState<'admin' | 'editor' | 'viewer'>('editor');
   const [inviteMaxUses, setInviteMaxUses] = useState(5);
@@ -148,19 +154,40 @@ export const OrganizationSettingsModal: React.FC<OrganizationSettingsModalProps>
       setNotice({ kind: 'err', text: 'Enter an organization name (at least 2 characters).' });
       return;
     }
+    const cleanedToken = newOrgBufferKey.trim().replace(/^bearer\s+/i, '');
+    if (!cleanedToken) {
+      setNotice({
+        kind: 'err',
+        text: 'Enter a valid Buffer API key to verify and create this team workspace.',
+      });
+      return;
+    }
     setBusy(true);
     setNotice(null);
-    const res = await createOrganization({ name: newOrgName.trim(), description: newOrgDesc.trim() });
+    const res = await createOrganization({
+      name: newOrgName.trim(),
+      description: newOrgDesc.trim(),
+      bufferToken: cleanedToken,
+    });
     setBusy(false);
     if (res.success && res.organization) {
       await switchOrganization(res.organization.id);
       await onOrganizationsChanged();
       setNewOrgName('');
       setNewOrgDesc('');
+      setNewOrgBufferKey('');
+      setShowNewOrgBufferKey(false);
       setTab('overview');
-      setNotice({ kind: 'ok', text: `Created and switched to "${res.organization.name}".` });
+      const channelCount = res.bufferConnection?.channelCount ?? 0;
+      setNotice({
+        kind: 'ok',
+        text: `Verified Buffer (${channelCount} channel${channelCount === 1 ? '' : 's'}) and created "${res.organization.name}".`,
+      });
     } else {
-      setNotice({ kind: 'err', text: res.error || 'Could not create organization.' });
+      setNotice({
+        kind: 'err',
+        text: res.error || 'Could not validate that Buffer API key or create the organization.',
+      });
     }
   };
 
@@ -395,14 +422,14 @@ export const OrganizationSettingsModal: React.FC<OrganizationSettingsModalProps>
                         </div>
                       )}
                       <div>
-                        <p className="text-sm font-semibold">Organization Branding</p>
-                        <p className="text-[11px] text-white/55">Shown in onboarding search and invitations.</p>
+                        <p className="text-sm font-semibold">Team Workspace Profile</p>
+                        <p className="text-[11px] text-white/55">Shown only in team switcher and invites. Platform BufferPlus branding stays locked.</p>
                       </div>
                     </div>
                     {canManage && (
                       <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.1] hover:bg-white/[0.16] text-xs font-medium cursor-pointer">
                         <ImagePlus className="w-3.5 h-3.5" />
-                        <span>Upload Logo</span>
+                        <span>Team Avatar</span>
                         <input
                           type="file"
                           accept="image/png,image/jpeg,image/webp"
@@ -646,7 +673,7 @@ export const OrganizationSettingsModal: React.FC<OrganizationSettingsModalProps>
           {tab === 'create' && (
             <form onSubmit={handleCreateOrg} className="space-y-4 max-w-md">
               <p className="text-sm text-white/75">
-                Create a separate organization workspace with its own members, roles, and invitations.
+                Create a separate team workspace with its own members, roles, and encrypted Buffer connection.
               </p>
               <label className="space-y-1 block">
                 <span className="text-xs text-white/70">Organization Name</span>
@@ -669,12 +696,53 @@ export const OrganizationSettingsModal: React.FC<OrganizationSettingsModalProps>
                   className="w-full rounded-xl bg-black/30 border border-white/15 px-3.5 py-2.5 text-sm text-white resize-none"
                 />
               </label>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="new-org-buffer-key" className="text-xs text-white/70 flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 text-white/60" />
+                    <span>Buffer API Key (required)</span>
+                  </label>
+                  <a
+                    href="https://publish.buffer.com/settings/api"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[11px] text-[#58a6ff] hover:underline"
+                  >
+                    Get Buffer key
+                  </a>
+                </div>
+                <div className="relative">
+                  <input
+                    id="new-org-buffer-key"
+                    type={showNewOrgBufferKey ? 'text' : 'password'}
+                    required
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={newOrgBufferKey}
+                    onChange={(e) => setNewOrgBufferKey(e.target.value)}
+                    placeholder="Paste Buffer Personal Access Token"
+                    className="w-full rounded-xl bg-black/30 border border-white/15 px-3.5 py-2.5 pr-10 text-sm font-mono text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewOrgBufferKey((v) => !v)}
+                    aria-label={showNewOrgBufferKey ? 'Hide Buffer key' : 'Show Buffer key'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-white/60 hover:text-white cursor-pointer"
+                  >
+                    {showNewOrgBufferKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <p className="text-[11px] text-white/55 flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>Verified against Buffer so this team can load channels, queue slots, and schedule posts. Encrypted at rest.</span>
+                </p>
+              </div>
               <button
                 type="submit"
                 disabled={busy}
-                className="px-5 py-2.5 rounded-xl bg-[#0A84FF] hover:brightness-110 text-sm font-semibold text-white cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-[#0A84FF] hover:brightness-110 text-sm font-semibold text-white cursor-pointer disabled:opacity-60"
               >
-                Create Organization
+                {busy ? 'Verifying Buffer Key…' : 'Verify & Create Organization'}
               </button>
             </form>
           )}

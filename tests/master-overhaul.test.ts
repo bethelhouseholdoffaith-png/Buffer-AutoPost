@@ -322,12 +322,15 @@ async function main() {
     assert.equal(outsiderReg.status, 201);
     const outsiderCookie = outsiderReg.cookie!;
 
-    // Create shared team organization owned by Hax
+    // Create shared team organization owned by Hax (requires validated Buffer token)
     const orgCreate = await api(srv.baseUrl, 'POST', '/api/organizations', {
       cookie: haxCookie,
-      body: { name: 'Hax & JJ Studio' },
+      body: { name: 'Hax & JJ Studio', bufferToken: HAX_TOKEN },
     });
     assert.equal(orgCreate.status, 201);
+    assert.equal(orgCreate.body.bufferConnection?.connected, true);
+    assert.equal(orgCreate.body.bufferConnection?.channelCount, 2);
+    assert.equal(orgCreate.text.includes(HAX_TOKEN), false);
     const teamOrgId = String(orgCreate.body.organization.id);
 
     // Invite JJ as editor & Viewer as viewer
@@ -361,15 +364,7 @@ async function main() {
     const sw3 = await api(srv.baseUrl, 'POST', `/api/organizations/${teamOrgId}/switch`, { cookie: viewerCookie });
     assert.equal(sw3.status, 200);
 
-    // 2a. Multi-Buffer Connections (Hax + JJ tokens inside one org, tokens NEVER leaked)
-    const connHax = await api(srv.baseUrl, 'POST', '/api/org/buffer-connections', {
-      cookie: haxCookie,
-      body: { label: 'Hax Buffer', token: HAX_TOKEN },
-    });
-    assert.equal(connHax.status, 201);
-    assert.equal(connHax.body.connection.channelCount, 2);
-    assert.equal(connHax.text.includes(HAX_TOKEN), false);
-
+    // 2a. Multi-Buffer Connections (Hax initial org Buffer + JJ additional token inside one org, tokens NEVER leaked)
     const connJj = await api(srv.baseUrl, 'POST', '/api/org/buffer-connections', {
       cookie: jjCookie,
       body: { label: 'JJ Buffer', token: JJ_TOKEN },

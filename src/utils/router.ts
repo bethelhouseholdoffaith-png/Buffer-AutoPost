@@ -13,10 +13,11 @@ export type DashboardTab =
 export type AppRoute =
   | { kind: 'public'; slug: WebsitePageSlug }
   | { kind: 'docs'; docSlug?: string }
-  | { kind: 'roadmap' }
+  | { kind: 'roadmap'; tab?: 'board' | 'suggestions' | 'whats-new'; itemSlug?: string }
   | { kind: 'suggestions' }
   | { kind: 'faq' }
   | { kind: 'legal'; page: 'privacy' | 'terms' }
+  | { kind: 'auth' }
   | { kind: 'login' }
   | { kind: 'register' }
   | { kind: 'invite'; code: string }
@@ -66,10 +67,21 @@ export function parseRoute(pathname: string): AppRoute {
     return { kind: 'docs', docSlug: docsMatch[1].toLowerCase() };
   }
   if (clean === '/roadmap') return { kind: 'roadmap' };
+  if (clean === '/roadmap/suggestions' || clean === '/roadmap/boards') {
+    return { kind: 'roadmap', tab: 'suggestions' };
+  }
+  if (clean === '/roadmap/whats-new' || clean === '/whats-new' || clean === '/changelog') {
+    return { kind: 'roadmap', tab: 'whats-new' };
+  }
+  const roadmapItemMatch = rawRel.match(/^\/roadmap\/([A-Za-z0-9_-]+)$/i);
+  if (roadmapItemMatch) {
+    return { kind: 'roadmap', tab: 'board', itemSlug: roadmapItemMatch[1] };
+  }
   if (clean === '/suggestions') return { kind: 'suggestions' };
   if (clean === '/faq') return { kind: 'faq' };
   if (clean === '/privacy' || clean === '/privacy-policy') return { kind: 'legal', page: 'privacy' };
   if (clean === '/terms' || clean === '/terms-of-service') return { kind: 'legal', page: 'terms' };
+  if (clean === '/auth') return { kind: 'auth' };
   if (clean === '/login' || clean === '/signin') return { kind: 'login' };
   if (clean === '/register' || clean === '/signup' || clean === '/onboarding') {
     return { kind: 'register' };
@@ -118,6 +130,9 @@ export function routeToPath(route: AppRoute): string {
     case 'docs':
       return route.docSlug ? `/docs/${encodeURIComponent(route.docSlug)}` : '/docs';
     case 'roadmap':
+      if (route.itemSlug) return `/roadmap/${encodeURIComponent(route.itemSlug)}`;
+      if (route.tab === 'suggestions') return '/roadmap/suggestions';
+      if (route.tab === 'whats-new') return '/roadmap/whats-new';
       return '/roadmap';
     case 'suggestions':
       return '/suggestions';
@@ -125,6 +140,8 @@ export function routeToPath(route: AppRoute): string {
       return '/faq';
     case 'legal':
       return `/${route.page}`;
+    case 'auth':
+      return '/auth';
     case 'login':
       return '/login';
     case 'register':

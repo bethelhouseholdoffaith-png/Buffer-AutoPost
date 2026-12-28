@@ -21,6 +21,7 @@ import { useAppearance } from '../../context/AppearanceContext';
 import { LiquidGlassSurface } from '../../components/LiquidGlassSurface';
 import { LiquidGlassButton } from '../../components/LiquidGlassButton';
 import { LiquidGlassInput } from '../../components/LiquidGlassPrimitives';
+import { BufferPlusLogo } from '../../components/BufferPlusLogo';
 import { AppleOnboardingWizard } from '../onboarding/AppleOnboardingWizard';
 import { toStudioTheme } from '../../styles/appearanceTheme';
 import { navigateToPath } from '../../utils/router';
@@ -39,6 +40,9 @@ interface AuthScreenProps {
   onModeChange?: (mode: 'login' | 'register') => void;
   onAuthenticated: (snapshot: AuthSnapshot) => void;
   onBackendConnected: () => Promise<void>;
+  authenticatedUser?: { displayName: string; email: string } | null;
+  onContinueToDashboard?: () => void;
+  onSignOut?: () => Promise<void>;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
@@ -53,13 +57,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onModeChange,
   onAuthenticated,
   onBackendConnected,
+  authenticatedUser = null,
+  onContinueToDashboard,
+  onSignOut,
 }) => {
   const { appearance, isLight } = useAppearance();
   const [mode, setMode] = useState<AuthMode>(() => {
     if (initialResetToken) return 'reset';
     if (needsAdminBootstrap) return 'register';
     if (initialMode) return initialMode;
-    return 'login';
+    return 'register';
   });
 
   const [email, setEmail] = useState('');
@@ -103,6 +110,85 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
+  // Show dedicated signed-in entry card when user explicitly visits /auth (e.g., via top-left logo)
+  if (authenticatedUser && !initialResetToken) {
+    return (
+      <div className="min-h-screen w-screen flex flex-col justify-between p-4 sm:p-6 select-none">
+        <header className="max-w-5xl w-full mx-auto flex items-center justify-between gap-4 pt-safe">
+          <button
+            type="button"
+            onClick={() => navigateToPath('/')}
+            className="inline-flex items-center gap-2.5 cursor-pointer group"
+            aria-label="BufferPlus home"
+          >
+            <div className="w-8 h-8 rounded-[10px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center">
+              <BufferPlusLogo size={20} />
+            </div>
+            <span className="text-[14.5px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+              BufferPlus
+            </span>
+          </button>
+          <span />
+        </header>
+
+        <main className="flex-1 flex items-center justify-center py-6">
+          <LiquidGlassSurface
+            material="frosted"
+            enabled={appearance.enableLiquidGlass}
+            isLight={isLight}
+            elevated
+            className="w-full max-w-[390px] p-6 sm:p-7 space-y-5 text-center"
+          >
+            <div className="w-12 h-12 rounded-[15px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center mx-auto">
+              <BufferPlusLogo size={26} />
+            </div>
+            <div className="space-y-1">
+              <h1 className="text-[19px] font-semibold tracking-tight text-[var(--text-primary)]">
+                Signed in as {authenticatedUser.displayName || 'Creator'}
+              </h1>
+              <p className="text-[12.5px] text-[var(--text-secondary)]">
+                {authenticatedUser.email}
+              </p>
+            </div>
+            <div className="space-y-2.5 pt-1">
+              <LiquidGlassButton
+                type="button"
+                variant="accent"
+                size="lg"
+                isLight={isLight}
+                liquidGlass={appearance.enableLiquidGlass}
+                className="w-full"
+                onClick={() => onContinueToDashboard?.()}
+              >
+                <span>Open Dashboard</span>
+                <ArrowRight className="w-3.5 h-3.5 ml-1" />
+              </LiquidGlassButton>
+              {onSignOut && (
+                <LiquidGlassButton
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  isLight={isLight}
+                  liquidGlass={appearance.enableLiquidGlass}
+                  className="w-full"
+                  onClick={() => {
+                    onSignOut();
+                  }}
+                >
+                  Sign Out &amp; Switch Account
+                </LiquidGlassButton>
+              )}
+            </div>
+          </LiquidGlassSurface>
+        </main>
+
+        <footer className="max-w-5xl w-full mx-auto text-center text-[11px] text-[var(--text-tertiary)] pb-safe">
+          BufferPlus · Giving Buffer the tools it needs
+        </footer>
+      </div>
+    );
+  }
+
   // Launch the dedicated 7-step Onboarding Wizard for Create Account or First-Time Admin Bootstrap
   if (mode === 'register') {
     return (
@@ -119,8 +205,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             channels,
             scheduledPosts: importedPosts,
             preferences: {
-              appName: user.companyName || 'AutoBuffer',
-              appSubtitle: 'Video Schedule Studio',
+              appName: 'BufferPlus',
+              appSubtitle: 'Giving Buffer the tools it needs',
               avatarUrl: '',
               theme: toStudioTheme(nextApp.appearanceMode),
               liquidGlass: nextApp.enableLiquidGlass,
@@ -198,22 +284,33 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   return (
     <div className="min-h-screen w-screen flex flex-col justify-between p-4 sm:p-6 select-none">
-      {/* Subtle Top Link Row */}
+      {/* Top Bar with Clickable BufferPlus Logo */}
       <header className="max-w-5xl w-full mx-auto flex items-center justify-between gap-4 pt-safe">
+        <button
+          type="button"
+          onClick={() => navigateToPath('/')}
+          className="inline-flex items-center gap-2.5 cursor-pointer group"
+          aria-label="BufferPlus home"
+        >
+          <div className="w-8 h-8 rounded-[10px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center transition-transform group-hover:scale-[1.03]">
+            <BufferPlusLogo size={20} />
+          </div>
+          <span className="text-[14.5px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+            BufferPlus
+          </span>
+        </button>
+
         {onBackToSite ? (
           <button
             type="button"
             onClick={onBackToSite}
             className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to website</span>
+            <span>Explore website</span>
           </button>
         ) : (
           <span />
         )}
-
-        <span />
       </header>
 
       {/* Vertically & Horizontally Centered Compact Login Panel */}
@@ -269,14 +366,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           >
             <div className="space-y-5">
               <div className="flex items-center gap-2.5">
-                <div
-                  className={`w-8 h-8 rounded-[9px] font-semibold flex items-center justify-center text-[13px] border shrink-0 ${
-                    isLight
-                      ? 'bg-[#18181b] text-white border-black/10'
-                      : 'bg-white text-[#0b0d12] border-white/30'
-                  }`}
-                >
-                  A
+                <div className="w-9 h-9 rounded-[11px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center shrink-0">
+                  <BufferPlusLogo size={22} />
                 </div>
                 <div>
                   <h1 className="text-[19px] font-semibold tracking-tight text-[var(--text-primary)] leading-tight">
@@ -287,7 +378,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       : 'Set New Password'}
                   </h1>
                   <p className="text-[12px] text-[var(--text-tertiary)]">
-                    AutoBuffer Studio
+                    BufferPlus
                   </p>
                 </div>
               </div>

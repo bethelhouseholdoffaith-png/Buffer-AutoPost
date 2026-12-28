@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useReducedMotion } from 'motion/react';
 import { useAppearance } from '../context/AppearanceContext';
+import { BufferPlusLogo } from './BufferPlusLogo';
 
 interface WelcomeAnimationProps {
   displayName: string;
@@ -44,7 +45,7 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({
   const [overlayOpacity, setOverlayOpacity] = useState(1);
 
   const message = isNewUser
-    ? `Welcome to AutoBuffer Studio, ${displayName || 'Creator'}!`
+    ? `Welcome to BufferPlus, ${displayName || 'Creator'}!`
     : `Welcome back, ${displayName || 'Creator'}!`;
 
   useEffect(() => {
@@ -288,19 +289,9 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({
         className="absolute inset-0 w-full h-full pointer-events-none"
       />
 
-      <h1
-        ref={textRef}
-        data-testid="welcome-animation-text"
-        className={`relative z-10 px-6 max-w-3xl text-center font-semibold tracking-[-0.03em] ${
-          isLight ? 'text-[#1d1d1f]' : 'text-white/95'
-        }`}
+      <div
+        className="relative z-10 px-6 max-w-3xl text-center flex flex-col items-center gap-4"
         style={{
-          fontSize: 'clamp(1.75rem, 4vw, 3.2rem)',
-          lineHeight: 1.12,
-          textWrap: 'balance',
-          textShadow: isLight
-            ? '0 4px 20px rgba(255, 255, 255, 0.65)'
-            : '0 8px 30px rgba(0, 0, 0, 0.35)',
           opacity: textVisible ? 1 : 0,
           transform: textVisible ? 'scale(1)' : 'scale(1.03)',
           filter: textVisible ? 'blur(0px)' : 'blur(6px)',
@@ -309,8 +300,27 @@ export const WelcomeAnimation: React.FC<WelcomeAnimationProps> = ({
             : 'opacity 260ms cubic-bezier(0.22, 1, 0.36, 1), transform 280ms cubic-bezier(0.22, 1, 0.36, 1), filter 260ms ease-out',
         }}
       >
-        {message}
-      </h1>
+        <div className="w-14 h-14 rounded-[18px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center shadow-sm">
+          <BufferPlusLogo size={32} />
+        </div>
+        <h1
+          ref={textRef}
+          data-testid="welcome-animation-text"
+          className={`font-semibold tracking-[-0.03em] ${
+            isLight ? 'text-[#1d1d1f]' : 'text-white/95'
+          }`}
+          style={{
+            fontSize: 'clamp(1.75rem, 4vw, 3.1rem)',
+            lineHeight: 1.12,
+            textWrap: 'balance',
+            textShadow: isLight
+              ? '0 4px 20px rgba(255, 255, 255, 0.65)'
+              : '0 8px 30px rgba(0, 0, 0, 0.35)',
+          }}
+        >
+          {message}
+        </h1>
+      </div>
     </div>
   );
 };

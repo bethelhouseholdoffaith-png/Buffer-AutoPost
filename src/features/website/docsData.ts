@@ -53,18 +53,19 @@ export const DOC_ARTICLES: DocArticle[] = [
     title: 'Completing onboarding',
     category: 'Getting Started',
     readTime: '3 min read',
-    summary: 'Finish workspace naming, theme customization, organization setup, and optional API key connection.',
+    summary: 'Finish profile, workspace or team invite setup, Buffer connection, and starting theme.',
     steps: [
-      'Set your company or creator workspace name during step 1.',
-      'Pick your visual preset, appearance mode (dark, light, or black), or upload a custom wallpaper.',
-      'Optionally create an Organization or join via an existing invite code.',
-      'Connect your Buffer Personal Access Token and optional Gemini API key, or finish now and add them later in Settings.',
+      'Enter your name, email address, and password during Steps 1 and 2.',
+      'Join an existing team via invite link or enter a name to create a new team workspace in Step 3.',
+      'Verify a valid Buffer API key in Step 4 when creating a new team (optional if joining via an active team invite).',
+      'Pick your starting appearance theme in Step 5 to launch your workspace. Connect Google Gemini anytime later under Settings -> AI Providers.',
     ],
     sections: [
       {
-        heading: 'Skip & resume anytime',
+        heading: 'Teams, invites, and optional AI keys',
         body: [
-          'Onboarding remembers your exact step in the database. You can skip API connections during initial sign-up and return to Settings -> Integrations later without losing your preferences.',
+          'New teams verify a Buffer API token during onboarding so channels and queue slots load right away. Invited team members can join without entering their own Buffer key.',
+          'Google Gemini and other BYOK AI providers are optional and configured inside Settings -> AI Providers whenever you need video analysis or custom title models.',
         ],
       },
     ],
@@ -77,8 +78,8 @@ export const DOC_ARTICLES: DocArticle[] = [
     summary: 'Generate a Buffer Personal Access Token and sync your Buffer organizations and channels safely.',
     steps: [
       'Open Buffer developer/account settings and copy your Personal Access Token.',
-      'Open Settings -> Integrations inside BufferPlus (or Onboarding Step 6).',
-      'Paste the token and click Connect & Verify.',
+      'Paste your Buffer token in Onboarding Step 4, when creating a new organization, or under Settings -> Integrations.',
+      'Submit to verify live with Buffer and sync your social channels.',
     ],
     sections: [
       {

@@ -420,10 +420,12 @@ export async function registerAccount(
   companyName?: string,
   options?: {
     skipPersonalOrg?: boolean;
+    bufferToken?: string;
+    requireBufferKey?: boolean;
     acceptedTermsVersion?: string;
     acceptedPrivacyVersion?: string;
   }
-): Promise<AuthSnapshot & { success: boolean; error?: string; status?: number }> {
+): Promise<AuthSnapshot & { success: boolean; error?: string; errorCode?: string; status?: number }> {
   const data = await apiFetch<AuthSnapshot>('/api/auth/register', {
     method: 'POST',
     body: JSON.stringify({
@@ -432,6 +434,8 @@ export async function registerAccount(
       password,
       companyName,
       skipPersonalOrg: options?.skipPersonalOrg,
+      bufferToken: options?.bufferToken,
+      requireBufferKey: options?.requireBufferKey,
       acceptedTermsVersion: options?.acceptedTermsVersion,
       acceptedPrivacyVersion: options?.acceptedPrivacyVersion,
     }),
@@ -699,12 +703,14 @@ export async function connectBufferKey(token: string): Promise<{
   success: boolean;
   channels?: BufferChannel[];
   rateLimit?: BufferRateLimitInfo;
+  maskedKey?: string;
   error?: string;
 }> {
   const cleaned = token.trim().replace(/^bearer\s+/i, '');
   const data = await apiFetch<{
     channels?: BufferChannel[];
     rateLimit?: BufferRateLimitInfo;
+    maskedKey?: string;
   }>('/api/keys/buffer', {
     method: 'POST',
     body: JSON.stringify({ token: cleaned }),
@@ -716,6 +722,7 @@ export async function connectBufferKey(token: string): Promise<{
     success: true,
     channels: data.channels || [],
     rateLimit: data.rateLimit,
+    maskedKey: data.maskedKey,
   };
 }
 
@@ -799,46 +806,49 @@ export async function importBufferMonthlyHistory(
 export async function connectGeminiKey(apiKey: string): Promise<{
   success: boolean;
   model?: string;
+  maskedKey?: string;
   error?: string;
 }> {
-  const data = await apiFetch<{ model?: string }>('/api/keys/gemini', {
+  const data = await apiFetch<{ model?: string; maskedKey?: string }>('/api/keys/gemini', {
     method: 'POST',
     body: JSON.stringify({ apiKey: apiKey.trim() }),
   });
   if (!data.success) {
     return { success: false, error: data.error || 'Gemini key could not be verified.' };
   }
-  return { success: true, model: data.model };
+  return { success: true, model: data.model, maskedKey: data.maskedKey };
 }
 
 export async function connectOpenaiKey(apiKey: string): Promise<{
   success: boolean;
   model?: string;
+  maskedKey?: string;
   error?: string;
 }> {
-  const data = await apiFetch<{ model?: string }>('/api/keys/openai', {
+  const data = await apiFetch<{ model?: string; maskedKey?: string }>('/api/keys/openai', {
     method: 'POST',
     body: JSON.stringify({ apiKey: apiKey.trim() }),
   });
   if (!data.success) {
     return { success: false, error: data.error || 'OpenAI key could not be verified.' };
   }
-  return { success: true, model: data.model };
+  return { success: true, model: data.model, maskedKey: data.maskedKey };
 }
 
 export async function connectDeepseekKey(apiKey: string): Promise<{
   success: boolean;
   model?: string;
+  maskedKey?: string;
   error?: string;
 }> {
-  const data = await apiFetch<{ model?: string }>('/api/keys/deepseek', {
+  const data = await apiFetch<{ model?: string; maskedKey?: string }>('/api/keys/deepseek', {
     method: 'POST',
     body: JSON.stringify({ apiKey: apiKey.trim() }),
   });
   if (!data.success) {
     return { success: false, error: data.error || 'DeepSeek key could not be verified.' };
   }
-  return { success: true, model: data.model };
+  return { success: true, model: data.model, maskedKey: data.maskedKey };
 }
 
 export async function clearIntegrationKey(
@@ -853,6 +863,10 @@ export async function clearIntegrationKey(
     hasGeminiKey: Boolean(data.hasGeminiKey),
     hasOpenaiKey: Boolean(data.hasOpenaiKey),
     hasDeepseekKey: Boolean(data.hasDeepseekKey),
+    bufferKeyMask: data.bufferKeyMask ?? null,
+    geminiKeyMask: data.geminiKeyMask ?? null,
+    openaiKeyMask: data.openaiKeyMask ?? null,
+    deepseekKeyMask: data.deepseekKeyMask ?? null,
   };
 }
 
@@ -892,7 +906,7 @@ export function uploadVideoFile(params: {
       success: false,
       errorCode: 'BACKEND_UNREACHABLE',
       error:
-        'Studio backend is not reachable. Check your backend connection in Onboarding or Settings before uploading videos.',
+        'BufferPlus server is temporarily unreachable. Please try again in a moment.',
     });
   }
 
@@ -1604,6 +1618,7 @@ export async function acceptInvitation(
   organizationId?: string;
   organizationName?: string;
   role?: OrganizationRole;
+  sharedResources?: import('../types/platform').SharedTeamResourcesSummary;
   error?: string;
 }> {
   return await apiFetch('/api/invitations/accept', {
@@ -1625,7 +1640,14 @@ export async function createOrganization(payload: {
   name: string;
   description?: string;
   logoUrl?: string;
-}): Promise<{ success: boolean; organization?: OrganizationSummary; error?: string }> {
+  bufferToken: string;
+}): Promise<{
+  success: boolean;
+  organization?: OrganizationSummary;
+  bufferConnection?: { connected: boolean; maskedKey?: string; channelCount?: number };
+  errorCode?: string;
+  error?: string;
+}> {
   return await apiFetch('/api/organizations', {
     method: 'POST',
     body: JSON.stringify(payload),
@@ -2101,3 +2123,315 @@ export async function updateAdminSupportStatus(
     body: JSON.stringify({ status }),
   });
 }
+
+// =========================================================================
+// Public Interactive Roadmap, Suggestion Boards, What's New & Admin Editing
+// =========================================================================
+
+export type CommunityRoadmapStatus =
+  | 'exploring'
+  | 'planned'
+  | 'in_progress'
+  | 'beta'
+  | 'released';
+
+export type CommunityRoadmapCategory =
+  | 'publishing'
+  | 'ai'
+  | 'analytics'
+  | 'teams'
+  | 'mobile'
+  | 'integrations'
+  | 'design'
+  | 'platform'
+  | 'other';
+
+export interface CommunityRoadmapItem {
+  id: string;
+  slug: string;
+  kind: 'suggestion' | 'roadmap';
+  title: string;
+  description: string;
+  category: CommunityRoadmapCategory;
+  status: CommunityRoadmapStatus;
+  isPublished: boolean;
+  isPinned: boolean;
+  mergedIntoId: string | null;
+  authorDisplayName: string;
+  moderationStatus: 'visible' | 'hidden' | 'flagged';
+  sortOrder: number;
+  voteCount: number;
+  commentCount: number;
+  hasRecentUpdate: boolean;
+  userHasVoted: boolean;
+  userIsFollowing: boolean;
+  releasedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CommunityRoadmapComment {
+  id: string;
+  itemId: string;
+  authorDisplayName: string;
+  isOfficial: boolean;
+  isUpdate: boolean;
+  body: string;
+  isHidden: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CommunityRoadmapHistoryEntry {
+  id: string;
+  fromStatus: string | null;
+  toStatus: string;
+  changedByName: string;
+  note: string | null;
+  createdAt: number;
+}
+
+export interface CommunityChangelogEntry {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  category: CommunityRoadmapCategory;
+  roadmapItemId: string | null;
+  roadmapItemSlug?: string | null;
+  roadmapItemTitle?: string | null;
+  imageUrl: string | null;
+  published: boolean;
+  releaseDate: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export async function fetchRoadmapBoard(params?: {
+  q?: string;
+  category?: string;
+  status?: string;
+  includeDrafts?: boolean;
+}): Promise<{
+  success: boolean;
+  columns?: CommunityRoadmapStatus[];
+  counts?: Record<CommunityRoadmapStatus, number>;
+  items?: CommunityRoadmapItem[];
+  error?: string;
+}> {
+  const qs = new URLSearchParams();
+  if (params?.q) qs.set('q', params.q);
+  if (params?.category && params.category !== 'all') qs.set('category', params.category);
+  if (params?.status && params.status !== 'all') qs.set('status', params.status);
+  if (params?.includeDrafts) qs.set('includeDrafts', '1');
+  const query = qs.toString();
+  return await apiFetch(`/api/roadmap${query ? `?${query}` : ''}`);
+}
+
+export async function fetchRoadmapSuggestions(params?: {
+  q?: string;
+  category?: string;
+  status?: string;
+  sort?: 'votes' | 'newest' | 'updated';
+  page?: number;
+  limit?: number;
+  includePromoted?: boolean;
+  includeHidden?: boolean;
+}): Promise<{
+  success: boolean;
+  items?: CommunityRoadmapItem[];
+  pagination?: { page: number; limit: number; total: number; totalPages: number };
+  error?: string;
+}> {
+  const qs = new URLSearchParams();
+  if (params?.q) qs.set('q', params.q);
+  if (params?.category && params.category !== 'all') qs.set('category', params.category);
+  if (params?.status && params.status !== 'all') qs.set('status', params.status);
+  if (params?.sort) qs.set('sort', params.sort);
+  if (params?.page) qs.set('page', String(params.page));
+  if (params?.limit) qs.set('limit', String(params.limit));
+  if (params?.includePromoted) qs.set('includePromoted', '1');
+  if (params?.includeHidden) qs.set('includeHidden', '1');
+  const query = qs.toString();
+  return await apiFetch(`/api/roadmap/suggestions${query ? `?${query}` : ''}`);
+}
+
+export async function fetchRoadmapChangelog(params?: {
+  page?: number;
+  limit?: number;
+  includeDrafts?: boolean;
+}): Promise<{
+  success: boolean;
+  entries?: CommunityChangelogEntry[];
+  pagination?: { page: number; limit: number; total: number; totalPages: number };
+  error?: string;
+}> {
+  const qs = new URLSearchParams();
+  if (params?.page) qs.set('page', String(params.page));
+  if (params?.limit) qs.set('limit', String(params.limit));
+  if (params?.includeDrafts) qs.set('includeDrafts', '1');
+  const query = qs.toString();
+  return await apiFetch(`/api/roadmap/changelog${query ? `?${query}` : ''}`);
+}
+
+export async function fetchRoadmapItemDetail(idOrSlug: string): Promise<{
+  success: boolean;
+  item?: CommunityRoadmapItem;
+  comments?: CommunityRoadmapComment[];
+  statusHistory?: CommunityRoadmapHistoryEntry[];
+  error?: string;
+}> {
+  return await apiFetch(`/api/roadmap/items/${encodeURIComponent(idOrSlug)}`);
+}
+
+export async function submitCommunitySuggestion(payload: {
+  title: string;
+  category: CommunityRoadmapCategory;
+  description: string;
+  supportingInfo?: string;
+}): Promise<{ success: boolean; item?: CommunityRoadmapItem; error?: string }> {
+  return await apiFetch('/api/roadmap/suggestions', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function toggleRoadmapVote(
+  itemId: string,
+  action: 'toggle' | 'add' | 'remove' = 'toggle'
+): Promise<{ success: boolean; itemId?: string; voted?: boolean; voteCount?: number; error?: string }> {
+  return await apiFetch(`/api/roadmap/items/${encodeURIComponent(itemId)}/vote`, {
+    method: 'POST',
+    body: JSON.stringify({ action }),
+  });
+}
+
+export async function toggleRoadmapFollow(
+  itemId: string
+): Promise<{ success: boolean; itemId?: string; following?: boolean; error?: string }> {
+  return await apiFetch(`/api/roadmap/items/${encodeURIComponent(itemId)}/follow`, {
+    method: 'POST',
+  });
+}
+
+export async function postRoadmapComment(
+  itemId: string,
+  payload: { body: string; isOfficial?: boolean; isUpdate?: boolean }
+): Promise<{
+  success: boolean;
+  comment?: CommunityRoadmapComment;
+  commentCount?: number;
+  error?: string;
+}> {
+  return await apiFetch(`/api/roadmap/items/${encodeURIComponent(itemId)}/comments`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function adminCreateRoadmapItem(payload: {
+  title: string;
+  description: string;
+  category: CommunityRoadmapCategory;
+  status: CommunityRoadmapStatus;
+  kind?: 'roadmap' | 'suggestion';
+  isPublished?: boolean;
+  isPinned?: boolean;
+}): Promise<{ success: boolean; item?: CommunityRoadmapItem; error?: string }> {
+  return await apiFetch('/api/admin/roadmap/items', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function adminUpdateRoadmapItem(
+  itemId: string,
+  payload: {
+    title?: string;
+    description?: string;
+    category?: CommunityRoadmapCategory;
+    status?: CommunityRoadmapStatus;
+    kind?: 'roadmap' | 'suggestion';
+    isPublished?: boolean;
+    isPinned?: boolean;
+    moderationStatus?: 'visible' | 'hidden' | 'flagged';
+    statusNote?: string;
+  }
+): Promise<{ success: boolean; item?: CommunityRoadmapItem; error?: string }> {
+  return await apiFetch(`/api/admin/roadmap/items/${encodeURIComponent(itemId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function adminDeleteRoadmapItem(
+  itemId: string
+): Promise<{ success: boolean; error?: string }> {
+  return await apiFetch(`/api/admin/roadmap/items/${encodeURIComponent(itemId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function adminMergeRoadmapItem(
+  sourceItemId: string,
+  targetItemId: string
+): Promise<{ success: boolean; mergedIntoId?: string; error?: string }> {
+  return await apiFetch(`/api/admin/roadmap/items/${encodeURIComponent(sourceItemId)}/merge`, {
+    method: 'POST',
+    body: JSON.stringify({ targetItemId }),
+  });
+}
+
+export async function adminModerateRoadmapComment(
+  itemId: string,
+  commentId: string,
+  isHidden: boolean
+): Promise<{ success: boolean; isHidden?: boolean; commentCount?: number; error?: string }> {
+  return await apiFetch(
+    `/api/admin/roadmap/items/${encodeURIComponent(itemId)}/comments/${encodeURIComponent(commentId)}/moderate`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ isHidden }),
+    }
+  );
+}
+
+export async function adminCreateChangelogEntry(payload: {
+  title: string;
+  description: string;
+  category: CommunityRoadmapCategory;
+  roadmapItemId?: string | null;
+  imageUrl?: string | null;
+  published?: boolean;
+  releaseDate?: string;
+}): Promise<{ success: boolean; entry?: CommunityChangelogEntry; error?: string }> {
+  return await apiFetch('/api/admin/roadmap/changelog', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function adminDeleteChangelogEntry(
+  entryId: string
+): Promise<{ success: boolean; error?: string }> {
+  return await apiFetch(`/api/admin/roadmap/changelog/${encodeURIComponent(entryId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function fetchAdminConnectedAccountsPrivacyAudit(): Promise<{
+  success: boolean;
+  policyVersion?: string;
+  policyStatus?: string;
+  policyCoverageConfirmed?: boolean;
+  gapSummary?: string;
+  aggregateCountsOnly?: {
+    usersWithEncryptedBufferToken: number;
+    organizationBufferConnections: number;
+  };
+  accounts?: Array<Record<string, unknown>>;
+  error?: string;
+}> {
+  return await apiFetch('/api/admin/connected-accounts-privacy-audit');
+}
+

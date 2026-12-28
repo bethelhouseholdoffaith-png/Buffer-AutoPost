@@ -62,7 +62,7 @@ interface UploadWizardModalProps {
     },
     rateLimit?: BufferRateLimitInfo
   ) => void;
-  onOpenKeyModal: (step: 1 | 2) => void;
+  onOpenKeyModal: () => void;
   onOpenAiProviderSettings?: () => void;
 }
 
@@ -387,7 +387,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
           setAnalysisErrorCode('INVALID_API_KEY');
           setAnalysisPhase('error');
           setAnalysisError(
-            'Video uploaded cleanly. Connect Gemini or use AI Title Studio below to generate titles.'
+            'Video uploaded cleanly. Add a Google Gemini API key in Settings → AI Providers → Google Gemini for frame analysis, or use AI Title Studio below.'
           );
           setDirection('left');
           setStep(2);
@@ -425,7 +425,9 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
       setRequiresGeminiConnect(true);
       setAnalysisErrorCode('INVALID_API_KEY');
       setAnalysisPhase('error');
-      setAnalysisError('Connect your Gemini API key to analyze this video.');
+      setAnalysisError(
+        'No Google Gemini API key is configured. Add one in Settings → AI Providers → Google Gemini to analyze uploaded video frames.'
+      );
       return;
     }
 
@@ -1048,14 +1050,14 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
                               type="button"
                               onClick={() => {
                                 onClose();
-                                onOpenKeyModal(2);
+                                onOpenAiProviderSettings?.();
                               }}
                               className={`px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer ${
                                 isLight ? 'bg-black text-white' : 'bg-white text-black'
                               }`}
                             >
                               <KeyRound className="w-3.5 h-3.5" />
-                              <span>Connect Gemini</span>
+                              <span>Settings → AI Providers</span>
                             </button>
                           )}
 
@@ -1609,7 +1611,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
                             type="button"
                             onClick={() => {
                               onClose();
-                              onOpenKeyModal(1);
+                              onOpenKeyModal();
                             }}
                             className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${
                               isLight ? 'bg-black text-white' : 'bg-white text-black'

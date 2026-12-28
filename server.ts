@@ -61,7 +61,10 @@ import {
 import {
   initPlatformEnhancementsSchema,
   registerTeamEnhancementsRoutes,
+  resolveEffectiveOrgAiCredentials,
 } from './server/teamEnhancementsRoutes.js';
+import { maskSecret } from './server/crypto.js';
+import { initRoadmapSchema, registerRoadmapRoutes } from './server/roadmapRoutes.js';
 
 dotenv.config();
 
@@ -194,6 +197,7 @@ app.use('/api', attachAuthContext);
 registerAuthRoutes(app);
 registerOrganizationRoutes(app);
 registerWebsiteRoutes(app);
+registerRoadmapRoutes(app);
 registerAdminRoutes(app);
 registerAiRoutes(app);
 registerTeamEnhancementsRoutes(app, {
@@ -250,6 +254,10 @@ app.get('/api/keys/status', requireAuth, async (req, res) => {
     hasGeminiKey: Boolean(creds.geminiKey),
     hasOpenaiKey: Boolean(creds.openaiKey),
     hasDeepseekKey: Boolean(creds.deepseekKey),
+    bufferKeyMask: creds.bufferToken ? maskSecret(creds.bufferToken) : null,
+    geminiKeyMask: creds.geminiKey ? maskSecret(creds.geminiKey) : null,
+    openaiKeyMask: creds.openaiKey ? maskSecret(creds.openaiKey) : null,
+    deepseekKeyMask: creds.deepseekKey ? maskSecret(creds.deepseekKey) : null,
   });
 });
 
@@ -273,14 +281,15 @@ app.post('/api/keys/buffer', requireAuth, async (req, res) => {
     if (hasMinOrgRole(activeOrg.role, 'admin')) {
       await replaceOrgChannels(activeOrg.id, req.authUser!.id, bootstrap.channels);
     }
-    if (!req.authUser!.onboardingCompleted && req.authUser!.onboardingStep < 6) {
-      await updateUserOnboarding(req.authUser!.id, { onboardingStep: 6, advanceOnly: true });
+    if (!req.authUser!.onboardingCompleted && req.authUser!.onboardingStep < 5) {
+      await updateUserOnboarding(req.authUser!.id, { onboardingStep: 5, advanceOnly: true });
     }
     const channels = hasMinOrgRole(activeOrg.role, 'admin')
       ? bootstrap.channels
       : await getOrgChannels(activeOrg.id);
     return res.json({
       success: true,
+      maskedKey: maskSecret(cleanedToken),
       organizations: bootstrap.organizations,
       channels,
       rateLimit: bootstrap.rateLimit,
@@ -313,10 +322,11 @@ app.post('/api/keys/gemini', requireAuth, async (req, res) => {
   try {
     const verified = await validateGeminiApiKey(rawKey);
     await setUserGeminiKey(req.authUser!.id, rawKey);
-    if (!req.authUser!.onboardingCompleted && req.authUser!.onboardingStep < 7) {
-      await updateUserOnboarding(req.authUser!.id, { onboardingStep: 7, advanceOnly: true });
-    }
-    return res.json({ success: true, model: verified.model });
+    return res.json({
+      success: true,
+      model: verified.model,
+      maskedKey: maskSecret(rawKey),
+    });
   } catch (err: any) {
     const status = err instanceof GeminiServiceError ? err.httpStatus : 401;
     const errorCode = err instanceof GeminiServiceError ? err.errorCode : 'INVALID_API_KEY';
@@ -351,7 +361,7 @@ app.post('/api/keys/openai', requireAuth, async (req, res) => {
   }
 
   await setUserOpenaiKey(req.authUser!.id, rawKey);
-  return res.json({ success: true, model: test.model });
+  return res.json({ success: true, model: test.model, maskedKey: maskSecret(rawKey) });
 });
 
 app.post('/api/keys/deepseek', requireAuth, async (req, res) => {
@@ -372,7 +382,7 @@ app.post('/api/keys/deepseek', requireAuth, async (req, res) => {
   }
 
   await setUserDeepseekKey(req.authUser!.id, rawKey);
-  return res.json({ success: true, model: test.model });
+  return res.json({ success: true, model: test.model, maskedKey: maskSecret(rawKey) });
 });
 
 app.post('/api/keys/clear', requireAuth, async (req, res) => {
@@ -406,6 +416,10 @@ app.post('/api/keys/clear', requireAuth, async (req, res) => {
     hasGeminiKey: Boolean(nextCreds.geminiKey),
     hasOpenaiKey: Boolean(nextCreds.openaiKey),
     hasDeepseekKey: Boolean(nextCreds.deepseekKey),
+    bufferKeyMask: nextCreds.bufferToken ? maskSecret(nextCreds.bufferToken) : null,
+    geminiKeyMask: nextCreds.geminiKey ? maskSecret(nextCreds.geminiKey) : null,
+    openaiKeyMask: nextCreds.openaiKey ? maskSecret(nextCreds.openaiKey) : null,
+    deepseekKeyMask: nextCreds.deepseekKey ? maskSecret(nextCreds.deepseekKey) : null,
   });
 });
 
@@ -993,7 +1007,11 @@ app.post('/api/gemini/analyze-video', requireAuth, (req, res) => {
       scheduleTempFileCleanup(uploadId, 30 * 60 * 1000);
 
       const publicVideoUrl = buildPublicMediaUrl(req, uploadId, mediaToken);
-      const { geminiKey } = await getUserCredentials(req.authUser!.id);
+      const effectiveAiCreds = await resolveEffectiveOrgAiCredentials(
+        req.authUser!.id,
+        activeOrg.id
+      );
+      const geminiKey = effectiveAiCreds.geminiKey;
 
       if (!geminiKey) {
         return res.status(401).json({
@@ -1003,7 +1021,7 @@ app.post('/api/gemini/analyze-video', requireAuth, (req, res) => {
           requiresGeminiKey: true,
           uploadId,
           publicVideoUrl,
-          error: 'Gemini API key is not connected.',
+          error: 'Google Gemini API key is not configured. Add your key in Settings → AI Providers → Google Gemini to enable video analysis.',
         });
       }
 
@@ -1048,7 +1066,12 @@ app.post('/api/gemini/analyze-video', requireAuth, (req, res) => {
 
   // JSON retry or regeneration using existing uploadId (verified against ownerUserId)
   (async () => {
-    const { geminiKey } = await getUserCredentials(req.authUser!.id);
+    const activeOrg = await resolveActiveOrganization(req.authUser!);
+    const effectiveAiCreds = await resolveEffectiveOrgAiCredentials(
+      req.authUser!.id,
+      activeOrg.id
+    );
+    const geminiKey = effectiveAiCreds.geminiKey;
     const { uploadId, regenerate = true } = req.body || {};
 
     if (!geminiKey) {
@@ -1057,11 +1080,9 @@ app.post('/api/gemini/analyze-video', requireAuth, (req, res) => {
         errorCode: 'INVALID_API_KEY',
         retryable: false,
         requiresGeminiKey: true,
-        error: 'Gemini API key is not connected.',
+        error: 'Google Gemini API key is not configured. Add your key in Settings → AI Providers → Google Gemini to enable video analysis.',
       });
     }
-
-    const activeOrg = await resolveActiveOrganization(req.authUser!);
     const mediaRec = uploadId ? mediaRegistry.get(String(uploadId)) : undefined;
     if (
       !mediaRec ||
@@ -1132,6 +1153,7 @@ async function startServer() {
   await initOrganizationSchema();
   await initWebsiteSchema();
   await initPlatformEnhancementsSchema();
+  await initRoadmapSchema();
 
   const isProd = process.env.NODE_ENV === 'production';
   const distPath = path.join(__dirname, 'dist');

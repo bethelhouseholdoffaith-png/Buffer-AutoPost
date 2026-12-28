@@ -34,7 +34,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
     // Log to console for debugging without exposing internal stack traces to end users
-    console.error('[AutoBuffer ErrorBoundary]', error, info?.componentStack);
+    console.error('[BufferPlus ErrorBoundary]', error, info?.componentStack);
   }
 
   private handleRetry = () => {

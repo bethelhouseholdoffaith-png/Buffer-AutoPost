@@ -319,6 +319,30 @@ async function testDataSharingRbacAndLifecycle() {
   resetDbClientForTests();
   resetOrganizationInitForTests();
 
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: any, init?: any) => {
+    const url = typeof input === 'string' ? input : input?.url || '';
+    if (url.startsWith('https://api.buffer.com')) {
+      return new Response(
+        JSON.stringify({
+          data: {
+            account: {
+              organizations: [
+                {
+                  id: 'buf-org-2',
+                  name: 'Org Two Buffer',
+                  channels: [],
+                },
+              ],
+            },
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return origFetch(input, init);
+  }) as typeof fetch;
+
   const srv = await createTestServer();
   try {
     await initDatabase();
@@ -327,10 +351,10 @@ async function testDataSharingRbacAndLifecycle() {
     const ownerA = await registerUser(srv.baseUrl, 'owner-a@example.com', 'Owner A', 'Org One');
     const org1 = ownerA.activeOrgId;
 
-    // Owner A creates Org 2 (auto-switches active_org_id to Org 2)
+    // Owner A creates Org 2 (requires verified Buffer token, auto-switches active_org_id to Org 2)
     const createOrg2 = await api(srv.baseUrl, 'POST', '/api/organizations', {
       cookie: ownerA.cookie,
-      body: { name: 'Org Two' },
+      body: { name: 'Org Two', bufferToken: 'test-org2-buffer-token' },
     });
     assert.equal(createOrg2.status, 201);
     const org2 = createOrg2.body.organization.id as string;
@@ -534,6 +558,7 @@ async function testDataSharingRbacAndLifecycle() {
 
     console.log('PASS: testDataSharingRbacAndLifecycle');
   } finally {
+    globalThis.fetch = origFetch;
     await srv.close();
     resetDbClientForTests();
     resetOrganizationInitForTests();

@@ -26,7 +26,7 @@ interface AnalyticsViewProps {
   keyStatus: KeyStatus;
   theme?: 'black' | 'charcoal' | 'light';
   liquidGlass?: boolean;
-  onOpenKeyModal: (step?: 1 | 2) => void;
+  onOpenKeyModal: () => void;
 }
 
 export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
@@ -417,7 +417,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               size="md"
               isLight={isLight}
               liquidGlass={liquidGlass}
-              onClick={() => onOpenKeyModal(1)}
+              onClick={() => onOpenKeyModal()}
               icon={<ArrowUpRight className="w-4 h-4" />}
             >
               Connect Buffer

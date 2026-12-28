@@ -12,6 +12,7 @@ import {
 import { LiquidGlassDialog } from './LiquidGlassPrimitives';
 import { LiquidGlassButton } from './LiquidGlassButton';
 import { useAppearance } from '../context/AppearanceContext';
+import { BufferPlusLogo } from './BufferPlusLogo';
 import type { UsePWAInstallResult } from '../hooks/usePWAInstall';
 
 interface InstallPwaModalProps {
@@ -53,19 +54,13 @@ export const InstallPwaModal: React.FC<InstallPwaModalProps> = ({
       isLight={isLight}
       liquidGlass={liquidGlass}
       maxWidthClass="max-w-md"
-      title="Install AutoBuffer Studio"
+      title="Install BufferPlus"
       subtitle={guide.environmentLabel}
     >
       <div className="p-6 space-y-5">
         <div className="space-y-2.5 text-center">
-          <div
-            className={`w-14 h-14 rounded-[16px] font-semibold flex items-center justify-center text-[22px] mx-auto border ${
-              isLight
-                ? 'bg-[#1d1d1f] text-white border-black/10'
-                : 'bg-white/95 text-[#0b0d12] border-white/40'
-            }`}
-          >
-            A
+          <div className="w-14 h-14 rounded-[16px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center mx-auto">
+            <BufferPlusLogo size={30} />
           </div>
           <div className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--text-tertiary)]">
             {isMobileOs ? (
@@ -86,7 +81,7 @@ export const InstallPwaModal: React.FC<InstallPwaModalProps> = ({
         {isInstalled ? (
           <div className="p-4 rounded-[14px] bg-[var(--semantic-green-soft)] text-[13px] text-[var(--semantic-green)] text-center font-medium flex items-center justify-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>AutoBuffer Studio is installed on this device.</span>
+            <span>BufferPlus is installed on this device.</span>
           </div>
         ) : canPromptNatively ? (
           <div className="space-y-3">
