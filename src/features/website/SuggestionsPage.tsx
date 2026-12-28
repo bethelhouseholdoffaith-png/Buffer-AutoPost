@@ -3,7 +3,7 @@ import { CheckCircle2, Send } from 'lucide-react';
 import type { SuggestionCategory } from '../../types/platform';
 import { submitSuggestionForm } from '../../services/studioApi';
 import { WebsiteLayout } from './WebsiteLayout';
-import { navigateToPath } from '../../utils/router';
+import { navigateToPath, toAppHref } from '../../utils/router';
 
 interface SuggestionsPageProps {
   isAuthenticated: boolean;
@@ -211,7 +211,7 @@ export const SuggestionsPage: React.FC<SuggestionsPageProps> = ({
             </button>
 
             <a
-              href="/roadmap"
+              href={toAppHref('/roadmap')}
               target="_blank"
               rel="noopener noreferrer"
               className="text-xs font-medium text-white/65 hover:text-white cursor-pointer"

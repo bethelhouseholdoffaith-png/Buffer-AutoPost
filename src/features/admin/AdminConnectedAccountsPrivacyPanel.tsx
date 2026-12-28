@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ExternalLink, Lock, ShieldAlert } from 'lucide-react';
 import { fetchAdminConnectedAccountsPrivacyAudit } from '../../services/studioApi';
 import { LiquidGlassSurface } from '../../components/LiquidGlassSurface';
+import { toAppHref } from '../../utils/router';
 
 interface AdminConnectedAccountsPrivacyPanelProps {
   isLight: boolean;
@@ -67,7 +68,7 @@ export const AdminConnectedAccountsPrivacyPanel: React.FC<
         </div>
 
         <a
-          href="/privacy"
+          href={toAppHref('/privacy')}
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline underline-offset-4"

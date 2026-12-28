@@ -36,7 +36,7 @@ import { useAppearance } from '../context/AppearanceContext';
 import { LiquidGlassButton } from './LiquidGlassButton';
 import { LiquidGlassSidebar } from './LiquidGlassChrome';
 import { BufferPlusLogo } from './BufferPlusLogo';
-import { navigateToPath } from '../utils/router';
+import { navigateToPath, toAppHref } from '../utils/router';
 
 interface SidebarProps {
   currentUser: AuthUser;
@@ -536,7 +536,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {!collapsed && (
             <div className="space-y-0.5">
               <a
-                href="/roadmap"
+                href={toAppHref('/roadmap')}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="w-full flex items-center justify-between px-2.5 py-1 rounded-[8px] text-[11px] text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"

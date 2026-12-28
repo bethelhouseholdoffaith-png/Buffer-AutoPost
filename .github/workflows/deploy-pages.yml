@@ -49,6 +49,7 @@ jobs:
       - name: Build static site for GitHub Pages
         env:
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_APP_BASE: /Buffer-AutoPost/
         run: npm run build
 
       - name: Verify production dist output
@@ -56,11 +57,18 @@ jobs:
           test -f dist/index.html
           test -f dist/404.html
           test -f dist/.nojekyll
-          if grep -q "src/main.tsx" dist/index.html; then
-            echo "ERROR: dist/index.html still references src/main.tsx"
+          if grep -q "src/main.tsx" dist/index.html || grep -q "src/main.tsx" dist/404.html; then
+            echo "ERROR: built HTML still references src/main.tsx"
             exit 1
           fi
-          grep -E "assets/.*\.js" dist/index.html
+          if grep -qE '(href|src)="\./assets/' dist/404.html; then
+            echo "ERROR: dist/404.html contains relative ./assets/ references that fail on nested routes"
+            exit 1
+          fi
+          grep -E "/Buffer-AutoPost/assets/.*\.js" dist/index.html
+          grep -E "/Buffer-AutoPost/assets/.*\.js" dist/404.html
+          grep -E "/Buffer-AutoPost/assets/.*\.css" dist/404.html
+          grep -q "/Buffer-AutoPost/icons/favicon.svg" dist/404.html
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

@@ -27,17 +27,30 @@ export type AppRoute =
 export function getAppBasePath(): string {
   if (typeof window === 'undefined') return '';
   const host = window.location.hostname || '';
+  const pathname = window.location.pathname || '/';
   if (host.endsWith('.github.io')) {
-    const first = window.location.pathname.split('/').filter(Boolean)[0];
+    const first = pathname.split('/').filter(Boolean)[0];
     return first ? `/${first}` : '';
+  }
+  const viteEnv =
+    typeof import.meta !== 'undefined'
+      ? (import.meta as unknown as { env?: { BASE_URL?: string } }).env
+      : undefined;
+  const rawBase = typeof viteEnv?.BASE_URL === 'string' ? viteEnv.BASE_URL : '';
+  if (rawBase.startsWith('/') && rawBase !== '/') {
+    const trimmed = rawBase.endsWith('/') ? rawBase.slice(0, -1) : rawBase;
+    if (pathname === trimmed || pathname.startsWith(`${trimmed}/`)) {
+      return trimmed;
+    }
   }
   return '';
 }
 
 function stripBasePath(pathname: string): string {
+  const pathOnly = (pathname || '/').split(/[?#]/)[0] || '/';
   const base = getAppBasePath();
-  let rel = pathname;
-  if (base && rel.startsWith(base)) {
+  let rel = pathOnly;
+  if (base && (rel === base || rel.startsWith(`${base}/`))) {
     rel = rel.slice(base.length);
   }
   if (!rel.startsWith('/')) rel = `/${rel}`;
@@ -177,13 +190,26 @@ export function tabToRoute(tab: DashboardTab): AppRoute {
   return { kind: 'dashboard', tab };
 }
 
+export function toAppHref(appPath: string): string {
+  if (
+    !appPath ||
+    isExternalHref(appPath) ||
+    appPath.startsWith('#') ||
+    appPath.startsWith('mailto:')
+  ) {
+    return appPath;
+  }
+  const normalized = appPath.startsWith('/') ? appPath : `/${appPath}`;
+  return `${getAppBasePath()}${normalized}`;
+}
+
 export function navigateToPath(appPath: string, replace = false): void {
   if (typeof window === 'undefined') return;
-  const normalized = appPath.startsWith('/') ? appPath : `/${appPath}`;
-  const full = `${getAppBasePath()}${normalized}`;
+  const full = toAppHref(appPath);
+  const current = window.location.pathname + window.location.search + window.location.hash;
   if (replace) {
     window.history.replaceState(null, '', full);
-  } else if (window.location.pathname + window.location.search !== full) {
+  } else if (current !== full) {
     window.history.pushState(null, '', full);
   }
   window.dispatchEvent(new PopStateEvent('popstate'));

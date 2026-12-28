@@ -27,7 +27,7 @@ import type {
   WebsiteThemeConfig,
 } from '../../types/platform';
 import { submitContactForm } from '../../services/studioApi';
-import { isExternalHref, navigateToPath } from '../../utils/router';
+import { isExternalHref, navigateToPath, toAppHref } from '../../utils/router';
 import { resolveWebsiteMediaUrl } from './mediaMap';
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -114,7 +114,7 @@ const ActionButton: React.FC<ActionButtonProps> = ({ button, accentColor, onNavi
 
   return (
     <a
-      href={href}
+      href={toAppHref(href)}
       onClick={handleClick}
       target={openInNewTab ? '_blank' : undefined}
       rel={openInNewTab ? 'noopener noreferrer' : undefined}

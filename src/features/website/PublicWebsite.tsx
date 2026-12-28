@@ -18,7 +18,7 @@ import { DEFAULT_SITE_SETTINGS, DEFAULT_WEBSITE_PAGES } from '../../../server/de
 import { VERIFIED_BUFFER_PLATFORMS } from '../../../server/billingConfig';
 import { fetchPublicWebsitePage } from '../../services/studioApi';
 import { useAppearance } from '../../context/AppearanceContext';
-import { isExternalHref, navigateToPath } from '../../utils/router';
+import { isExternalHref, navigateToPath, toAppHref } from '../../utils/router';
 import { PlatformIcon } from '../../components/PlatformIcon';
 import { SectionRenderer } from './SectionRenderer';
 import { WebsiteLayout } from './WebsiteLayout';
@@ -245,7 +245,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
                 </div>
                 <div className="lg:col-span-4 flex flex-col sm:flex-row lg:flex-col gap-3 lg:items-end">
                   <a
-                    href="/roadmap"
+                    href={toAppHref('/roadmap')}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center justify-center gap-2 rounded-2xl px-5 py-3 text-sm font-semibold bg-white text-[#0C0D10] hover:bg-white/90 transition-colors cursor-pointer"

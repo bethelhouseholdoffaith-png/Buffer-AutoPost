@@ -1166,12 +1166,13 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
+    app.use('/Buffer-AutoPost', express.static(distPath));
     app.use(express.static(distPath));
     const indexHtmlPath = path.join(distPath, 'index.html');
     const expressIndexHtml = fs.existsSync(indexHtmlPath)
       ? fs
           .readFileSync(indexHtmlPath, 'utf8')
-          .replace(/(href|src)="\.\//g, '$1="/')
+          .replace(/(href|src)="(\.\/|\/Buffer-AutoPost\/)/g, '$1="/')
       : null;
     app.get('*', (_req, res) => {
       if (expressIndexHtml) {

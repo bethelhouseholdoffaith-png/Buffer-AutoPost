@@ -33,6 +33,7 @@ import {
   type CommunityRoadmapItem,
   type CommunityRoadmapStatus,
 } from '../../services/studioApi';
+import { toAppHref } from '../../utils/router';
 import {
   CATEGORY_OPTIONS,
   ROADMAP_COLUMNS,
@@ -134,7 +135,7 @@ export const RoadmapDetailModal: React.FC<RoadmapDetailModalProps> = ({
 
   const handleCopyShareUrl = () => {
     if (!item) return;
-    const shareUrl = `${window.location.origin}/roadmap/${encodeURIComponent(item.slug)}`;
+    const shareUrl = `${window.location.origin}${toAppHref(`/roadmap/${encodeURIComponent(item.slug)}`)}`;
     navigator.clipboard?.writeText(shareUrl).then(() => {
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 2000);

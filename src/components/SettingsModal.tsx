@@ -44,7 +44,7 @@ import {
 import { PlatformIcon } from './PlatformIcon';
 import { BufferPlusLogo } from './BufferPlusLogo';
 import { useAppearance } from '../context/AppearanceContext';
-import { navigateToPath } from '../utils/router';
+import { navigateToPath, toAppHref } from '../utils/router';
 import { TeamConnectionsPanel } from '../features/settings/TeamConnectionsPanel';
 import { TeamAiConfigPanel } from '../features/settings/TeamAiConfigPanel';
 import { NotificationsPanel, UsagePanel } from '../features/settings/UsageAndNotificationsPanels';
@@ -2059,7 +2059,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="flex items-center gap-3 flex-wrap">
               <div className="hidden sm:flex items-center gap-3 text-[11.5px] text-[var(--text-tertiary)] mr-1">
                 <a
-                  href="/privacy"
+                  href={toAppHref('/privacy')}
                   onClick={(e) => {
                     e.preventDefault();
                     handleCloseDiscardPreview();
@@ -2070,7 +2070,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Privacy
                 </a>
                 <a
-                  href="/terms"
+                  href={toAppHref('/terms')}
                   onClick={(e) => {
                     e.preventDefault();
                     handleCloseDiscardPreview();

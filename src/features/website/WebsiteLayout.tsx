@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, Menu, X } from 'lucide-react';
 import { useAppearance } from '../../context/AppearanceContext';
-import { isExternalHref, navigateToPath } from '../../utils/router';
+import { isExternalHref, navigateToPath, toAppHref } from '../../utils/router';
 import { BufferPlusLogo } from '../../components/BufferPlusLogo';
 import { MobileAppDownloadBanner } from '../../components/MobileAppDownloadBanner';
 
@@ -82,7 +82,7 @@ export const WebsiteLayout: React.FC<WebsiteLayoutProps> = ({
               return (
                 <a
                   key={link.id}
-                  href={link.href}
+                  href={toAppHref(link.href)}
                   target={isRoadmapLink ? '_blank' : undefined}
                   rel={isRoadmapLink ? 'noopener noreferrer' : undefined}
                   onClick={(e) => {
@@ -161,7 +161,7 @@ export const WebsiteLayout: React.FC<WebsiteLayoutProps> = ({
                   return (
                     <a
                       key={link.id}
-                      href="/roadmap"
+                      href={toAppHref('/roadmap')}
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => setMobileMenuOpen(false)}
@@ -303,7 +303,7 @@ export const WebsiteLayout: React.FC<WebsiteLayoutProps> = ({
                     item.href === '/roadmap' ? (
                       <a
                         key={item.href}
-                        href="/roadmap"
+                        href={toAppHref('/roadmap')}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-xs text-white/68 hover:text-white transition-colors cursor-pointer"

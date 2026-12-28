@@ -31,13 +31,13 @@ async function main() {
 
   const websiteLayout = fs.readFileSync('src/features/website/WebsiteLayout.tsx', 'utf8');
   assert.ok(websiteLayout.includes('target={isRoadmapLink ? \'_blank\' : undefined}'));
-  assert.ok(websiteLayout.includes('href="/roadmap"'));
+  assert.ok(websiteLayout.includes("toAppHref('/roadmap')"));
 
   const sidebar = fs.readFileSync('src/components/Sidebar.tsx', 'utf8');
-  assert.ok(sidebar.includes('href="/roadmap"') && sidebar.includes('target="_blank"'));
+  assert.ok(sidebar.includes("href={toAppHref('/roadmap')}") && sidebar.includes('target="_blank"'));
 
   const publicWebsite = fs.readFileSync('src/features/website/PublicWebsite.tsx', 'utf8');
-  assert.ok(publicWebsite.includes('href="/roadmap"') && publicWebsite.includes('target="_blank"'));
+  assert.ok(publicWebsite.includes("href={toAppHref('/roadmap')}") && publicWebsite.includes('target="_blank"'));
 
   const boardUi = fs.readFileSync('src/features/roadmap/RoadmapBoardView.tsx', 'utf8');
   assert.ok(boardUi.includes('placeholder="Search for posts..."'));

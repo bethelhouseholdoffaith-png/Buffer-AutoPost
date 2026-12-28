@@ -14,7 +14,7 @@ import {
   type CommunityRoadmapItem,
   type CommunityRoadmapStatus,
 } from '../../services/studioApi';
-import { navigateToPath } from '../../utils/router';
+import { navigateToPath, toAppHref } from '../../utils/router';
 import { RoadmapBoardView } from './RoadmapBoardView';
 import { RoadmapDetailModal } from './RoadmapDetailModal';
 import { SuggestionBoardsView } from './SuggestionBoardsView';
@@ -249,7 +249,7 @@ export const RoadmapPortal: React.FC<RoadmapPortalProps> = ({
 
   const openItem = (item: CommunityRoadmapItem) => {
     setSelectedSlug(item.slug);
-    window.history.pushState(null, '', `/roadmap/${encodeURIComponent(item.slug)}`);
+    window.history.pushState(null, '', toAppHref(`/roadmap/${encodeURIComponent(item.slug)}`));
   };
 
   const closeDetailModal = () => {
@@ -260,7 +260,7 @@ export const RoadmapPortal: React.FC<RoadmapPortalProps> = ({
         : activeTab === 'whats-new'
         ? '/roadmap/whats-new'
         : '/roadmap';
-    window.history.replaceState(null, '', base);
+    window.history.replaceState(null, '', toAppHref(base));
   };
 
   const requestAuth = (action: PendingRoadmapAction, label: string) => {
@@ -553,7 +553,7 @@ export const RoadmapPortal: React.FC<RoadmapPortalProps> = ({
             onOpenRoadmapSlug={(slug) => {
               setActiveTab('board');
               setSelectedSlug(slug);
-              window.history.pushState(null, '', `/roadmap/${encodeURIComponent(slug)}`);
+              window.history.pushState(null, '', toAppHref(`/roadmap/${encodeURIComponent(slug)}`));
             }}
             onChanged={loadChangelog}
             prefillRoadmapItem={prefillWhatsNewItem}

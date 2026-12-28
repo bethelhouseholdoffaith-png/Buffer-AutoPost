@@ -9,42 +9,29 @@ function githubPagesSpaFallbackPlugin() {
     name: 'github-pages-spa-fallback',
     closeBundle() {
       const distDir = path.resolve(__dirname, 'dist');
+      const indexHtml = path.join(distDir, 'index.html');
       const notFoundHtml = path.join(distDir, '404.html');
       const noJekyll = path.join(distDir, '.nojekyll');
 
-      if (!fs.existsSync(distDir)) return;
+      if (!fs.existsSync(distDir) || !fs.existsSync(indexHtml)) return;
 
-      const redirectHtml = `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <title>BufferPlus</title>
-    <script>
-      (function () {
-        var loc = window.location;
-        var host = loc.hostname || '';
-        var parts = loc.pathname.split('/').filter(Boolean);
-        var isGhPages = host.endsWith('.github.io');
-        var base = isGhPages && parts.length > 0 ? '/' + parts[0] : '';
-        var subPath = isGhPages ? '/' + parts.slice(1).join('/') : loc.pathname;
-        var target = (subPath || '/') + loc.search + loc.hash;
-        var redirectUrl = loc.protocol + '//' + loc.host + base + '/?__p=' + encodeURIComponent(target);
-        loc.replace(redirectUrl);
-      })();
-    </script>
-  </head>
-  <body></body>
-</html>
-`;
-      fs.writeFileSync(notFoundHtml, redirectHtml, 'utf8');
+      // Mirror dist/index.html into dist/404.html so GitHub Pages serves the full SPA
+      // entrypoint and /Buffer-AutoPost/ asset references on direct nested routes.
+      const indexContents = fs.readFileSync(indexHtml, 'utf8');
+      fs.writeFileSync(notFoundHtml, indexContents, 'utf8');
       fs.writeFileSync(noJekyll, '', 'utf8');
     },
   };
 }
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
+  const base =
+    command === 'serve'
+      ? '/'
+      : (process.env.VITE_APP_BASE || '').trim() || '/Buffer-AutoPost/';
+
   return {
-    base: './',
+    base,
     plugins: [react(), tailwindcss(), githubPagesSpaFallbackPlugin()],
     resolve: {
       alias: {
