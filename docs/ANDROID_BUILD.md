@@ -21,7 +21,7 @@ The repository includes `.github/workflows/android-apk.yml` which builds a downl
 ## Local Build Prerequisites
 
 - Node.js 20+
-- JDK 17 (Temurin or OpenJDK 17)
+- JDK 21 (Temurin or OpenJDK 21)
 - Android Studio / Android SDK (API 34+ Build Tools & Platform Tools)
 
 ## Local Build Steps
