@@ -1025,9 +1025,11 @@ export function registerWebsiteRoutes(app: Express) {
       const pages: Record<
         string,
         {
+          slug: WebsitePageSlug;
           draft: WebsitePageContent;
           published: WebsitePageContent;
           version: number;
+          currentVersion: number;
           hasUnpublishedChanges: boolean;
           updatedAt: number;
           publishedAt: number;
@@ -1039,10 +1041,13 @@ export function registerWebsiteRoutes(app: Express) {
         const fallback = DEFAULT_WEBSITE_PAGES[slug];
         const draftRaw = String(row.draft_json);
         const pubRaw = String(row.published_json);
+        const versionNum = Number(row.current_version || 1);
         pages[slug] = {
+          slug,
           draft: sanitizeWebsitePageContent(slug, safeParseJson(draftRaw, fallback), fallback),
           published: sanitizeWebsitePageContent(slug, safeParseJson(pubRaw, fallback), fallback),
-          version: Number(row.current_version || 1),
+          version: versionNum,
+          currentVersion: versionNum,
           hasUnpublishedChanges: draftRaw !== pubRaw,
           updatedAt: Number(row.updated_at),
           publishedAt: Number(row.published_at),
@@ -1113,10 +1118,19 @@ export function registerWebsiteRoutes(app: Express) {
       const db = getDb();
       const now = Date.now();
 
-      await db.execute({
+      const json = JSON.stringify(sanitized);
+      const updateRes = await db.execute({
         sql: `UPDATE website_pages SET draft_json = ?, updated_at = ? WHERE slug = ?`,
-        args: [JSON.stringify(sanitized), now, slug],
+        args: [json, now, slug],
       });
+      if ((updateRes.rowsAffected ?? 0) === 0) {
+        const pubJson = JSON.stringify(fallback);
+        await db.execute({
+          sql: `INSERT OR REPLACE INTO website_pages (slug, draft_json, published_json, current_version, updated_at, published_at)
+                VALUES (?, ?, ?, 1, ?, ?)`,
+          args: [slug, json, pubJson, now, now],
+        });
+      }
 
       return res.json({ success: true, page: sanitized, updatedAt: now });
     } catch {
@@ -1230,84 +1244,93 @@ export function registerWebsiteRoutes(app: Express) {
     }
   });
 
+  const handleRestoreVersion = async (req: Request, res: Response) => {
+    try {
+      await initWebsiteSchema();
+      const slug = String(req.params.slug || '').trim().toLowerCase();
+      const versionId = String(req.params.versionId || '').trim();
+      if (!isValidPageSlug(slug) || !versionId) {
+        return res.status(400).json({ success: false, error: 'Invalid restore parameters.' });
+      }
+
+      const db = getDb();
+      const vRes = await db.execute({
+        sql: `SELECT content_json, version_number FROM website_versions WHERE id = ? AND page_slug = ? LIMIT 1`,
+        args: [versionId, slug],
+      });
+      if (vRes.rows.length === 0) {
+        return res.status(404).json({ success: false, error: 'Version not found.' });
+      }
+
+      const fallback = DEFAULT_WEBSITE_PAGES[slug];
+      const restored = sanitizeWebsitePageContent(
+        slug,
+        safeParseJson(vRes.rows[0].content_json, fallback),
+        fallback
+      );
+      const restoredFromNum = Number(vRes.rows[0].version_number);
+      const pageRes = await db.execute({
+        sql: `SELECT current_version FROM website_pages WHERE slug = ? LIMIT 1`,
+        args: [slug],
+      });
+      const nextVersion = Number(pageRes.rows[0]?.current_version || 0) + 1;
+      const now = Date.now();
+      const json = JSON.stringify(restored);
+
+      await db.execute({
+        sql: `UPDATE website_pages
+              SET draft_json = ?, published_json = ?, current_version = ?, updated_at = ?, published_at = ?
+              WHERE slug = ?`,
+        args: [json, json, nextVersion, now, now, slug],
+      });
+
+      await db.execute({
+        sql: `INSERT INTO website_versions
+              (id, page_slug, version_number, content_json, summary, published_by_user_id, published_by_email, published_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          crypto.randomUUID(),
+          slug,
+          nextVersion,
+          json,
+          `Restored from version ${restoredFromNum}`,
+          req.authUser!.id,
+          req.authUser!.email,
+          now,
+        ],
+      });
+
+      await recordAuditLog({
+        actorUserId: req.authUser!.id,
+        actorEmail: req.authUser!.email,
+        action: 'website.version_restored',
+        details: { slug, restoredFromVersion: restoredFromNum, newVersion: nextVersion },
+        ipAddress: getClientIp(req),
+      });
+
+      return res.json({
+        success: true,
+        page: restored,
+        version: nextVersion,
+        publishedAt: now,
+      });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Failed to restore version.' });
+    }
+  };
+
+  app.post(
+    '/api/admin/website/pages/:slug/versions/:versionId/restore',
+    requireAuth,
+    requireAdmin,
+    handleRestoreVersion
+  );
+
   app.post(
     '/api/admin/website/pages/:slug/restore/:versionId',
     requireAuth,
     requireAdmin,
-    async (req, res) => {
-      try {
-        await initWebsiteSchema();
-        const slug = String(req.params.slug || '').trim().toLowerCase();
-        const versionId = String(req.params.versionId || '').trim();
-        if (!isValidPageSlug(slug) || !versionId) {
-          return res.status(400).json({ success: false, error: 'Invalid restore parameters.' });
-        }
-
-        const db = getDb();
-        const vRes = await db.execute({
-          sql: `SELECT content_json, version_number FROM website_versions WHERE id = ? AND page_slug = ? LIMIT 1`,
-          args: [versionId, slug],
-        });
-        if (vRes.rows.length === 0) {
-          return res.status(404).json({ success: false, error: 'Version not found.' });
-        }
-
-        const fallback = DEFAULT_WEBSITE_PAGES[slug];
-        const restored = sanitizeWebsitePageContent(
-          slug,
-          safeParseJson(vRes.rows[0].content_json, fallback),
-          fallback
-        );
-        const restoredFromNum = Number(vRes.rows[0].version_number);
-        const pageRes = await db.execute({
-          sql: `SELECT current_version FROM website_pages WHERE slug = ? LIMIT 1`,
-          args: [slug],
-        });
-        const nextVersion = Number(pageRes.rows[0]?.current_version || 0) + 1;
-        const now = Date.now();
-        const json = JSON.stringify(restored);
-
-        await db.execute({
-          sql: `UPDATE website_pages
-                SET draft_json = ?, published_json = ?, current_version = ?, updated_at = ?, published_at = ?
-                WHERE slug = ?`,
-          args: [json, json, nextVersion, now, now, slug],
-        });
-
-        await db.execute({
-          sql: `INSERT INTO website_versions
-                (id, page_slug, version_number, content_json, summary, published_by_user_id, published_by_email, published_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          args: [
-            crypto.randomUUID(),
-            slug,
-            nextVersion,
-            json,
-            `Restored from version ${restoredFromNum}`,
-            req.authUser!.id,
-            req.authUser!.email,
-            now,
-          ],
-        });
-
-        await recordAuditLog({
-          actorUserId: req.authUser!.id,
-          actorEmail: req.authUser!.email,
-          action: 'website.version_restored',
-          details: { slug, restoredFromVersion: restoredFromNum, newVersion: nextVersion },
-          ipAddress: getClientIp(req),
-        });
-
-        return res.json({
-          success: true,
-          page: restored,
-          version: nextVersion,
-          publishedAt: now,
-        });
-      } catch {
-        return res.status(500).json({ success: false, error: 'Failed to restore version.' });
-      }
-    }
+    handleRestoreVersion
   );
 
   app.put('/api/admin/website/settings', requireAuth, requireAdmin, async (req, res) => {
@@ -1320,10 +1343,16 @@ export function registerWebsiteRoutes(app: Express) {
       const db = getDb();
 
       if (publishNow) {
-        await db.execute({
+        const up = await db.execute({
           sql: `UPDATE website_settings SET draft_json = ?, published_json = ?, updated_at = ?, published_at = ? WHERE id = 1`,
           args: [json, json, now, now],
         });
+        if ((up.rowsAffected ?? 0) === 0) {
+          await db.execute({
+            sql: `INSERT OR REPLACE INTO website_settings (id, draft_json, published_json, updated_at, published_at) VALUES (1, ?, ?, ?, ?)`,
+            args: [json, json, now, now],
+          });
+        }
         await recordAuditLog({
           actorUserId: req.authUser!.id,
           actorEmail: req.authUser!.email,
@@ -1331,10 +1360,17 @@ export function registerWebsiteRoutes(app: Express) {
           ipAddress: getClientIp(req),
         });
       } else {
-        await db.execute({
+        const up = await db.execute({
           sql: `UPDATE website_settings SET draft_json = ?, updated_at = ? WHERE id = 1`,
           args: [json, now],
         });
+        if ((up.rowsAffected ?? 0) === 0) {
+          const pubJson = JSON.stringify(DEFAULT_SITE_SETTINGS);
+          await db.execute({
+            sql: `INSERT OR REPLACE INTO website_settings (id, draft_json, published_json, updated_at, published_at) VALUES (1, ?, ?, ?, ?)`,
+            args: [json, pubJson, now, now],
+          });
+        }
       }
 
       return res.json({ success: true, settings: sanitized, published: publishNow });

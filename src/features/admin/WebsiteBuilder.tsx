@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -12,6 +12,7 @@ import {
   Layout,
   Monitor,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   Smartphone,
@@ -134,36 +135,53 @@ export const WebsiteBuilder: React.FC = () => {
   const [loadingVersions, setLoadingVersions] = useState(false);
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [uploadingAsset, setUploadingAsset] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const activeSlugRef = useRef<WebsitePageSlug>(activeSlug);
+  activeSlugRef.current = activeSlug;
 
   const loadAll = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
+    setNotice(null);
     try {
       const res = await fetchAdminWebsiteData();
-      if (!res.success || !res.pages) {
-        setNotice({ kind: 'err', text: res.error || 'Could not load website builder data.' });
-        setLoading(false);
+      if (!res.success || !res.pages || res.pages.length === 0) {
+        const msg = res.error || 'Could not load website builder data.';
+        setLoadError(msg);
+        setNotice({ kind: 'err', text: msg });
         return;
       }
       const map = {} as Record<WebsitePageSlug, AdminWebsitePageBundle>;
-      for (const p of res.pages) map[p.slug] = p;
+      for (const p of res.pages) {
+        if (p && p.slug) map[p.slug] = p;
+      }
+      const currentSlug = activeSlugRef.current;
+      const targetSlug = map[currentSlug] ? currentSlug : (Object.keys(map)[0] as WebsitePageSlug);
+      if (targetSlug && targetSlug !== currentSlug) {
+        setActiveSlug(targetSlug);
+      }
+      const activeBundle = targetSlug ? map[targetSlug] : undefined;
       setPages(map);
-      setDraftPage(map[activeSlug]?.draft || null);
-      setSelectedSectionId(map[activeSlug]?.draft?.sections[0]?.id || null);
-      if (res.settings?.draft) setSettingsDraft(res.settings.draft);
+      setDraftPage(activeBundle?.draft ? structuredClone(activeBundle.draft) : null);
+      setSelectedSectionId(activeBundle?.draft?.sections?.[0]?.id || null);
+      if (res.settings?.draft) setSettingsDraft(structuredClone(res.settings.draft));
       setAssets(res.assets || []);
       setMessages(res.contactSubmissions || []);
       setPageDirty(false);
       setSettingsDirty(false);
-    } catch {
-      setNotice({ kind: 'err', text: 'Failed to reach the server.' });
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+      const msg = `Could not reach the website editor API${detail}. Check your connection and retry.`;
+      setLoadError(msg);
+      setNotice({ kind: 'err', text: msg });
     } finally {
       setLoading(false);
     }
-  }, [activeSlug]);
+  }, []);
 
   useEffect(() => {
     loadAll();
@@ -249,26 +267,35 @@ export const WebsiteBuilder: React.FC = () => {
     if (!draftPage) return;
     setSaving(true);
     setNotice(null);
-    const res = await saveWebsiteDraft(activeSlug, draftPage);
-    setSaving(false);
-    if (res.success && res.page) {
-      setDraftPage(res.page);
-      setPages((prev) =>
-        prev
-          ? {
-              ...prev,
-              [activeSlug]: {
-                ...prev[activeSlug],
-                draft: res.page!,
-                hasUnpublishedChanges: true,
-              },
-            }
-          : prev
-      );
-      setPageDirty(false);
-      setNotice({ kind: 'ok', text: `Draft saved for ${PAGE_LABELS[activeSlug]}. Public visitors won’t see it until you publish.` });
-    } else {
-      setNotice({ kind: 'err', text: res.error || 'Could not save draft.' });
+    try {
+      const res = await saveWebsiteDraft(activeSlug, draftPage);
+      if (res.success && res.page) {
+        setDraftPage(res.page);
+        setPages((prev) =>
+          prev
+            ? {
+                ...prev,
+                [activeSlug]: {
+                  ...prev[activeSlug],
+                  draft: res.page!,
+                  hasUnpublishedChanges: true,
+                },
+              }
+            : prev
+        );
+        setPageDirty(false);
+        setNotice({
+          kind: 'ok',
+          text: `Draft saved for ${PAGE_LABELS[activeSlug]}. Public visitors won’t see it until you publish.`,
+        });
+      } else {
+        setNotice({ kind: 'err', text: res.error || 'Could not save draft.' });
+      }
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+      setNotice({ kind: 'err', text: `Network error saving draft${detail}.` });
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -276,66 +303,90 @@ export const WebsiteBuilder: React.FC = () => {
     if (!draftPage) return;
     setPublishing(true);
     setNotice(null);
-    const res = await publishWebsitePage(activeSlug, draftPage);
-    setPublishing(false);
-    if (res.success && res.page) {
-      setDraftPage(res.page);
-      setPages((prev) =>
-        prev
-          ? {
-              ...prev,
-              [activeSlug]: {
-                ...prev[activeSlug],
-                draft: res.page!,
-                published: res.page!,
-                currentVersion: res.version || prev[activeSlug].currentVersion + 1,
-                hasUnpublishedChanges: false,
-              },
-            }
-          : prev
-      );
-      setPageDirty(false);
-      setNotice({
-        kind: 'ok',
-        text: `Published ${PAGE_LABELS[activeSlug]} (version ${res.version || 'latest'}) live.`,
-      });
-    } else {
-      setNotice({ kind: 'err', text: res.error || 'Could not publish page.' });
+    try {
+      const res = await publishWebsitePage(activeSlug, draftPage);
+      if (res.success && res.page) {
+        setDraftPage(res.page);
+        setPages((prev) =>
+          prev
+            ? {
+                ...prev,
+                [activeSlug]: {
+                  ...prev[activeSlug],
+                  draft: res.page!,
+                  published: res.page!,
+                  currentVersion: res.version || (prev[activeSlug].currentVersion || 1) + 1,
+                  hasUnpublishedChanges: false,
+                },
+              }
+            : prev
+        );
+        setPageDirty(false);
+        setNotice({
+          kind: 'ok',
+          text: `Published ${PAGE_LABELS[activeSlug]} (version ${res.version || 'latest'}) live.`,
+        });
+      } else {
+        setNotice({ kind: 'err', text: res.error || 'Could not publish page.' });
+      }
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+      setNotice({ kind: 'err', text: `Network error publishing page${detail}.` });
+    } finally {
+      setPublishing(false);
     }
   };
 
   const openVersions = async () => {
     setVersionsOpen(true);
     setLoadingVersions(true);
-    const res = await fetchWebsiteVersions(activeSlug);
-    setVersions(res.versions || []);
-    setLoadingVersions(false);
+    try {
+      const res = await fetchWebsiteVersions(activeSlug);
+      if (res.success) {
+        setVersions(res.versions || []);
+      } else {
+        setVersions([]);
+        setNotice({ kind: 'err', text: res.error || 'Could not load version history.' });
+      }
+    } catch (err) {
+      setVersions([]);
+      const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+      setNotice({ kind: 'err', text: `Network error loading version history${detail}.` });
+    } finally {
+      setLoadingVersions(false);
+    }
   };
 
   const handleRestoreVersion = async (versionId: string) => {
-    const res = await restoreWebsiteVersion(activeSlug, versionId);
-    if (res.success && res.page) {
-      setDraftPage(res.page);
-      setPages((prev) =>
-        prev
-          ? {
-              ...prev,
-              [activeSlug]: {
-                ...prev[activeSlug],
-                draft: res.page!,
-                published: res.page!,
-                currentVersion: res.version || prev[activeSlug].currentVersion,
-                hasUnpublishedChanges: false,
-              },
-            }
-          : prev
-      );
-      setSelectedSectionId(res.page.sections[0]?.id || null);
-      setPageDirty(false);
-      setVersionsOpen(false);
-      setNotice({ kind: 'ok', text: `Restored previous version live on ${PAGE_LABELS[activeSlug]}.` });
-    } else {
-      setNotice({ kind: 'err', text: res.error || 'Restore failed.' });
+    setNotice(null);
+    try {
+      const res = await restoreWebsiteVersion(activeSlug, versionId);
+      if (res.success && res.page) {
+        setDraftPage(res.page);
+        setPages((prev) =>
+          prev
+            ? {
+                ...prev,
+                [activeSlug]: {
+                  ...prev[activeSlug],
+                  draft: res.page!,
+                  published: res.page!,
+                  currentVersion: res.version || prev[activeSlug].currentVersion || 1,
+                  hasUnpublishedChanges: false,
+                },
+              }
+            : prev
+        );
+        setSelectedSectionId(res.page.sections[0]?.id || null);
+        setPageDirty(false);
+        setVersionsOpen(false);
+        setNotice({ kind: 'ok', text: `Restored previous version live on ${PAGE_LABELS[activeSlug]}.` });
+      } else {
+        setNotice({ kind: 'err', text: res.error || 'Restore failed.' });
+      }
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+      setNotice({ kind: 'err', text: `Network error restoring version${detail}.` });
     }
   };
 
@@ -343,17 +394,23 @@ export const WebsiteBuilder: React.FC = () => {
     if (!settingsDraft) return;
     setSaving(true);
     setNotice(null);
-    const res = await saveWebsiteSettings(settingsDraft, publishNow);
-    setSaving(false);
-    if (res.success && res.settings) {
-      setSettingsDraft(res.settings);
-      setSettingsDirty(false);
-      setNotice({
-        kind: 'ok',
-        text: publishNow ? 'Navigation and theme published live.' : 'Navigation draft saved.',
-      });
-    } else {
-      setNotice({ kind: 'err', text: res.error || 'Failed to save site settings.' });
+    try {
+      const res = await saveWebsiteSettings(settingsDraft, publishNow);
+      if (res.success && res.settings) {
+        setSettingsDraft(res.settings);
+        setSettingsDirty(false);
+        setNotice({
+          kind: 'ok',
+          text: publishNow ? 'Navigation and theme published live.' : 'Navigation draft saved.',
+        });
+      } else {
+        setNotice({ kind: 'err', text: res.error || 'Failed to save site settings.' });
+      }
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+      setNotice({ kind: 'err', text: `Network error saving site settings${detail}.` });
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -364,24 +421,38 @@ export const WebsiteBuilder: React.FC = () => {
     }
     setUploadingAsset(true);
     setNotice(null);
-    const res = await uploadWebsiteAsset(file, file.name);
-    setUploadingAsset(false);
-    if (res.success && res.asset) {
-      setAssets((prev) => [res.asset!, ...prev]);
-      if (selectedSectionId) {
-        updateSection(selectedSectionId, { imageUrl: res.asset.url });
+    try {
+      const res = await uploadWebsiteAsset(file, file.name);
+      if (res.success && res.asset) {
+        setAssets((prev) => [res.asset!, ...prev]);
+        if (selectedSectionId) {
+          updateSection(selectedSectionId, { imageUrl: res.asset.url });
+        }
+        setNotice({ kind: 'ok', text: `Uploaded "${res.asset.filename}" and attached to this section.` });
+      } else {
+        setNotice({ kind: 'err', text: res.error || 'Image upload failed.' });
       }
-      setNotice({ kind: 'ok', text: `Uploaded "${res.asset.filename}" and attached to this section.` });
-    } else {
-      setNotice({ kind: 'err', text: res.error || 'Image upload failed.' });
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+      setNotice({ kind: 'err', text: `Network error uploading image${detail}.` });
+    } finally {
+      setUploadingAsset(false);
     }
   };
 
   const handleDeleteAsset = async (assetId: string) => {
-    const res = await deleteWebsiteAsset(assetId);
-    if (res.success) {
-      setAssets((prev) => prev.filter((a) => a.id !== assetId));
-      setNotice({ kind: 'ok', text: 'Image removed.' });
+    setNotice(null);
+    try {
+      const res = await deleteWebsiteAsset(assetId);
+      if (res.success) {
+        setAssets((prev) => prev.filter((a) => a.id !== assetId));
+        setNotice({ kind: 'ok', text: 'Image removed.' });
+      } else {
+        setNotice({ kind: 'err', text: res.error || 'Failed to delete image.' });
+      }
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+      setNotice({ kind: 'err', text: `Network error deleting image${detail}.` });
     }
   };
 
@@ -389,6 +460,22 @@ export const WebsiteBuilder: React.FC = () => {
     return (
       <div className="liquid-glass rounded-2xl p-10 text-center text-sm text-[var(--text-secondary)]">
         Loading website builder...
+      </div>
+    );
+  }
+
+  if (loadError && !pages) {
+    return (
+      <div className="liquid-glass rounded-2xl border border-rose-400/30 p-8 text-center space-y-4">
+        <p className="text-sm font-medium text-rose-200">{loadError}</p>
+        <button
+          type="button"
+          onClick={loadAll}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-[#0A84FF] hover:brightness-110 text-white border border-white/20 cursor-pointer"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span>Retry</span>
+        </button>
       </div>
     );
   }

@@ -42,6 +42,10 @@ import {
   isLikelyStaticSplitHost,
   readConfiguredApiBaseUrl,
 } from '../config/apiConfig';
+import {
+  formatWebsiteApiError,
+  normalizeAdminWebsitePages,
+} from '../utils/websiteNormalization';
 
 export type RuntimeMode = 'backend' | 'unconfigured';
 export type { ApiConfigSource, BackendConnectionStatus };
@@ -1498,8 +1502,11 @@ export async function startBillingCheckout(payload: {
   });
 }
 
+export { normalizeAdminWebsitePages };
+
 export async function fetchAdminWebsiteData(): Promise<{
   success: boolean;
+  status?: number;
   pages?: AdminWebsitePageBundle[];
   settings?: {
     draft: WebsiteSiteSettings;
@@ -1510,72 +1517,186 @@ export async function fetchAdminWebsiteData(): Promise<{
   contactSubmissions?: ContactSubmissionItem[];
   error?: string;
 }> {
-  return await apiFetch('/api/admin/website/pages');
+  const res = await apiFetch<any>('/api/admin/website/pages');
+  if (!res.success) {
+    return {
+      success: false,
+      status: res.status,
+      error: formatWebsiteApiError(res, 'Could not load website editor data'),
+    };
+  }
+
+  const normalizedPages = normalizeAdminWebsitePages(res.pages);
+  if (normalizedPages.length === 0) {
+    return {
+      success: false,
+      status: res.status,
+      error: 'Website editor data returned no editable pages.',
+    };
+  }
+
+  return {
+    success: true,
+    status: res.status,
+    pages: normalizedPages,
+    settings: res.settings,
+    assets: Array.isArray(res.assets) ? res.assets : [],
+    contactSubmissions: Array.isArray(res.contactSubmissions) ? res.contactSubmissions : [],
+  };
 }
 
 export async function saveWebsiteDraft(
   slug: WebsitePageSlug,
   page: WebsitePageContent
-): Promise<{ success: boolean; page?: WebsitePageContent; error?: string }> {
-  return await apiFetch(`/api/admin/website/pages/${encodeURIComponent(slug)}/draft`, {
-    method: 'PUT',
-    body: JSON.stringify({ page }),
-  });
+): Promise<{ success: boolean; status?: number; page?: WebsitePageContent; error?: string }> {
+  const res = await apiFetch<{ page?: WebsitePageContent }>(
+    `/api/admin/website/pages/${encodeURIComponent(slug)}/draft`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ page }),
+    }
+  );
+  if (!res.success) {
+    return { ...res, success: false, error: formatWebsiteApiError(res, 'Could not save draft') };
+  }
+  return { ...res, success: true };
 }
 
 export async function publishWebsitePage(
   slug: WebsitePageSlug,
   page?: WebsitePageContent,
   summary?: string
-): Promise<{ success: boolean; page?: WebsitePageContent; version?: number; error?: string }> {
-  return await apiFetch(`/api/admin/website/pages/${encodeURIComponent(slug)}/publish`, {
-    method: 'POST',
-    body: JSON.stringify({ page, summary }),
-  });
+): Promise<{
+  success: boolean;
+  status?: number;
+  page?: WebsitePageContent;
+  version?: number;
+  error?: string;
+}> {
+  const res = await apiFetch<{ page?: WebsitePageContent; version?: number }>(
+    `/api/admin/website/pages/${encodeURIComponent(slug)}/publish`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ page, summary }),
+    }
+  );
+  if (!res.success) {
+    return { ...res, success: false, error: formatWebsiteApiError(res, 'Could not publish page') };
+  }
+  return { ...res, success: true };
 }
 
-export async function fetchWebsiteVersions(
-  slug: WebsitePageSlug
-): Promise<{ success: boolean; versions?: WebsiteVersionSummary[]; error?: string }> {
-  return await apiFetch(`/api/admin/website/pages/${encodeURIComponent(slug)}/versions`);
+export async function fetchWebsiteVersions(slug: WebsitePageSlug): Promise<{
+  success: boolean;
+  status?: number;
+  versions?: WebsiteVersionSummary[];
+  error?: string;
+}> {
+  const res = await apiFetch<{ versions?: WebsiteVersionSummary[] }>(
+    `/api/admin/website/pages/${encodeURIComponent(slug)}/versions`
+  );
+  if (!res.success) {
+    return {
+      ...res,
+      success: false,
+      error: formatWebsiteApiError(res, 'Could not load version history'),
+    };
+  }
+  return { ...res, success: true };
 }
 
 export async function restoreWebsiteVersion(
   slug: WebsitePageSlug,
   versionId: string
-): Promise<{ success: boolean; page?: WebsitePageContent; version?: number; error?: string }> {
-  return await apiFetch(
+): Promise<{
+  success: boolean;
+  status?: number;
+  page?: WebsitePageContent;
+  version?: number;
+  error?: string;
+}> {
+  const primaryRes = await apiFetch<{ page?: WebsitePageContent; version?: number }>(
     `/api/admin/website/pages/${encodeURIComponent(slug)}/versions/${encodeURIComponent(versionId)}/restore`,
     { method: 'POST', body: '{}' }
   );
+  if (primaryRes.success) return { ...primaryRes, success: true };
+
+  // Backward-compatible fallback if talking to an older backend exposing /restore/:versionId
+  if (primaryRes.status === 404) {
+    const legacyRes = await apiFetch<{ page?: WebsitePageContent; version?: number }>(
+      `/api/admin/website/pages/${encodeURIComponent(slug)}/restore/${encodeURIComponent(versionId)}`,
+      { method: 'POST', body: '{}' }
+    );
+    if (!legacyRes.success) {
+      return {
+        ...legacyRes,
+        success: false,
+        error: formatWebsiteApiError(legacyRes, 'Could not restore version'),
+      };
+    }
+    return { ...legacyRes, success: true };
+  }
+
+  return {
+    ...primaryRes,
+    success: false,
+    error: formatWebsiteApiError(primaryRes, 'Could not restore version'),
+  };
 }
 
 export async function saveWebsiteSettings(
   settings: WebsiteSiteSettings,
   publish = false
-): Promise<{ success: boolean; settings?: WebsiteSiteSettings; published?: boolean; error?: string }> {
-  return await apiFetch('/api/admin/website/settings', {
-    method: 'PUT',
-    body: JSON.stringify({ settings, publish }),
-  });
+): Promise<{
+  success: boolean;
+  status?: number;
+  settings?: WebsiteSiteSettings;
+  published?: boolean;
+  error?: string;
+}> {
+  const res = await apiFetch<{ settings?: WebsiteSiteSettings; published?: boolean }>(
+    '/api/admin/website/settings',
+    {
+      method: 'PUT',
+      body: JSON.stringify({ settings, publish }),
+    }
+  );
+  if (!res.success) {
+    return {
+      ...res,
+      success: false,
+      error: formatWebsiteApiError(res, 'Failed to save website settings'),
+    };
+  }
+  return { ...res, success: true };
 }
 
 export async function uploadWebsiteAsset(
   file: Blob,
   filename = 'image.webp'
-): Promise<{ success: boolean; asset?: WebsiteAssetItem; error?: string }> {
+): Promise<{ success: boolean; status?: number; asset?: WebsiteAssetItem; error?: string }> {
   const form = new FormData();
   form.append('image', file, filename);
-  return await apiFetch('/api/admin/website/assets', {
+  const res = await apiFetch<{ asset?: WebsiteAssetItem }>('/api/admin/website/assets', {
     method: 'POST',
     body: form,
   });
+  if (!res.success) {
+    return { ...res, success: false, error: formatWebsiteApiError(res, 'Image upload failed') };
+  }
+  return { ...res, success: true };
 }
 
-export async function deleteWebsiteAsset(assetId: string): Promise<{ success: boolean; error?: string }> {
-  return await apiFetch(`/api/admin/website/assets/${encodeURIComponent(assetId)}`, {
+export async function deleteWebsiteAsset(
+  assetId: string
+): Promise<{ success: boolean; status?: number; error?: string }> {
+  const res = await apiFetch(`/api/admin/website/assets/${encodeURIComponent(assetId)}`, {
     method: 'DELETE',
   });
+  if (!res.success) {
+    return { ...res, success: false, error: formatWebsiteApiError(res, 'Failed to delete image') };
+  }
+  return { ...res, success: true };
 }
 
 // ==========================================
