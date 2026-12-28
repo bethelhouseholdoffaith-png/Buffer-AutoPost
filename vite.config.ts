@@ -18,7 +18,7 @@ function githubPagesSpaFallbackPlugin() {
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>AutoBuffer Studio</title>
+    <title>BufferPlus</title>
     <script>
       (function () {
         var loc = window.location;
@@ -49,6 +49,20 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
+      },
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('react-dom') || id.includes('/react/')) return 'vendor-react';
+            if (id.includes('motion') || id.includes('framer-motion')) return 'vendor-motion';
+            if (id.includes('lucide-react')) return 'vendor-icons';
+            if (id.includes('recharts') || id.includes('d3-')) return 'vendor-charts';
+            return undefined;
+          },
+        },
       },
     },
     server: {

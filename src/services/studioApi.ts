@@ -1726,3 +1726,378 @@ export async function revokeOrgInvitation(
   );
 }
 
+// ==========================================
+// Multi-Buffer Connections & Multi-Publish
+// ==========================================
+
+export interface OrgBufferConnectionItem {
+  id: string;
+  organizationId: string;
+  ownerUserId: string | null;
+  ownerName: string;
+  ownerEmail: string;
+  label: string;
+  status: string;
+  lastValidatedAt: number | null;
+  lastError: string | null;
+  channelCount: number;
+  channels: Array<{
+    id: string;
+    name: string;
+    service: string;
+    avatar: string;
+    isQueuePaused: boolean;
+  }>;
+  canManage: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export async function fetchOrgBufferConnections(): Promise<{
+  success: boolean;
+  organizationId?: string;
+  role?: string;
+  connections?: OrgBufferConnectionItem[];
+  error?: string;
+}> {
+  return await apiFetch('/api/org/buffer-connections');
+}
+
+export async function addOrgBufferConnection(payload: {
+  label: string;
+  token: string;
+}): Promise<{ success: boolean; connection?: OrgBufferConnectionItem; error?: string }> {
+  return await apiFetch('/api/org/buffer-connections', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateOrgBufferConnection(
+  connectionId: string,
+  payload: { label?: string; token?: string }
+): Promise<{ success: boolean; id?: string; label?: string; error?: string }> {
+  return await apiFetch(`/api/org/buffer-connections/${encodeURIComponent(connectionId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function testOrgBufferConnection(connectionId: string): Promise<{
+  success: boolean;
+  status?: string;
+  channelCount?: number;
+  error?: string;
+}> {
+  return await apiFetch(`/api/org/buffer-connections/${encodeURIComponent(connectionId)}/test`, {
+    method: 'POST',
+    body: '{}',
+  });
+}
+
+export async function deleteOrgBufferConnection(
+  connectionId: string
+): Promise<{ success: boolean; error?: string }> {
+  return await apiFetch(`/api/org/buffer-connections/${encodeURIComponent(connectionId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function fetchEnrichedOrgChannels(): Promise<{
+  success: boolean;
+  channels?: any[];
+  error?: string;
+}> {
+  return await apiFetch('/api/org/channels-enriched');
+}
+
+export interface PublishDestinationResult {
+  id: string;
+  channelId: string;
+  channelName: string;
+  service: string;
+  connectionId: string | null;
+  connectionLabel: string;
+  status: 'scheduled' | 'failed' | 'skipped';
+  bufferPostId?: string | null;
+  errorMessage?: string | null;
+  attempts: number;
+  captionUsed?: string;
+}
+
+export async function publishMultiOrgPost(payload: {
+  channelIds: string[];
+  text: string;
+  captionOverrides?: Record<string, string>;
+  uploadId?: string;
+  videoUrl?: string;
+  dateKey?: string;
+  timeLabel?: string;
+  dueAt?: string;
+  schedulingType?: 'automatic' | 'notification';
+  platformOptions?: Record<string, unknown>;
+  idempotencyKey?: string;
+}): Promise<{
+  success: boolean;
+  partialFailure?: boolean;
+  postId?: string;
+  okCount?: number;
+  failCount?: number;
+  destinations?: PublishDestinationResult[];
+  bufferPostIds?: Record<string, string>;
+  error?: string;
+}> {
+  return await apiFetch('/api/org/publish-multi', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function retryFailedPostDestinations(postId: string): Promise<{
+  success: boolean;
+  retriedCount?: number;
+  succeededCount?: number;
+  stillFailedCount?: number;
+  destinations?: any[];
+  error?: string;
+}> {
+  return await apiFetch(`/api/org/posts/${encodeURIComponent(postId)}/retry-failed`, {
+    method: 'POST',
+    body: '{}',
+  });
+}
+
+// ==========================================
+// Shared Team AI Config, Usage & Notifications
+// ==========================================
+
+export async function fetchOrgAiConfig(): Promise<{
+  success: boolean;
+  role?: string;
+  canManage?: boolean;
+  defaultProvider?: string;
+  allowMemberUseTeamKeys?: boolean;
+  providers?: Record<string, { configured: boolean; updatedAt?: number | null; source?: string }>;
+  error?: string;
+}> {
+  return await apiFetch('/api/org/ai-config');
+}
+
+export async function saveOrgAiKey(
+  provider: 'gemini' | 'openai' | 'deepseek',
+  apiKey: string,
+  skipVerify = false
+): Promise<{ success: boolean; provider?: string; configured?: boolean; error?: string }> {
+  return await apiFetch(`/api/org/ai-config/${encodeURIComponent(provider)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ apiKey, skipVerify }),
+  });
+}
+
+export async function removeOrgAiKey(
+  provider: 'gemini' | 'openai' | 'deepseek'
+): Promise<{ success: boolean; error?: string }> {
+  return await apiFetch(`/api/org/ai-config/${encodeURIComponent(provider)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function updateOrgAiSettings(payload: {
+  defaultProvider?: string;
+  allowMemberUseTeamKeys?: boolean;
+}): Promise<{
+  success: boolean;
+  defaultProvider?: string;
+  allowMemberUseTeamKeys?: boolean;
+  error?: string;
+}> {
+  return await apiFetch('/api/org/ai-config/settings', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface UsageSummaryData {
+  windowDays: number;
+  posts: Record<string, number>;
+  publishDestinations: Record<string, number>;
+  bufferConnections: number;
+  connectedChannels: number;
+  wallpaperBytes: number;
+  ai: {
+    totalRequests30d: number;
+    successful30d: number;
+    failed30d: number;
+    byProvider: Array<{
+      provider: string;
+      requests: number;
+      avgLatencyMs: number | null;
+    }>;
+  };
+}
+
+export async function fetchUsageSummary(): Promise<{
+  success: boolean;
+  error?: string;
+} & Partial<UsageSummaryData>> {
+  return await apiFetch('/api/usage/summary');
+}
+
+export interface NotificationPreferences {
+  emailPublishFailures: boolean;
+  emailWeeklyDigest: boolean;
+  emailTeamInvites: boolean;
+  inAppPublishAlerts: boolean;
+  inAppAiUsageAlerts: boolean;
+}
+
+export async function fetchNotificationPrefs(): Promise<{
+  success: boolean;
+  notifications?: NotificationPreferences;
+  error?: string;
+}> {
+  return await apiFetch('/api/account/notifications');
+}
+
+export async function saveNotificationPrefs(
+  notifications: NotificationPreferences
+): Promise<{ success: boolean; notifications?: NotificationPreferences; error?: string }> {
+  return await apiFetch('/api/account/notifications', {
+    method: 'PUT',
+    body: JSON.stringify({ notifications }),
+  });
+}
+
+// ==========================================
+// Expanded Admin Health, Teams, Support & Flags
+// ==========================================
+
+export interface PlatformFlags {
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  multiBufferPublishing: boolean;
+  sharedTeamAiKeys: boolean;
+  publicSuggestionsEnabled: boolean;
+  publicRegistrationEnabled: boolean;
+  youtubeTitleStudioEnabled: boolean;
+}
+
+export async function fetchPublicRuntimeFlags(): Promise<{
+  success: boolean;
+  flags?: PlatformFlags;
+}> {
+  return await apiFetch('/api/public/runtime-flags');
+}
+
+export async function fetchAdminSystemHealth(): Promise<{
+  success: boolean;
+  checkedAt?: number;
+  database?: { status: string; latencyMs: number; usingTursoRemote: boolean };
+  capabilities?: Record<string, boolean>;
+  counts?: Record<string, number>;
+  error?: string;
+}> {
+  return await apiFetch('/api/admin/system-health');
+}
+
+export async function fetchAdminOrganizations(): Promise<{
+  success: boolean;
+  organizations?: Array<{
+    id: string;
+    name: string;
+    slug: string;
+    ownerEmail: string;
+    memberCount: number;
+    bufferConnections: number;
+    scheduledPosts: number;
+    sharedAiKeys: number;
+    createdAt: number;
+  }>;
+  error?: string;
+}> {
+  return await apiFetch('/api/admin/organizations');
+}
+
+export async function fetchAdminUsage(): Promise<{
+  success: boolean;
+  windowDays?: number;
+  aiByProvider?: Array<{
+    provider: string;
+    requests: number;
+    okCount: number;
+    errorCount: number;
+    avgLatencyMs: number | null;
+  }>;
+  recentAiLogs?: Array<{
+    id: string;
+    provider: string;
+    model: string | null;
+    task: string;
+    keySource: string;
+    latencyMs: number | null;
+    status: string;
+    errorCode: string | null;
+    createdAt: number;
+  }>;
+  publishDestinations?: Array<{ status: string; count: number }>;
+  error?: string;
+}> {
+  return await apiFetch('/api/admin/usage');
+}
+
+export async function fetchAdminFeatureFlags(): Promise<{
+  success: boolean;
+  flags?: PlatformFlags;
+  error?: string;
+}> {
+  return await apiFetch('/api/admin/feature-flags');
+}
+
+export async function updateAdminFeatureFlags(
+  flags: Partial<PlatformFlags>
+): Promise<{ success: boolean; flags?: PlatformFlags; error?: string }> {
+  return await apiFetch('/api/admin/feature-flags', {
+    method: 'PATCH',
+    body: JSON.stringify({ flags }),
+  });
+}
+
+export async function fetchAdminSupportInbox(): Promise<{
+  success: boolean;
+  contacts?: Array<{
+    id: string;
+    name: string;
+    email: string;
+    subject: string;
+    category: string;
+    company: string;
+    message: string;
+    emailDelivered: boolean;
+    status: string;
+    createdAt: number;
+  }>;
+  suggestions?: Array<{
+    id: string;
+    userEmail: string;
+    title: string;
+    category: string;
+    description: string;
+    supportingInfo: string;
+    status: string;
+    createdAt: number;
+  }>;
+  error?: string;
+}> {
+  return await apiFetch('/api/admin/support');
+}
+
+export async function updateAdminSupportStatus(
+  type: 'contact' | 'suggestion',
+  id: string,
+  status: string
+): Promise<{ success: boolean; error?: string }> {
+  return await apiFetch(`/api/admin/support/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
+  });
+}

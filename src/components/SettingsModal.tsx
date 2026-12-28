@@ -44,6 +44,9 @@ import {
 import { PlatformIcon } from './PlatformIcon';
 import { useAppearance } from '../context/AppearanceContext';
 import { navigateToPath } from '../utils/router';
+import { TeamConnectionsPanel } from '../features/settings/TeamConnectionsPanel';
+import { TeamAiConfigPanel } from '../features/settings/TeamAiConfigPanel';
+import { NotificationsPanel, UsagePanel } from '../features/settings/UsageAndNotificationsPanels';
 import {
   APPEARANCE_PRESETS,
   BUILTIN_WALLPAPERS,
@@ -82,6 +85,8 @@ export type SettingsModalSection =
   | 'themes'
   | 'ai-providers'
   | 'integrations'
+  | 'usage'
+  | 'notifications'
   | 'account'
   | 'studio';
 
@@ -637,10 +642,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               isLight={isLight}
               liquidGlass={glassEnabled}
               options={[
-                { id: 'themes', label: 'Themes' },
-                { id: 'ai-providers', label: 'AI Providers' },
-                { id: 'integrations', label: 'Integrations' },
                 { id: 'account', label: 'Account' },
+                { id: 'integrations', label: 'API Connections' },
+                { id: 'ai-providers', label: 'AI Providers' },
+                { id: 'usage', label: 'Usage' },
+                { id: 'themes', label: 'Appearance' },
+                { id: 'notifications', label: 'Notifications' },
                 { id: 'studio', label: 'Studio' },
               ]}
             />
@@ -1350,6 +1357,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* TAB 2: AI PROVIDERS */}
             {activeTab === 'ai-providers' && (
               <div className="space-y-5">
+                <TeamAiConfigPanel isLight={isLight} glassEnabled={glassEnabled} />
                 <div className="p-4 rounded-[14px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -1526,9 +1534,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             )}
 
+            {activeTab === 'usage' && (
+              <UsagePanel isLight={isLight} glassEnabled={glassEnabled} />
+            )}
+
+            {activeTab === 'notifications' && (
+              <NotificationsPanel />
+            )}
+
             {/* TAB 3: INTEGRATIONS */}
             {activeTab === 'integrations' && (
-              <div className="space-y-4">
+              <div className="space-y-6">
+                <TeamConnectionsPanel
+                  isLight={isLight}
+                  glassEnabled={glassEnabled}
+                  onConnectionsChanged={onRuntimeChanged}
+                />
+                <div className="border-t border-[var(--divider-subtle)] pt-4 space-y-4">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--text-primary)]">
                     <KeyRound className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
@@ -1706,6 +1728,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       ? 'Configuration Required'
                       : 'Unavailable'}
                   </span>
+                </div>
                 </div>
               </div>
             )}

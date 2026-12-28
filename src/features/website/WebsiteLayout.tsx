@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, Menu, X } from 'lucide-react';
 import { useAppearance } from '../../context/AppearanceContext';
 import { isExternalHref, navigateToPath } from '../../utils/router';
+import { BufferPlusLogo } from '../../components/BufferPlusLogo';
 
 export interface WebsiteLayoutProps {
   activePath: string;
@@ -62,8 +63,8 @@ export const WebsiteLayout: React.FC<WebsiteLayoutProps> = ({
             onClick={() => go('/')}
             className="flex items-center gap-2.5 shrink-0 cursor-pointer group"
           >
-            <div className="w-8 h-8 rounded-xl bg-white text-[#0C0D10] flex items-center justify-center font-bold text-xs tracking-tight shadow-sm">
-              B+
+            <div className="w-8 h-8 rounded-xl bg-white text-[#0C0D10] flex items-center justify-center shadow-sm">
+              <BufferPlusLogo size={20} markColor="#0C0D10" sparkleColor="#0C0D10" />
             </div>
             <span className="text-[15px] font-semibold tracking-tight text-white group-hover:text-white/90 whitespace-nowrap">
               {brandName}
@@ -223,12 +224,16 @@ export const WebsiteLayout: React.FC<WebsiteLayoutProps> = ({
         <div className="max-w-7xl mx-auto frosted-glass rounded-3xl border border-white/[0.12] px-6 sm:px-10 py-10">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-8 pb-8 border-b border-white/[0.09]">
             <div className="md:col-span-5 space-y-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-7 h-7 rounded-lg bg-white text-[#0C0D10] flex items-center justify-center text-xs font-bold">
-                  B+
+              <button
+                type="button"
+                onClick={() => go(isAuthenticated ? '/dashboard' : '/')}
+                className="flex items-center gap-2.5 cursor-pointer group"
+              >
+                <div className="w-7 h-7 rounded-lg bg-white text-[#0C0D10] flex items-center justify-center">
+                  <BufferPlusLogo size={18} markColor="#0C0D10" sparkleColor="#0C0D10" />
                 </div>
-                <span className="text-sm font-semibold text-white">{brandName}</span>
-              </div>
+                <span className="text-sm font-semibold text-white group-hover:text-white/90">{brandName}</span>
+              </button>
               <p className="text-xs font-medium text-white/80">Giving Buffer the tools it needs.</p>
               <p className="text-xs text-white/55 leading-relaxed max-w-sm">{footerNote}</p>
             </div>

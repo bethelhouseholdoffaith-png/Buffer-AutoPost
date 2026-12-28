@@ -1,0 +1,11 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="64" height="64" rx="16" fill="#0D0E11" />
+  <g id="buffer-mark" fill="#FFFFFF">
+    <path d="M31 11L50 21L31 31L12 21L31 11Z" />
+    <path d="M12 29.8L16.8 27.2L31 34.8L45.2 27.2L50 29.8L31 39.9L12 29.8Z" fill-opacity="0.84" />
+    <path d="M12 38.6L16.8 36L31 43.6L38.2 39.7L40.2 44.1L31 49.2L12 38.6Z" fill-opacity="0.66" />
+  </g>
+  <g id="gemini-sparkle" fill="#FFFFFF">
+    <path d="M45 31.5C45.9 37.3 48.2 39.6 54 40.5C48.2 41.4 45.9 43.7 45 49.5C44.1 43.7 41.8 41.4 36 40.5C41.8 39.6 44.1 37.3 45 31.5Z" />
+  </g>
+</svg>

@@ -58,6 +58,10 @@ import {
   registerOrganizationRoutes,
   resolveActiveOrganization,
 } from './server/organizationRoutes.js';
+import {
+  initPlatformEnhancementsSchema,
+  registerTeamEnhancementsRoutes,
+} from './server/teamEnhancementsRoutes.js';
 
 dotenv.config();
 
@@ -192,6 +196,13 @@ registerOrganizationRoutes(app);
 registerWebsiteRoutes(app);
 registerAdminRoutes(app);
 registerAiRoutes(app);
+registerTeamEnhancementsRoutes(app, {
+  resolveMediaUrl: (req, uploadId, userId, orgId) => {
+    const rec = mediaRegistry.get(uploadId);
+    if (!rec || rec.ownerUserId !== userId || rec.organizationId !== orgId) return null;
+    return buildPublicMediaUrl(req, rec.uploadId, rec.mediaToken);
+  },
+});
 
 function buildPublicMediaUrl(req: express.Request, uploadId: string, mediaToken: string): string {
   const host = req.get('x-forwarded-host') || req.get('host') || 'localhost:3000';
@@ -1120,6 +1131,7 @@ async function startServer() {
   await initDatabase();
   await initOrganizationSchema();
   await initWebsiteSchema();
+  await initPlatformEnhancementsSchema();
 
   const isProd = process.env.NODE_ENV === 'production';
   const distPath = path.join(__dirname, 'dist');

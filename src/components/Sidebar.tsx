@@ -35,6 +35,7 @@ import { StudioTab } from './MobileBottomNav';
 import { useAppearance } from '../context/AppearanceContext';
 import { LiquidGlassButton } from './LiquidGlassButton';
 import { LiquidGlassSidebar } from './LiquidGlassChrome';
+import { BufferPlusLogo } from './BufferPlusLogo';
 
 interface SidebarProps {
   currentUser: AuthUser;
@@ -158,9 +159,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
               collapsed ? 'justify-center flex-col gap-2' : 'justify-between gap-2'
             }`}
           >
-            <div className={`flex items-center gap-2.5 min-w-0 ${collapsed ? 'justify-center' : ''}`}>
+            <button
+              type="button"
+              onClick={() => {
+                onSelectTab('home');
+                onCloseMobile();
+              }}
+              className={`flex items-center gap-2.5 min-w-0 text-left cursor-pointer group ${
+                collapsed ? 'justify-center' : ''
+              }`}
+              aria-label="Go to Dashboard"
+            >
               <div
-                className={`w-8 h-8 rounded-[10px] font-semibold flex items-center justify-center text-[13px] overflow-hidden shrink-0 border ${
+                className={`w-8 h-8 rounded-[10px] font-semibold flex items-center justify-center text-[13px] overflow-hidden shrink-0 border transition-transform group-hover:scale-[1.03] ${
                   isLight
                     ? 'bg-[#1d1d1f] text-white border-black/10'
                     : 'bg-white/95 text-[#0b0d12] border-white/30'
@@ -169,7 +180,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {avatarUrl ? (
                   <img src={avatarUrl} alt={appName} className="w-full h-full object-cover" />
                 ) : (
-                  <span>{appName.charAt(0) || 'A'}</span>
+                  <BufferPlusLogo
+                    size={20}
+                    markColor={isLight ? '#FFFFFF' : '#0B0D12'}
+                    sparkleColor={isLight ? '#FFFFFF' : '#0B0D12'}
+                  />
                 )}
               </div>
               {!collapsed && (
@@ -182,7 +197,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </p>
                 </div>
               )}
-            </div>
+            </button>
 
             <div className="flex items-center gap-0.5 shrink-0">
               <button

@@ -42,6 +42,14 @@ import {
 import { WebsiteBuilder } from './WebsiteBuilder';
 import { AdminAiProvidersPanel } from './AdminAiProvidersPanel';
 import { AdminBackendStatusPanel } from './AdminBackendStatusPanel';
+import {
+  AdminFeatureFlagsPanel,
+  AdminSupportInboxPanel,
+  AdminSystemHealthPanel,
+  AdminTeamsPanel,
+  AdminUsageStatsPanel,
+} from './AdminOperationsPanels';
+import { BufferPlusLogo } from '../../components/BufferPlusLogo';
 
 interface AdminDashboardProps {
   currentUser: AuthUser;
@@ -83,7 +91,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const { appearance, isLight } = useAppearance();
   const glassEnabled = appearance.enableLiquidGlass;
 
-  const [activeTab, setActiveTab] = useState<'users' | 'ai' | 'website' | 'backend' | 'audit'>('users');
+  const [activeTab, setActiveTab] = useState<
+    'overview' | 'users' | 'teams' | 'ai' | 'website' | 'support' | 'controls' | 'backend' | 'audit'
+  >('overview');
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
   const [users, setUsers] = useState<AdminUserSummary[]>([]);
@@ -290,9 +300,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               Studio
             </LiquidGlassButton>
             <div className="hidden sm:flex items-center gap-2 text-[13px] text-[var(--text-tertiary)] min-w-0">
-              <span className="truncate">AutoBuffer Studio</span>
+              <BufferPlusLogo size={18} markColor="currentColor" sparkleColor="currentColor" className="text-[var(--text-primary)]" />
+              <span className="truncate font-medium text-[var(--text-primary)]">BufferPlus</span>
               <span aria-hidden="true">/</span>
-              <span className="text-[var(--text-primary)] font-medium truncate">Admin</span>
+              <span className="text-[var(--text-secondary)] truncate">Admin</span>
             </div>
           </div>
 
@@ -337,19 +348,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </p>
           </div>
 
-          <LiquidGlassSegmentedControl<'users' | 'ai' | 'website' | 'backend' | 'audit'>
-            value={activeTab}
-            onChange={setActiveTab}
-            isLight={isLight}
-            liquidGlass={glassEnabled}
-            options={[
-              { id: 'users', label: `Users (${stats?.totalUsers ?? users.length})` },
-              { id: 'ai', label: 'AI Providers' },
-              { id: 'website', label: 'Website Builder' },
-              { id: 'backend', label: 'Backend' },
-              { id: 'audit', label: `Audit Log (${auditLogs.length})` },
-            ]}
-          />
+          <div className="overflow-x-auto no-scrollbar max-w-full">
+            <LiquidGlassSegmentedControl<
+              'overview' | 'users' | 'teams' | 'ai' | 'website' | 'support' | 'controls' | 'backend' | 'audit'
+            >
+              value={activeTab}
+              onChange={setActiveTab}
+              isLight={isLight}
+              liquidGlass={glassEnabled}
+              options={[
+                { id: 'overview', label: 'Overview' },
+                { id: 'users', label: `Users (${stats?.totalUsers ?? users.length})` },
+                { id: 'teams', label: 'Teams' },
+                { id: 'ai', label: 'AI & Usage' },
+                { id: 'website', label: 'Website Builder' },
+                { id: 'support', label: 'Support' },
+                { id: 'controls', label: 'Controls' },
+                { id: 'backend', label: 'Backend' },
+                { id: 'audit', label: `Audit (${auditLogs.length})` },
+              ]}
+            />
+          </div>
         </div>
 
         {/* Frosted KPI Strip */}
@@ -412,23 +431,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
         )}
 
-        {activeTab === 'website' ? (
+        {activeTab === 'overview' ? (
+          <AdminSystemHealthPanel isLight={isLight} glassEnabled={glassEnabled} />
+        ) : activeTab === 'teams' ? (
+          <AdminTeamsPanel isLight={isLight} glassEnabled={glassEnabled} />
+        ) : activeTab === 'support' ? (
+          <AdminSupportInboxPanel isLight={isLight} glassEnabled={glassEnabled} />
+        ) : activeTab === 'controls' ? (
+          <AdminFeatureFlagsPanel isLight={isLight} glassEnabled={glassEnabled} />
+        ) : activeTab === 'website' ? (
           <WebsiteBuilder />
         ) : activeTab === 'backend' ? (
           <AdminBackendStatusPanel isLight={isLight} glassEnabled={glassEnabled} />
         ) : activeTab === 'ai' ? (
-          <AdminAiProvidersPanel
-            isLight={isLight}
-            glassEnabled={glassEnabled}
-            onNotice={(msg) => {
-              setErrorBanner(null);
-              setActionNotice(msg);
-            }}
-            onError={(msg) => {
-              setActionNotice(null);
-              setErrorBanner(msg);
-            }}
-          />
+          <div className="space-y-6">
+            <AdminAiProvidersPanel
+              isLight={isLight}
+              glassEnabled={glassEnabled}
+              onNotice={(msg) => {
+                setErrorBanner(null);
+                setActionNotice(msg);
+              }}
+              onError={(msg) => {
+                setActionNotice(null);
+                setErrorBanner(msg);
+              }}
+            />
+            <AdminUsageStatsPanel isLight={isLight} glassEnabled={glassEnabled} />
+          </div>
         ) : activeTab === 'users' ? (
           <LiquidGlassSurface
             material="solid"

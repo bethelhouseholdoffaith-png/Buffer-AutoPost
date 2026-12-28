@@ -8,6 +8,18 @@ export function isNativeCapacitor(): boolean {
   }
 }
 
+export function isNativeOrStandaloneApp(): boolean {
+  if (isNativeCapacitor()) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    const standaloneMatch = window.matchMedia?.('(display-mode: standalone)')?.matches;
+    const iosStandalone = Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone);
+    return Boolean(standaloneMatch || iosStandalone);
+  } catch {
+    return false;
+  }
+}
+
 export async function syncNativeStatusBar(isLight: boolean): Promise<void> {
   if (!isNativeCapacitor()) return;
   try {

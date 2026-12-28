@@ -20,7 +20,8 @@ export type AppRoute =
   | { kind: 'login' }
   | { kind: 'register' }
   | { kind: 'invite'; code: string }
-  | { kind: 'dashboard'; tab: DashboardTab };
+  | { kind: 'dashboard'; tab: DashboardTab }
+  | { kind: 'not-found'; path: string };
 
 export function getAppBasePath(): string {
   if (typeof window === 'undefined') return '';
@@ -107,7 +108,7 @@ export function parseRoute(pathname: string): AppRoute {
     return { kind: 'dashboard', tab: 'settings' };
   }
 
-  return { kind: 'public', slug: 'home' };
+  return { kind: 'not-found', path: rawRel };
 }
 
 export function routeToPath(route: AppRoute): string {
@@ -150,6 +151,8 @@ export function routeToPath(route: AppRoute): string {
           return '/dashboard/admin';
       }
     }
+    case 'not-found':
+      return route.path || '/404';
   }
 }
 

@@ -1,0 +1,13 @@
+<svg width="512" height="512" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <title>BufferPlus Logo</title>
+  <!-- Layer 1: Recolorable Buffer-inspired layered queue stack -->
+  <g id="buffer-mark" fill="#FFFFFF">
+    <path d="M32 7L54 18.5L32 30L10 18.5L32 7Z" />
+    <path d="M10 28.5L15.4 25.6L32 34.4L48.6 25.6L54 28.5L32 40.1L10 28.5Z" fill-opacity="0.84" />
+    <path d="M10 38.7L15.4 35.8L32 44.6L40.4 40.1L42.8 45.2L32 51L10 38.7Z" fill-opacity="0.66" />
+  </g>
+  <!-- Layer 2: Recolorable Gemini-inspired sparkle overlapping bottom-right -->
+  <g id="gemini-sparkle" fill="#FFFFFF">
+    <path d="M47 30C48 36.8 50.7 39.5 57.5 40.5C50.7 41.5 48 44.2 47 51C46 44.2 43.3 41.5 36.5 40.5C43.3 39.5 46 36.8 47 30Z" />
+  </g>
+</svg>

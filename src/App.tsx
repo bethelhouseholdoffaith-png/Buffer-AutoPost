@@ -1,35 +1,42 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, Suspense, lazy } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Menu, Upload, AlertCircle, X, Shield } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
-import { CalendarGrid, ScheduledPostItem } from './components/CalendarGrid';
-import { UploadWizardModal } from './components/UploadWizardModal';
-import { SettingsModal, AppSettings, SettingsModalSection } from './components/SettingsModal';
-import { EditPostModal } from './components/EditPostModal';
-import { OnboardingModal } from './features/onboarding/OnboardingModal';
-import { AppleOnboardingWizard } from './features/onboarding/AppleOnboardingWizard';
-import { WelcomeAnimation } from './components/WelcomeAnimation';
-import { InstallPwaModal } from './components/InstallPwaModal';
+import { ScheduledPostItem } from './components/CalendarGrid';
+import type { AppSettings, SettingsModalSection } from './components/SettingsModal';
 import { MobileBottomNav, StudioTab } from './components/MobileBottomNav';
 import { LiquidGlassButton } from './components/LiquidGlassButton';
 import { LiquidGlassSurface } from './components/LiquidGlassSurface';
 import { LiquidGlassNavbar } from './components/LiquidGlassChrome';
+import { BufferPlusLogo } from './components/BufferPlusLogo';
 import { HomeDashboardView } from './components/HomeDashboardView';
-import { ContentLibraryView } from './components/ContentLibraryView';
-import { AnalyticsView } from './components/AnalyticsView';
-import { SocialAccountsView } from './components/SocialAccountsView';
-import { AuthScreen } from './features/auth/AuthScreen';
-import { AdminDashboard } from './features/admin/AdminDashboard';
-import { PublicWebsite } from './features/website/PublicWebsite';
-import { DocsPage } from './features/website/DocsPage';
-import { RoadmapPage } from './features/website/RoadmapPage';
-import { SuggestionsPage } from './features/website/SuggestionsPage';
-import { FaqPage } from './features/website/FaqPage';
-import { LegalPage } from './features/legal/LegalPage';
-import { InviteAcceptPage } from './features/organizations/InviteAcceptPage';
-import { OrganizationSettingsModal } from './features/organizations/OrganizationSettingsModal';
+import { MobileWelcomeScreen } from './features/auth/MobileWelcomeScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import { isNativeOrStandaloneApp } from './utils/capacitor';
+
+const CalendarGrid = lazy(() => import('./components/CalendarGrid').then((m) => ({ default: m.CalendarGrid })));
+const UploadWizardModal = lazy(() => import('./components/UploadWizardModal').then((m) => ({ default: m.UploadWizardModal })));
+const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
+const EditPostModal = lazy(() => import('./components/EditPostModal').then((m) => ({ default: m.EditPostModal })));
+const OnboardingModal = lazy(() => import('./features/onboarding/OnboardingModal').then((m) => ({ default: m.OnboardingModal })));
+const AppleOnboardingWizard = lazy(() => import('./features/onboarding/AppleOnboardingWizard').then((m) => ({ default: m.AppleOnboardingWizard })));
+const WelcomeAnimation = lazy(() => import('./components/WelcomeAnimation').then((m) => ({ default: m.WelcomeAnimation })));
+const InstallPwaModal = lazy(() => import('./components/InstallPwaModal').then((m) => ({ default: m.InstallPwaModal })));
+const ContentLibraryView = lazy(() => import('./components/ContentLibraryView').then((m) => ({ default: m.ContentLibraryView })));
+const AnalyticsView = lazy(() => import('./components/AnalyticsView').then((m) => ({ default: m.AnalyticsView })));
+const SocialAccountsView = lazy(() => import('./components/SocialAccountsView').then((m) => ({ default: m.SocialAccountsView })));
+const AuthScreen = lazy(() => import('./features/auth/AuthScreen').then((m) => ({ default: m.AuthScreen })));
+const AdminDashboard = lazy(() => import('./features/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard })));
+const PublicWebsite = lazy(() => import('./features/website/PublicWebsite').then((m) => ({ default: m.PublicWebsite })));
+const DocsPage = lazy(() => import('./features/website/DocsPage').then((m) => ({ default: m.DocsPage })));
+const RoadmapPage = lazy(() => import('./features/website/RoadmapPage').then((m) => ({ default: m.RoadmapPage })));
+const SuggestionsPage = lazy(() => import('./features/website/SuggestionsPage').then((m) => ({ default: m.SuggestionsPage })));
+const FaqPage = lazy(() => import('./features/website/FaqPage').then((m) => ({ default: m.FaqPage })));
+const LegalPage = lazy(() => import('./features/legal/LegalPage').then((m) => ({ default: m.LegalPage })));
+const NotFoundPage = lazy(() => import('./features/website/NotFoundPage').then((m) => ({ default: m.NotFoundPage })));
+const InviteAcceptPage = lazy(() => import('./features/organizations/InviteAcceptPage').then((m) => ({ default: m.InviteAcceptPage })));
+const OrganizationSettingsModal = lazy(() => import('./features/organizations/OrganizationSettingsModal').then((m) => ({ default: m.OrganizationSettingsModal })));
 import { AppearanceProvider, useAppearance } from './context/AppearanceContext';
 import { DEFAULT_APPEARANCE_SETTINGS, toStudioTheme } from './styles/appearanceTheme';
 import {
@@ -156,6 +163,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
   const [initialResetToken, setInitialResetToken] = useState<string | null>(() =>
     readResetTokenFromUrl()
   );
+  const [allowWebsiteOnMobile, setAllowWebsiteOnMobile] = useState(false);
   const [route, setRoute] = useState<AppRoute>(() => {
     const restored = restorePendingSpaPath();
     return parseRoute(restored || window.location.pathname);
@@ -722,20 +730,121 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
     }
   }, [authLoaded, authUser, initialResetToken, route.kind]);
 
+  // Distinct mobile/Capacitor app launch behavior:
+  // Returning authenticated users open the dashboard directly (or last safe /dashboard/* tab)
+  useEffect(() => {
+    if (!authLoaded || !authUser || initialResetToken) return;
+    if (isNativeOrStandaloneApp() && route.kind === 'public' && route.slug === 'home') {
+      let target = '/dashboard';
+      try {
+        const saved = localStorage.getItem('bufferplus_last_route');
+        if (saved && saved.startsWith('/dashboard') && !saved.startsWith('/dashboard/admin')) {
+          target = saved;
+        }
+      } catch {
+        // ignore storage errors
+      }
+      navigateToPath(target, true);
+    }
+  }, [authLoaded, authUser, initialResetToken, route]);
+
+  // Persist last safe dashboard path for returning mobile sessions
+  useEffect(() => {
+    if (!authUser || route.kind !== 'dashboard' || route.tab === 'admin') return;
+    try {
+      localStorage.setItem('bufferplus_last_route', routeToPath(route));
+    } catch {
+      // ignore storage errors
+    }
+  }, [authUser, route]);
+
+  // Sync per-route HTML <title> and <meta name="description"> for SEO checklist
+  useEffect(() => {
+    const metaDesc = document.querySelector('meta[name="description"]');
+    let title = 'BufferPlus — Giving Buffer the tools it needs';
+    let desc =
+      'Schedule posts across team Buffer accounts, inspect analytics, generate AI titles, and analyze videos in one workspace.';
+    if (route.kind === 'public') {
+      if (route.slug === 'features') {
+        title = 'Features — BufferPlus';
+        desc = 'Multi-account Buffer scheduling, AI writing tools, analytics, and team collaboration.';
+      } else if (route.slug === 'pricing') {
+        title = 'Pricing — BufferPlus';
+        desc = 'Simple plans for creators and teams using BufferPlus.';
+      } else if (route.slug === 'about') {
+        title = 'About — BufferPlus';
+        desc = 'Learn about BufferPlus and our mission: Giving Buffer the tools it needs.';
+      } else if (route.slug === 'contact') {
+        title = 'Contact — BufferPlus';
+        desc = 'Reach the BufferPlus team for support, feedback, or business inquiries.';
+      }
+    } else if (route.kind === 'docs') {
+      title = 'Documentation — BufferPlus';
+      desc = 'Guides for connecting Buffer accounts, team roles, AI providers, and mobile install.';
+    } else if (route.kind === 'roadmap') {
+      title = 'Roadmap — BufferPlus';
+    } else if (route.kind === 'faq') {
+      title = 'FAQ — BufferPlus';
+    } else if (route.kind === 'suggestions') {
+      title = 'Suggestions — BufferPlus';
+    } else if (route.kind === 'legal') {
+      title = route.page === 'privacy' ? 'Privacy Policy — BufferPlus' : 'Terms of Service — BufferPlus';
+    } else if (route.kind === 'login') {
+      title = 'Sign In — BufferPlus';
+    } else if (route.kind === 'register') {
+      title = 'Create Account — BufferPlus';
+    } else if (route.kind === 'not-found') {
+      title = 'Page Not Found — BufferPlus';
+    } else if (route.kind === 'dashboard') {
+      title = route.tab === 'admin' ? 'Admin Console — BufferPlus' : 'Dashboard — BufferPlus';
+    }
+    document.title = title;
+    if (metaDesc) metaDesc.setAttribute('content', desc);
+  }, [route]);
+
+  const routeFallback = (
+    <div className="min-h-screen w-full flex items-center justify-center">
+      <LiquidGlassSurface
+        material="frosted"
+        enabled={glassEnabled}
+        isLight={isLight}
+        className="px-6 py-3.5"
+      >
+        <span className="text-[13px] font-medium text-[var(--text-secondary)]">
+          Loading…
+        </span>
+      </LiquidGlassSurface>
+    </div>
+  );
+
   if (!authLoaded) {
+    return routeFallback;
+  }
+
+  // Custom 404 page for unknown paths
+  if (route.kind === 'not-found' && !initialResetToken) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center">
-        <LiquidGlassSurface
-          material="frosted"
-          enabled={glassEnabled}
-          isLight={isLight}
-          className="px-6 py-3.5"
-        >
-          <span className="text-[13px] font-medium text-[var(--text-secondary)]">
-            Loading studio…
-          </span>
-        </LiquidGlassSurface>
-      </div>
+      <Suspense fallback={routeFallback}>
+        <NotFoundPage path={route.path} isAuthenticated={Boolean(authUser)} />
+      </Suspense>
+    );
+  }
+
+  // Distinct unauthenticated native Capacitor / installed mobile app welcome screen
+  if (
+    !authUser &&
+    !initialResetToken &&
+    isNativeOrStandaloneApp() &&
+    !allowWebsiteOnMobile &&
+    route.kind === 'public' &&
+    route.slug === 'home'
+  ) {
+    return (
+      <MobileWelcomeScreen
+        onSignIn={() => navigateToPath('/login')}
+        onCreateAccount={() => navigateToPath('/register')}
+        onExploreWebsite={() => setAllowWebsiteOnMobile(true)}
+      />
     );
   }
 
@@ -750,11 +859,13 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
           exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
           transition={{ duration: effectiveReduceMotion ? 0.1 : 0.48, ease: [0.22, 1, 0.36, 1] }}
         >
-          <LegalPage
-            page={route.page}
-            isAuthenticated={Boolean(authUser)}
-            onNavigate={navigateToPath}
-          />
+          <Suspense fallback={routeFallback}>
+            <LegalPage
+              page={route.page}
+              isAuthenticated={Boolean(authUser)}
+              onNavigate={navigateToPath}
+            />
+          </Suspense>
         </motion.div>
       </AnimatePresence>
     );
@@ -771,13 +882,15 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
           exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
           transition={{ duration: effectiveReduceMotion ? 0.1 : 0.42, ease: [0.22, 1, 0.36, 1] }}
         >
-          <PublicWebsite
-            slug={route.slug}
-            isAuthenticated={Boolean(authUser)}
-            userDisplayName={authUser?.displayName}
-            userEmail={authUser?.email}
-            onNavigate={navigateToPath}
-          />
+          <Suspense fallback={routeFallback}>
+            <PublicWebsite
+              slug={route.slug}
+              isAuthenticated={Boolean(authUser)}
+              userDisplayName={authUser?.displayName}
+              userEmail={authUser?.email}
+              onNavigate={navigateToPath}
+            />
+          </Suspense>
         </motion.div>
       </AnimatePresence>
     );
@@ -794,12 +907,14 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
           exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
           transition={{ duration: effectiveReduceMotion ? 0.1 : 0.35, ease: [0.22, 1, 0.36, 1] }}
         >
-          <DocsPage
-            docSlug={route.docSlug}
-            isAuthenticated={Boolean(authUser)}
-            userDisplayName={authUser?.displayName}
-            onNavigate={navigateToPath}
-          />
+          <Suspense fallback={routeFallback}>
+            <DocsPage
+              docSlug={route.docSlug}
+              isAuthenticated={Boolean(authUser)}
+              userDisplayName={authUser?.displayName}
+              onNavigate={navigateToPath}
+            />
+          </Suspense>
         </motion.div>
       </AnimatePresence>
     );
@@ -816,11 +931,13 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
           exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
           transition={{ duration: effectiveReduceMotion ? 0.1 : 0.35, ease: [0.22, 1, 0.36, 1] }}
         >
-          <RoadmapPage
-            isAuthenticated={Boolean(authUser)}
-            userDisplayName={authUser?.displayName}
-            onNavigate={navigateToPath}
-          />
+          <Suspense fallback={routeFallback}>
+            <RoadmapPage
+              isAuthenticated={Boolean(authUser)}
+              userDisplayName={authUser?.displayName}
+              onNavigate={navigateToPath}
+            />
+          </Suspense>
         </motion.div>
       </AnimatePresence>
     );
@@ -837,12 +954,14 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
           exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
           transition={{ duration: effectiveReduceMotion ? 0.1 : 0.35, ease: [0.22, 1, 0.36, 1] }}
         >
-          <SuggestionsPage
-            isAuthenticated={Boolean(authUser)}
-            userDisplayName={authUser?.displayName}
-            userEmail={authUser?.email}
-            onNavigate={navigateToPath}
-          />
+          <Suspense fallback={routeFallback}>
+            <SuggestionsPage
+              isAuthenticated={Boolean(authUser)}
+              userDisplayName={authUser?.displayName}
+              userEmail={authUser?.email}
+              onNavigate={navigateToPath}
+            />
+          </Suspense>
         </motion.div>
       </AnimatePresence>
     );
@@ -859,11 +978,13 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
           exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
           transition={{ duration: effectiveReduceMotion ? 0.1 : 0.35, ease: [0.22, 1, 0.36, 1] }}
         >
-          <FaqPage
-            isAuthenticated={Boolean(authUser)}
-            userDisplayName={authUser?.displayName}
-            onNavigate={navigateToPath}
-          />
+          <Suspense fallback={routeFallback}>
+            <FaqPage
+              isAuthenticated={Boolean(authUser)}
+              userDisplayName={authUser?.displayName}
+              onNavigate={navigateToPath}
+            />
+          </Suspense>
         </motion.div>
       </AnimatePresence>
     );
@@ -880,21 +1001,23 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
           exit={effectiveReduceMotion ? undefined : { opacity: 0, y: -8 }}
           transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
         >
-          <InviteAcceptPage
-            code={route.code}
-            isAuthenticated={Boolean(authUser)}
-            onAccepted={async () => {
-              await refreshOrganizations();
-            }}
-            onSignInWithInvite={(code) => {
-              setPendingInviteCode(code);
-              navigateToPath('/login');
-            }}
-            onRegisterWithInvite={(code) => {
-              setPendingInviteCode(code);
-              navigateToPath('/register');
-            }}
-          />
+          <Suspense fallback={routeFallback}>
+            <InviteAcceptPage
+              code={route.code}
+              isAuthenticated={Boolean(authUser)}
+              onAccepted={async () => {
+                await refreshOrganizations();
+              }}
+              onSignInWithInvite={(code) => {
+                setPendingInviteCode(code);
+                navigateToPath('/login');
+              }}
+              onRegisterWithInvite={(code) => {
+                setPendingInviteCode(code);
+                navigateToPath('/register');
+              }}
+            />
+          </Suspense>
         </motion.div>
       </AnimatePresence>
     );
@@ -914,23 +1037,25 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
           exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
           transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
         >
-          <AuthScreen
-            backendReachable={backendReachable}
-            backendStatus={backendStatus}
-            backendError={backendError}
-            needsAdminBootstrap={needsAdminBootstrap}
-            initialResetToken={initialResetToken}
-            initialMode={route.kind === 'register' ? 'register' : 'login'}
-            initialInviteCode={pendingInviteCode}
-            onBackToSite={() => navigateToPath('/')}
-            onModeChange={(nextMode) => navigateToPath(nextMode === 'register' ? '/register' : '/login', true)}
-            onBackendConnected={bootSession}
-            onAuthenticated={(snapshot) =>
-              hydrateAuthenticatedSnapshot(snapshot, {
-                triggerWelcome: Boolean(snapshot.user && !snapshot.user.hasSeenWelcome),
-              })
-            }
-          />
+          <Suspense fallback={routeFallback}>
+            <AuthScreen
+              backendReachable={backendReachable}
+              backendStatus={backendStatus}
+              backendError={backendError}
+              needsAdminBootstrap={needsAdminBootstrap}
+              initialResetToken={initialResetToken}
+              initialMode={route.kind === 'register' ? 'register' : 'login'}
+              initialInviteCode={pendingInviteCode}
+              onBackToSite={() => navigateToPath('/')}
+              onModeChange={(nextMode) => navigateToPath(nextMode === 'register' ? '/register' : '/login', true)}
+              onBackendConnected={bootSession}
+              onAuthenticated={(snapshot) =>
+                hydrateAuthenticatedSnapshot(snapshot, {
+                  triggerWelcome: Boolean(snapshot.user && !snapshot.user.hasSeenWelcome),
+                })
+              }
+            />
+          </Suspense>
         </motion.div>
       </AnimatePresence>
     );
@@ -939,35 +1064,37 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
   // Resume incomplete multi-step Apple Onboarding across refreshes or new devices
   if (authUser.onboardingCompleted === false) {
     return (
-      <AppleOnboardingWizard
-        existingUser={authUser}
-        existingKeyStatus={keyStatus}
-        existingChannels={channels}
-        onUserUpdated={(updatedUser) => setAuthUser(updatedUser)}
-        onCompleteOnboarding={({
-          user,
-          appearance: nextApp,
-          keyStatus: nextKeys,
-          channels: nextChannels,
-          importedPosts,
-        }) => {
-          setAuthUser(user);
-          setCloudAppearance(nextApp);
-          setSavedAppearance(nextApp);
-          setKeyStatus(nextKeys);
-          if (nextChannels) setChannels(nextChannels);
-          if (importedPosts) setScheduledPosts(importedPosts);
-          setSettings((prev) => ({
-            ...prev,
-            appName: user.companyName || prev.appName,
-            theme: toStudioTheme(nextApp.appearanceMode),
-            liquidGlass: nextApp.enableLiquidGlass,
-          }));
-          if (!user.hasSeenWelcome) {
-            setWelcomeState({ active: true, isNewUser: true });
-          }
-        }}
-      />
+      <Suspense fallback={routeFallback}>
+        <AppleOnboardingWizard
+          existingUser={authUser}
+          existingKeyStatus={keyStatus}
+          existingChannels={channels}
+          onUserUpdated={(updatedUser) => setAuthUser(updatedUser)}
+          onCompleteOnboarding={({
+            user,
+            appearance: nextApp,
+            keyStatus: nextKeys,
+            channels: nextChannels,
+            importedPosts,
+          }) => {
+            setAuthUser(user);
+            setCloudAppearance(nextApp);
+            setSavedAppearance(nextApp);
+            setKeyStatus(nextKeys);
+            if (nextChannels) setChannels(nextChannels);
+            if (importedPosts) setScheduledPosts(importedPosts);
+            setSettings((prev) => ({
+              ...prev,
+              appName: user.companyName || prev.appName,
+              theme: toStudioTheme(nextApp.appearanceMode),
+              liquidGlass: nextApp.enableLiquidGlass,
+            }));
+            if (!user.hasSeenWelcome) {
+              setWelcomeState({ active: true, isNewUser: true });
+            }
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -975,35 +1102,41 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
     <div className="min-h-screen w-screen relative text-[var(--text-primary)]">
       {/* Full-Screen Theme-Matched Liquid Glass Bubble Welcome Transition */}
       {welcomeState.active && (
-        <WelcomeAnimation
-          displayName={authUser.displayName}
-          isNewUser={welcomeState.isNewUser}
-          onComplete={handleWelcomeComplete}
-        />
+        <Suspense fallback={null}>
+          <WelcomeAnimation
+            displayName={authUser.displayName}
+            isNewUser={welcomeState.isNewUser}
+            onComplete={handleWelcomeComplete}
+          />
+        </Suspense>
       )}
 
       {/* /admin Dedicated Administrator Console */}
       {currentView === 'admin' ? (
-        <AdminDashboard
-          currentUser={authUser}
-          onBackToStudio={navigateToStudio}
-          onLogout={handleLogout}
-        />
+        <Suspense fallback={routeFallback}>
+          <AdminDashboard
+            currentUser={authUser}
+            onBackToStudio={navigateToStudio}
+            onLogout={handleLogout}
+          />
+        </Suspense>
       ) : (
         <div className="h-screen w-screen flex flex-col md:flex-row font-sans overflow-hidden select-none">
           {/* Quick API Key Modal (when triggered later from settings/banner) */}
-          <OnboardingModal
-            isOpen={isKeyModalOpen}
-            isFirstVisitBlocking={false}
-            initialStep={keyModalInitialStep}
-            keyStatus={keyStatus}
-            theme={studioTheme}
-            liquidGlass={glassEnabled}
-            onClose={() => setIsKeyModalOpen(false)}
-            onBufferConnected={handleBufferConnected}
-            onGeminiConnected={handleGeminiConnected}
-            onKeyCleared={handleKeyCleared}
-          />
+          <Suspense fallback={null}>
+            <OnboardingModal
+              isOpen={isKeyModalOpen}
+              isFirstVisitBlocking={false}
+              initialStep={keyModalInitialStep}
+              keyStatus={keyStatus}
+              theme={studioTheme}
+              liquidGlass={glassEnabled}
+              onClose={() => setIsKeyModalOpen(false)}
+              onBufferConnected={handleBufferConnected}
+              onGeminiConnected={handleGeminiConnected}
+              onKeyCleared={handleKeyCleared}
+            />
+          </Suspense>
 
           <motion.div
             initial={effectiveReduceMotion ? false : { opacity: 0 }}
@@ -1029,7 +1162,12 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                   >
                     <Menu className="w-[18px] h-[18px]" strokeWidth={1.8} />
                   </button>
-                  <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectTab('home')}
+                    className="flex items-center gap-2 min-w-0 cursor-pointer"
+                    aria-label="Go to Dashboard"
+                  >
                     <div
                       className={`w-7 h-7 rounded-[9px] font-semibold flex items-center justify-center text-[12px] overflow-hidden shrink-0 ${
                         isLight ? 'bg-[#1d1d1f] text-white' : 'bg-white/95 text-[#0b0d12]'
@@ -1042,13 +1180,17 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                           className="w-full h-full object-cover"
                         />
                       ) : (
-                        <span>{settings.appName.charAt(0) || 'A'}</span>
+                        <BufferPlusLogo
+                          size={18}
+                          markColor={isLight ? '#FFFFFF' : '#0B0D12'}
+                          sparkleColor={isLight ? '#FFFFFF' : '#0B0D12'}
+                        />
                       )}
                     </div>
                     <span className="font-semibold text-[14px] tracking-[-0.015em] truncate text-[var(--text-primary)]">
                       {settings.appName}
                     </span>
-                  </div>
+                  </button>
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -1197,6 +1339,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                     transition={{ duration: effectiveReduceMotion ? 0.08 : 0.18, ease: [0.16, 1, 0.3, 1] }}
                     className="flex-1 flex flex-col min-h-0 overflow-hidden"
                   >
+                  <Suspense fallback={routeFallback}>
                   {activeTab === 'home' ? (
                     <HomeDashboardView
                       currentUser={authUser}
@@ -1291,6 +1434,7 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                       theme={studioTheme}
                     />
                   )}
+                  </Suspense>
                 </motion.div>
               </AnimatePresence>
               </ErrorBoundary>
@@ -1306,21 +1450,25 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
                 handleSelectTab('home');
               }}
             >
-              <UploadWizardModal
-                isOpen={isUploadWizardOpen}
-                onClose={() => setIsUploadWizardOpen(false)}
-                channels={channels}
-                selectedChannelId={selectedChannelId}
-                nextBufferSpotLabel={nextOpenSpot.label}
-                defaultDateKey={targetDateKey || nextOpenSpot.dateKey}
-                defaultTime={targetTime || nextOpenSpot.time}
-                keyStatus={keyStatus}
-                theme={studioTheme}
-                liquidGlass={glassEnabled}
-                onPostQueued={handlePostQueued}
-                onOpenKeyModal={handleOpenKeyModal}
-                onOpenAiProviderSettings={() => openSettings('ai-providers')}
-              />
+              <Suspense fallback={null}>
+                {isUploadWizardOpen && (
+                  <UploadWizardModal
+                    isOpen={isUploadWizardOpen}
+                    onClose={() => setIsUploadWizardOpen(false)}
+                    channels={channels}
+                    selectedChannelId={selectedChannelId}
+                    nextBufferSpotLabel={nextOpenSpot.label}
+                    defaultDateKey={targetDateKey || nextOpenSpot.dateKey}
+                    defaultTime={targetTime || nextOpenSpot.time}
+                    keyStatus={keyStatus}
+                    theme={studioTheme}
+                    liquidGlass={glassEnabled}
+                    onPostQueued={handlePostQueued}
+                    onOpenKeyModal={handleOpenKeyModal}
+                    onOpenAiProviderSettings={() => openSettings('ai-providers')}
+                  />
+                )}
+              </Suspense>
             </ErrorBoundary>
 
             {/* Edit Scheduled Post / Read-Only Historical Post Modal */}
@@ -1328,15 +1476,19 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
               fallbackTitle="Post editor unavailable"
               onClose={() => setEditingPost(null)}
             >
-              <EditPostModal
-                post={editingPost}
-                theme={studioTheme}
-                liquidGlass={glassEnabled}
-                keyStatus={keyStatus}
-                onOpenAiProviderSettings={() => openSettings('ai-providers')}
-                onClose={() => setEditingPost(null)}
-                onSave={handleSaveEditedPost}
-              />
+              <Suspense fallback={null}>
+                {editingPost && (
+                  <EditPostModal
+                    post={editingPost}
+                    theme={studioTheme}
+                    liquidGlass={glassEnabled}
+                    keyStatus={keyStatus}
+                    onOpenAiProviderSettings={() => openSettings('ai-providers')}
+                    onClose={() => setEditingPost(null)}
+                    onSave={handleSaveEditedPost}
+                  />
+                )}
+              </Suspense>
             </ErrorBoundary>
 
             {/* Account & Live Appearance Studio Settings Modal */}
@@ -1344,50 +1496,62 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
               fallbackTitle="Settings unavailable"
               onClose={() => setIsSettingsOpen(false)}
             >
-              <SettingsModal
-                isOpen={isSettingsOpen}
-                initialSection={settingsInitialSection}
-                onClose={() => {
-                  setIsSettingsOpen(false);
-                  if (settingsReturnTab) {
-                    setActiveTab(settingsReturnTab);
-                    setSettingsReturnTab(null);
-                  }
-                }}
-                currentUser={authUser}
-                onUserUpdated={(updated) => setAuthUser(updated)}
-                onLogout={handleLogout}
-                settings={settings}
-                onSaveSettings={handleSaveSettings}
-                keyStatus={keyStatus}
-                onKeyStatusUpdated={(next) => setKeyStatus(next)}
-                channels={channels}
-                onChannelsUpdated={(next) => setChannels(next)}
-                rateLimit={rateLimit}
-                onOpenKeyOnboarding={handleOpenKeyModal}
-                onClearIntegrationKey={handleClearIntegrationKey}
-                onRuntimeChanged={bootSession}
-              />
+              <Suspense fallback={null}>
+                {isSettingsOpen && (
+                  <SettingsModal
+                    isOpen={isSettingsOpen}
+                    initialSection={settingsInitialSection}
+                    onClose={() => {
+                      setIsSettingsOpen(false);
+                      if (settingsReturnTab) {
+                        setActiveTab(settingsReturnTab);
+                        setSettingsReturnTab(null);
+                      }
+                    }}
+                    currentUser={authUser}
+                    onUserUpdated={(updated) => setAuthUser(updated)}
+                    onLogout={handleLogout}
+                    settings={settings}
+                    onSaveSettings={handleSaveSettings}
+                    keyStatus={keyStatus}
+                    onKeyStatusUpdated={(next) => setKeyStatus(next)}
+                    channels={channels}
+                    onChannelsUpdated={(next) => setChannels(next)}
+                    rateLimit={rateLimit}
+                    onOpenKeyOnboarding={handleOpenKeyModal}
+                    onClearIntegrationKey={handleClearIntegrationKey}
+                    onRuntimeChanged={bootSession}
+                  />
+                )}
+              </Suspense>
             </ErrorBoundary>
 
             {/* Install PWA Modal */}
-            <InstallPwaModal
-              isOpen={isInstallModalOpen}
-              onClose={() => setIsInstallModalOpen(false)}
-              pwa={pwa}
-              theme={studioTheme}
-              liquidGlass={glassEnabled}
-            />
+            <Suspense fallback={null}>
+              {isInstallModalOpen && (
+                <InstallPwaModal
+                  isOpen={isInstallModalOpen}
+                  onClose={() => setIsInstallModalOpen(false)}
+                  pwa={pwa}
+                  theme={studioTheme}
+                  liquidGlass={glassEnabled}
+                />
+              )}
+            </Suspense>
 
             {/* Organizations, Members & Invite Management Modal */}
-            <OrganizationSettingsModal
-              isOpen={isOrgModalOpen}
-              onClose={() => setIsOrgModalOpen(false)}
-              currentUserId={authUser.id}
-              organizations={organizations}
-              activeOrgId={activeOrgId}
-              onOrganizationsChanged={refreshOrganizations}
-            />
+            <Suspense fallback={null}>
+              {isOrgModalOpen && (
+                <OrganizationSettingsModal
+                  isOpen={isOrgModalOpen}
+                  onClose={() => setIsOrgModalOpen(false)}
+                  currentUserId={authUser.id}
+                  organizations={organizations}
+                  activeOrgId={activeOrgId}
+                  onOrganizationsChanged={refreshOrganizations}
+                />
+              )}
+            </Suspense>
           </motion.div>
         </div>
       )}

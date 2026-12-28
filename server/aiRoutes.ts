@@ -11,7 +11,9 @@ import {
 } from './aiProvider.js';
 import { requireAuth } from './authRoutes.js';
 import { redactSecrets } from './cookies.js';
-import { getUserCredentials, getUserPreferences, normalizeAiTitleProvider, saveUserPreferences } from './db.js';
+import { getUserPreferences, normalizeAiTitleProvider, saveUserPreferences } from './db.js';
+import { resolveActiveOrganization } from './organizationRoutes.js';
+import { logAiUsage, resolveEffectiveOrgAiCredentials } from './teamEnhancementsRoutes.js';
 
 // Simple per-user sliding window rate limiter to protect shared Cloudflare Workers AI Neurons
 const userTextRateLimit = new Map<string, number[]>();
@@ -36,17 +38,26 @@ export function registerAiRoutes(app: Express) {
   // Safe, non-secret capability overview for authenticated studio users
   app.get('/api/ai/status', requireAuth, async (req, res) => {
     try {
+      const activeOrg = await resolveActiveOrganization(req.authUser!);
       const [creds, prefs] = await Promise.all([
-        getUserCredentials(req.authUser!.id),
+        resolveEffectiveOrgAiCredentials(req.authUser!.id, activeOrg.id),
         getUserPreferences(req.authUser!.id),
       ]);
       const status = await getPublicAiStatus({
         hasGeminiKey: Boolean(creds.geminiKey),
         hasOpenaiKey: Boolean(creds.openaiKey),
         hasDeepseekKey: Boolean(creds.deepseekKey),
-        userPreferredTitleProvider: prefs.preferredAiTitleProvider,
+        userPreferredTitleProvider:
+          prefs.preferredAiTitleProvider === 'auto' && creds.teamDefaultProvider !== 'auto'
+            ? creds.teamDefaultProvider
+            : prefs.preferredAiTitleProvider,
       });
-      return res.json({ success: true, ...status });
+      return res.json({
+        success: true,
+        ...status,
+        keySources: creds.keySources,
+        teamDefaultProvider: creds.teamDefaultProvider,
+      });
     } catch {
       return res.status(500).json({
         success: false,
@@ -84,7 +95,8 @@ export function registerAiRoutes(app: Express) {
       });
     }
 
-    const creds = await getUserCredentials(req.authUser!.id);
+    const activeOrg = await resolveActiveOrganization(req.authUser!);
+    const creds = await resolveEffectiveOrgAiCredentials(req.authUser!.id, activeOrg.id);
     const suppliedKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
     const apiKey =
       suppliedKey ||
@@ -121,10 +133,12 @@ export function registerAiRoutes(app: Express) {
       });
     }
 
+    const activeOrg = await resolveActiveOrganization(req.authUser!);
     const [creds, prefs] = await Promise.all([
-      getUserCredentials(userId),
+      resolveEffectiveOrgAiCredentials(userId, activeOrg.id),
       getUserPreferences(userId),
     ]);
+    const startedAt = Date.now();
 
     try {
       const result = await generateYouTubeSeoTitles({
@@ -149,12 +163,34 @@ export function registerAiRoutes(app: Express) {
           openaiKey: creds.openaiKey,
           deepseekKey: creds.deepseekKey,
         },
-        userPreferredProvider: prefs.preferredAiTitleProvider,
+        userPreferredProvider:
+          prefs.preferredAiTitleProvider === 'auto' && creds.teamDefaultProvider !== 'auto'
+            ? creds.teamDefaultProvider
+            : prefs.preferredAiTitleProvider,
+      });
+
+      const usedSource =
+        result.provider === 'gemini' || result.provider === 'openai' || result.provider === 'deepseek'
+          ? creds.keySources[result.provider] === 'team'
+            ? 'team'
+            : 'personal'
+          : 'platform';
+
+      logAiUsage({
+        organizationId: activeOrg.id,
+        userId,
+        provider: result.provider,
+        model: result.model,
+        task: 'youtube_seo_titles',
+        keySource: usedSource,
+        latencyMs: Date.now() - startedAt,
+        status: 'ok',
       });
 
       return res.json({
         success: true,
         ...result,
+        keySource: usedSource,
       });
     } catch (err: any) {
       if (err instanceof AiTitleProviderError) {
@@ -238,6 +274,7 @@ export function registerAiRoutes(app: Express) {
     }
 
     try {
+      const activeOrg = await resolveActiveOrganization(req.authUser!);
       const result = await generateAiText({
         task: normalizeTextTask(req.body?.task),
         input,
@@ -247,6 +284,17 @@ export function registerAiRoutes(app: Express) {
           typeof req.body?.instructions === 'string' ? req.body.instructions : undefined,
         maxTokens:
           req.body?.maxTokens !== undefined ? Number(req.body.maxTokens) : undefined,
+      });
+
+      logAiUsage({
+        organizationId: activeOrg.id,
+        userId,
+        provider: result.provider,
+        model: result.model,
+        task: normalizeTextTask(req.body?.task),
+        keySource: 'platform',
+        latencyMs: result.latencyMs,
+        status: 'ok',
       });
 
       return res.json({
@@ -261,6 +309,16 @@ export function registerAiRoutes(app: Express) {
       const cfErr = err instanceof CloudflareAiError ? err : null;
       const status = cfErr ? cfErr.httpStatus : 503;
       const errorCode = cfErr ? cfErr.errorCode : 'TRANSIENT_ERROR';
+      logAiUsage({
+        organizationId: req.authUser?.activeOrgId || null,
+        userId,
+        provider: 'cloudflare',
+        model: null,
+        task: normalizeTextTask(req.body?.task),
+        keySource: 'platform',
+        status: 'error',
+        errorCode,
+      });
       const safeError = redactSecrets(
         err?.message || 'AI text generation is currently unavailable.',
         [process.env.CLOUDFLARE_API_TOKEN, process.env.CLOUDFLARE_ACCOUNT_ID]

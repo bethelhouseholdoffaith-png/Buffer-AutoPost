@@ -1,23 +1,29 @@
 {
-  "name": "AutoBuffer Video Studio",
-  "short_name": "AutoBuffer",
-  "description": "Upload videos, generate viral titles and captions with Gemini AI, and schedule posts directly to your Buffer queue in the next available spot.",
+  "name": "BufferPlus",
+  "short_name": "BufferPlus",
+  "description": "Giving Buffer the tools it needs — schedule posts, manage multi-account teams, analyze video content, and track Buffer analytics in one workspace.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#0d0e11",
+  "theme_color": "#0d0e11",
   "icons": [
     {
-      "src": "./icons/icon-192.jpg",
+      "src": "./icons/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-192.png",
       "sizes": "192x192",
-      "type": "image/jpeg",
+      "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "./icons/icon-512.jpg",
+      "src": "./icons/icon-512.png",
       "sizes": "512x512",
-      "type": "image/jpeg",
+      "type": "image/png",
       "purpose": "any maskable"
     }
   ]
