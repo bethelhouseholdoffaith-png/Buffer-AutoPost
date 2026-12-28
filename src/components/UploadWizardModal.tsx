@@ -34,6 +34,11 @@ import {
   scheduleBufferPosts,
   uploadAndAnalyzeVideo,
 } from '../services/studioApi';
+import {
+  pickDesktopMediaFileNative,
+  sendDesktopNotificationNative,
+} from '../services/nativeBridge';
+import { isTauriDesktop } from '../utils/runtimePlatform';
 
 interface UploadWizardModalProps {
   isOpen: boolean;
@@ -588,6 +593,11 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
       setScheduledLocallyOnly(Boolean(bufferData.localOnlyStatic));
       setScheduleProgress(100);
 
+      sendDesktopNotificationNative(
+        'BufferPlus post scheduled',
+        `"${activeTitle.trim().slice(0, 72)}" was queued to Buffer.`
+      );
+
       setTimeout(() => {
         setStep('success');
       }, prefersReducedMotion ? 80 : 280);
@@ -865,7 +875,20 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
                     </div>
                   ) : (
                     <div
-                      onClick={() => fileInputRef.current?.click()}
+                      onClick={async () => {
+                        if (isTauriDesktop()) {
+                          try {
+                            const desktopFile = await pickDesktopMediaFileNative();
+                            if (desktopFile) {
+                              handleFileSelect(desktopFile);
+                            }
+                            return;
+                          } catch {
+                            // Fall back to standard file picker if native dialog rejects
+                          }
+                        }
+                        fileInputRef.current?.click();
+                      }}
                       className={`cursor-pointer rounded-2xl border-2 border-dashed p-10 text-center transition flex flex-col items-center justify-center space-y-3 group ${
                         isLight
                           ? 'border-neutral-300 bg-neutral-50 hover:border-black'

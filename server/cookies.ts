@@ -114,7 +114,14 @@ export function getAllowedCorsOrigins(): Set<string> {
     .split(',')
     .map((o) => o.trim().toLowerCase().replace(/\/$/, ''))
     .filter(Boolean);
-  origins.push('capacitor://localhost', 'https://localhost', 'http://localhost');
+  origins.push(
+    'capacitor://localhost',
+    'https://localhost',
+    'http://localhost',
+    'tauri://localhost',
+    'http://tauri.localhost',
+    'https://tauri.localhost'
+  );
   return new Set(origins);
 }
 

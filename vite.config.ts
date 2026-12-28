@@ -25,10 +25,11 @@ function githubPagesSpaFallbackPlugin() {
 }
 
 export default defineConfig(({ command }) => {
+  const isTauriBuild = Boolean((process.env.TAURI_ENV_PLATFORM || '').trim());
   const base =
     command === 'serve'
       ? '/'
-      : (process.env.VITE_APP_BASE || '').trim() || '/Buffer-AutoPost/';
+      : (process.env.VITE_APP_BASE || '').trim() || (isTauriBuild ? './' : '/Buffer-AutoPost/');
 
   return {
     base,

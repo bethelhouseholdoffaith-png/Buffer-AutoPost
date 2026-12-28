@@ -4,10 +4,11 @@ on:
   push:
     tags:
       - 'v*.*.*'
+      - 'v*-beta.*'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version tag (for example v1.0.0)'
+        description: 'Release version tag (for example v1-beta.2 or v1.0.0)'
         required: false
         type: string
 
@@ -33,17 +34,23 @@ jobs:
           else
             RAW_TAG="${REF_NAME}"
           fi
-          if [[ "${RAW_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+          if [[ "${RAW_TAG}" =~ ^v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.-]+)?$ ]]; then
             TAG="${RAW_TAG}"
-            VERSION_NAME="${RAW_TAG#v}"
+            VERSION_NAME="${RAW_TAG}"
           else
-            VERSION_NAME="0.0.0-run.${RUN_NUMBER}"
-            TAG="v${VERSION_NAME}"
+            VERSION_NAME="v0.0.0-run.${RUN_NUMBER}"
+            TAG="${VERSION_NAME}"
           fi
-          VERSION_CODE="${RUN_NUMBER}"
+          if [[ "${TAG}" == *-* ]]; then
+            IS_PRERELEASE="true"
+          else
+            IS_PRERELEASE="false"
+          fi
+          VERSION_CODE=$((RUN_NUMBER + 10))
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -74,6 +81,7 @@ jobs:
         run: |
           npm run lint
           npx tsx tests/master-overhaul.test.ts
+          npx tsx tests/desktop-and-updater.test.ts
 
       - name: Build web bundle for Capacitor
         env:
@@ -132,8 +140,12 @@ jobs:
           ./gradlew assembleRelease bundleRelease \
             -PRELEASE_VERSION_CODE="${ANDROID_VERSION_CODE}" \
             -PRELEASE_VERSION_NAME="${ANDROID_VERSION_NAME}"
-          cp app/build/outputs/apk/release/app-release.apk "../bufferplus-${ANDROID_VERSION_NAME}.apk"
-          cp app/build/outputs/bundle/release/app-release.aab "../bufferplus-${ANDROID_VERSION_NAME}.aab"
+          APK_NAME="BufferPlus-${ANDROID_VERSION_NAME}.apk"
+          AAB_NAME="BufferPlus-${ANDROID_VERSION_NAME}.aab"
+          cp app/build/outputs/apk/release/app-release.apk "../${APK_NAME}"
+          cp app/build/outputs/bundle/release/app-release.aab "../${AAB_NAME}"
+          cd ..
+          sha256sum "${APK_NAME}" "${AAB_NAME}" > SHA256SUMS-android.txt
 
       - name: Build debug preview APK (production signing not configured)
         if: steps.signing.outputs.ready != 'true'
@@ -146,7 +158,10 @@ jobs:
           ./gradlew assembleDebug \
             -PRELEASE_VERSION_CODE="${ANDROID_VERSION_CODE}" \
             -PRELEASE_VERSION_NAME="${ANDROID_VERSION_NAME}"
-          cp app/build/outputs/apk/debug/app-debug.apk "../bufferplus-${ANDROID_VERSION_NAME}-debug-preview.apk"
+          APK_NAME="BufferPlus-${ANDROID_VERSION_NAME}-debug-preview.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "../${APK_NAME}"
+          cd ..
+          sha256sum "${APK_NAME}" > SHA256SUMS-android.txt
 
       - name: Clean up temporary keystore
         if: always()
@@ -158,13 +173,32 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          IS_PRERELEASE: ${{ steps.version.outputs.is_prerelease }}
         run: |
-          gh release create "${TAG}" \
-            "bufferplus-${VERSION_NAME}.apk" \
-            "bufferplus-${VERSION_NAME}.aab" \
-            --title "BufferPlus Android ${VERSION_NAME}" \
-            --notes "Signed production Android release for BufferPlus ${VERSION_NAME} (APK and AAB)." \
-            --prerelease=false
+          APK_NAME="BufferPlus-${VERSION_NAME}.apk"
+          AAB_NAME="BufferPlus-${VERSION_NAME}.aab"
+          CHECKSUMS=$(cat SHA256SUMS-android.txt)
+          NOTES="Signed Android release for BufferPlus ${VERSION_NAME}.
+
+          ### SHA-256 Checksums
+          \`\`\`
+          ${CHECKSUMS}
+          \`\`\`"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${APK_NAME}" "${AAB_NAME}" SHA256SUMS-android.txt --clobber
+          else
+            if [ "${IS_PRERELEASE}" = "true" ]; then
+              gh release create "${TAG}" "${APK_NAME}" "${AAB_NAME}" SHA256SUMS-android.txt \
+                --title "BufferPlus ${VERSION_NAME}" \
+                --notes "${NOTES}" \
+                --prerelease=true
+            else
+              gh release create "${TAG}" "${APK_NAME}" "${AAB_NAME}" SHA256SUMS-android.txt \
+                --title "BufferPlus ${VERSION_NAME}" \
+                --notes "${NOTES}" \
+                --prerelease=false
+            fi
+          fi
 
       - name: Publish debug preview prerelease on GitHub Releases
         if: steps.signing.outputs.ready != 'true'
@@ -174,8 +208,19 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
           MISSING_SECRETS: ${{ steps.signing.outputs.missing }}
         run: |
-          gh release create "${TAG}" \
-            "bufferplus-${VERSION_NAME}-debug-preview.apk" \
-            --title "BufferPlus Android ${VERSION_NAME} (Debug Preview — Not Production Signed)" \
-            --notes "Preview debug APK built without production signing. Missing repository secrets:${MISSING_SECRETS}. Do not label or distribute this file as a production-signed release." \
-            --prerelease=true
+          APK_NAME="BufferPlus-${VERSION_NAME}-debug-preview.apk"
+          CHECKSUMS=$(cat SHA256SUMS-android.txt)
+          NOTES="Preview Android APK built without production signing (missing secrets:${MISSING_SECRETS}).
+
+          ### SHA-256 Checksums
+          \`\`\`
+          ${CHECKSUMS}
+          \`\`\`"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${APK_NAME}" SHA256SUMS-android.txt --clobber
+          else
+            gh release create "${TAG}" "${APK_NAME}" SHA256SUMS-android.txt \
+              --title "BufferPlus ${VERSION_NAME} (Debug Preview)" \
+              --notes "${NOTES}" \
+              --prerelease=true
+          fi

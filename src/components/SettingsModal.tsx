@@ -48,6 +48,7 @@ import { navigateToPath, toAppHref } from '../utils/router';
 import { TeamConnectionsPanel } from '../features/settings/TeamConnectionsPanel';
 import { TeamAiConfigPanel } from '../features/settings/TeamAiConfigPanel';
 import { NotificationsPanel, UsagePanel } from '../features/settings/UsageAndNotificationsPanels';
+import { AppAboutSection } from '../features/settings/AppAboutSection';
 import {
   APPEARANCE_PRESETS,
   BUILTIN_WALLPAPERS,
@@ -89,7 +90,8 @@ export type SettingsModalSection =
   | 'usage'
   | 'notifications'
   | 'account'
-  | 'studio';
+  | 'studio'
+  | 'about';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -657,6 +659,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 { id: 'themes', label: 'Appearance' },
                 { id: 'notifications', label: 'Notifications' },
                 { id: 'studio', label: 'Studio' },
+                { id: 'about', label: 'About' },
               ]}
             />
           </div>
@@ -2037,6 +2040,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   You can still personalize your workspace theme, light/dark mode, glass intensity, and wallpaper anytime under <strong className="text-[var(--text-secondary)] font-medium">Appearance</strong>.
                 </p>
               </div>
+            )}
+
+            {/* TAB 6: ABOUT & APP UPDATES */}
+            {activeTab === 'about' && (
+              <AppAboutSection isLight={isLight} glassEnabled={glassEnabled} />
             )}
           </div>
 

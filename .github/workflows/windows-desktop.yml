@@ -1,0 +1,207 @@
+name: BufferPlus Windows Desktop (Tauri)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'src-tauri/**'
+      - 'public/**'
+      - 'index.html'
+      - 'vite.config.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/windows-desktop.yml'
+    tags:
+      - 'v*.*.*'
+      - 'v*-beta.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version tag (for example v1-beta.2 or v1.0.0)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-desktop:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine desktop release version
+        id: version
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          $rawTag = if ($env:INPUT_VERSION) { $env:INPUT_VERSION.Trim() } elseif ($env:REF_TYPE -eq 'tag') { $env:REF_NAME.Trim() } else { 'v1-beta.2' }
+          if ($rawTag -match '^v(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?$') {
+            $maj = $Matches[1]
+            $min = if ($Matches[2]) { $Matches[2] } else { '0' }
+            $pat = if ($Matches[3]) { $Matches[3] } else { '0' }
+            $pre = $Matches[4]
+            $semver = if ($pre) { "$maj.$min.$pat-$pre" } else { "$maj.$min.$pat" }
+            $isPrerelease = if ($pre) { 'true' } else { 'false' }
+          } else {
+            $rawTag = 'v1-beta.2'
+            $semver = '1.0.0-beta.2'
+            $isPrerelease = 'true'
+          }
+          $shouldPublish = ($env:REF_TYPE -eq 'tag' -or [bool]$env:INPUT_VERSION)
+          "tag=$rawTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "semver=$semver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "is_prerelease=$isPrerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "publish_release=$($shouldPublish.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run TypeScript checks and automated tests
+        run: |
+          npm run lint
+          npx tsx tests/desktop-and-updater.test.ts
+
+      - name: Check signing secrets availability
+        id: signing
+        shell: pwsh
+        env:
+          TAURI_PRIV: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_PUB: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+        run: |
+          $hasKeys = ([bool]$env:TAURI_PRIV -and [bool]$env:TAURI_PUB)
+          "ready=$($hasKeys.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if (-not $hasKeys) {
+            Write-Warning "TAURI_SIGNING_PRIVATE_KEY or TAURI_UPDATER_PUBKEY not configured. Building unsigned preview installers without updater signature artifacts."
+          }
+
+      - name: Prepare Tauri build override config
+        shell: pwsh
+        env:
+          SIGNING_READY: ${{ steps.signing.outputs.ready }}
+          SEMVER: ${{ steps.version.outputs.semver }}
+          TAURI_PUB: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+        run: |
+          $override = @{
+            version = $env:SEMVER
+            bundle = @{
+              createUpdaterArtifacts = ($env:SIGNING_READY -eq 'true')
+            }
+          }
+          if ($env:SIGNING_READY -eq 'true') {
+            $override['plugins'] = @{
+              updater = @{
+                pubkey = $env:TAURI_PUB.Trim()
+                endpoints = @(
+                  "https://github.com/bethelhouseholdoffaith-png/Buffer-AutoPost/releases/latest/download/latest.json"
+                )
+              }
+            }
+          }
+          $override | ConvertTo-Json -Depth 6 | Set-Content -Path "src-tauri/tauri.ci.override.json" -Encoding utf8
+
+      - name: Build Windows Desktop installers (NSIS & MSI)
+        shell: pwsh
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_APP_BASE: ./
+          TAURI_ENV_PLATFORM: windows
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+        run: |
+          if (-not $env:VITE_API_BASE_URL) {
+            Write-Warning "Repository variable VITE_API_BASE_URL is not set."
+          }
+          npx tauri build --config src-tauri/tauri.ci.override.json
+
+      - name: Stage Windows installers, updater manifest, and SHA-256 checksums
+        shell: pwsh
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          SEMVER: ${{ steps.version.outputs.semver }}
+          IS_PRERELEASE: ${{ steps.version.outputs.is_prerelease }}
+          SIGNING_READY: ${{ steps.signing.outputs.ready }}
+        run: |
+          New-Item -ItemType Directory -Force -Path "release-assets/windows" | Out-Null
+          $bundleRoot = "src-tauri/target/release/bundle"
+          Get-ChildItem -Path $bundleRoot -Recurse -File -Include *.exe,*.msi,*.sig | Copy-Item -Destination "release-assets/windows/"
+
+          if ($env:SIGNING_READY -eq 'true') {
+            $sigFile = Get-ChildItem "release-assets/windows/*.sig" | Select-Object -First 1
+            $installerForUpdater = Get-ChildItem "release-assets/windows/*-setup.exe" | Select-Object -First 1
+            if ($sigFile -and $installerForUpdater) {
+              $sigContent = (Get-Content -Raw -Path $sigFile.FullName).Trim()
+              $downloadUrl = "https://github.com/bethelhouseholdoffaith-png/Buffer-AutoPost/releases/download/$($env:TAG)/$($installerForUpdater.Name)"
+              $manifest = @{
+                version = $env:SEMVER
+                notes = "BufferPlus $($env:TAG) Windows desktop release"
+                pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+                platforms = @{
+                  "windows-x86_64" = @{
+                    signature = $sigContent
+                    url = $downloadUrl
+                  }
+                }
+              } | ConvertTo-Json -Depth 5
+              Set-Content -Path "release-assets/windows/latest.json" -Value $manifest -Encoding utf8
+              if ($env:IS_PRERELEASE -eq 'true') {
+                Set-Content -Path "release-assets/windows/latest-beta.json" -Value $manifest -Encoding utf8
+              }
+            }
+          }
+
+          $checksumLines = Get-ChildItem "release-assets/windows/*" -File | Where-Object { $_.Name -ne 'SHA256SUMS-windows.txt' } | ForEach-Object {
+            $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($_.Name)"
+          }
+          $checksumLines | Set-Content -Path "release-assets/windows/SHA256SUMS-windows.txt" -Encoding utf8
+
+      - name: Upload Windows Installer Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bufferplus-windows-x64-installers
+          path: release-assets/windows/*
+          retention-days: 14
+
+      - name: Publish Windows desktop assets to GitHub Release
+        if: steps.version.outputs.publish_release == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          IS_PRERELEASE: ${{ steps.version.outputs.is_prerelease }}
+          SIGNING_READY: ${{ steps.signing.outputs.ready }}
+        run: |
+          $files = Get-ChildItem "release-assets/windows/*" -File | ForEach-Object { $_.FullName }
+          $sums = Get-Content -Raw "release-assets/windows/SHA256SUMS-windows.txt"
+          $sigNote = if ($env:SIGNING_READY -eq 'true') { "Signed Windows desktop installers (.exe NSIS + .msi) and Tauri auto-updater manifest." } else { "Unsigned preview Windows installers built without TAURI_SIGNING_PRIVATE_KEY." }
+          $notes = "$sigNote`n`n### Windows SHA-256 Checksums`n``````n$sums``````"
+          gh release view $env:TAG 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG @files --clobber
+          } else {
+            $preFlag = if ($env:IS_PRERELEASE -eq 'true') { "--prerelease=true" } else { "--prerelease=false" }
+            gh release create $env:TAG @files --title "BufferPlus $($env:TAG)" --notes $notes $preFlag
+          }

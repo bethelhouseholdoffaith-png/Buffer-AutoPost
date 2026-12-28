@@ -15,6 +15,8 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { isNativeOrStandaloneApp } from './utils/capacitor';
 import { peekPendingRoadmapAction } from './features/roadmap/roadmapConstants';
+import { UpdateReadyToast } from './components/UpdateReadyToast';
+import { useAppUpdater } from './services/updaterService';
 
 const CalendarGrid = lazy(() => import('./components/CalendarGrid').then((m) => ({ default: m.CalendarGrid })));
 const UploadWizardModal = lazy(() => import('./components/UploadWizardModal').then((m) => ({ default: m.UploadWizardModal })));
@@ -179,6 +181,7 @@ interface AppWorkspaceProps {
 function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspaceProps) {
   const { appearance, isLight, effectiveReduceMotion, setSavedAppearance } = useAppearance();
   const pwa = usePWAInstall();
+  useAppUpdater();
   const glassEnabled = appearance.enableLiquidGlass;
   const studioTheme = toStudioTheme(appearance.appearanceMode);
 
@@ -266,6 +269,40 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
   useEffect(() => {
     scrubLegacyBrowserSecrets();
   }, []);
+
+  // Desktop keyboard shortcuts (Ctrl/Cmd+, for Settings, Ctrl/Cmd+N for New Upload, Escape to close)
+  useEffect(() => {
+    if (!authUser) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key === ',') {
+        e.preventDefault();
+        setSettingsInitialSection('themes');
+        setIsSettingsOpen(true);
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'n' && !isTyping) {
+        e.preventDefault();
+        setIsUploadWizardOpen(true);
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (isSettingsOpen) setIsSettingsOpen(false);
+        else if (isOrgModalOpen) setIsOrgModalOpen(false);
+        else if (isInstallModalOpen) setIsInstallModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [authUser, isSettingsOpen, isOrgModalOpen, isInstallModalOpen]);
 
   // Listen for SPA navigation & browser back/forward
   useEffect(() => {
@@ -1607,6 +1644,12 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
               )}
             </Suspense>
           </motion.div>
+
+          <UpdateReadyToast
+            isLight={isLight}
+            glassEnabled={glassEnabled}
+            onOpenAbout={() => openSettings('about')}
+          />
         </div>
       )}
     </div>
