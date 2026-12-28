@@ -115,10 +115,19 @@ jobs:
           TAURI_PUB: ${{ secrets.TAURI_UPDATER_PUBKEY }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $baseVersion = $env:SEMVER -replace '-.*$', ''
+          if ($baseVersion -notmatch '^\d+\.\d+\.\d+$') {
+            $baseVersion = '1.0.0'
+          }
           $override = @{
             version = $env:SEMVER
             bundle = @{
               createUpdaterArtifacts = ($env:SIGNING_READY -eq 'true')
+              windows = @{
+                wix = @{
+                  version = $baseVersion
+                }
+              }
             }
           }
           if ($env:SIGNING_READY -eq 'true') {
