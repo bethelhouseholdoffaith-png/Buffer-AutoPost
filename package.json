@@ -48,5 +48,9 @@
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"
+  },
+  "optionalDependencies": {
+    "@rolldown/binding-win32-x64-msvc": "^1.0.0 || ^0.x || ^1.x",
+    "@typescript/typescript-win32-x64": "^5.0.0 || ^6.0.0 || ^7.0.0"
   }
 }

@@ -40,6 +40,7 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
         run: |
+          $ErrorActionPreference = 'Stop'
           $rawTag = if ($env:INPUT_VERSION) { $env:INPUT_VERSION.Trim() } elseif ($env:REF_TYPE -eq 'tag') { $env:REF_NAME.Trim() } else { 'v1-beta.2' }
           if ($rawTag -match '^v(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?$') {
             $maj = $Matches[1]
@@ -75,13 +76,21 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Install dependencies (including optional win32 bindings)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run TypeScript checks and automated tests
+        shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           npm run lint
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx tsx tests/desktop-and-updater.test.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Check signing secrets availability
         id: signing
@@ -89,11 +98,13 @@ jobs:
         env:
           TAURI_PRIV: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_PUB: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+          TAURI_PASS: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          $ErrorActionPreference = 'Stop'
           $hasKeys = ([bool]$env:TAURI_PRIV -and [bool]$env:TAURI_PUB)
           "ready=$($hasKeys.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           if (-not $hasKeys) {
-            Write-Warning "TAURI_SIGNING_PRIVATE_KEY or TAURI_UPDATER_PUBKEY not configured. Building unsigned preview installers without updater signature artifacts."
+            Write-Warning "Required GitHub secrets (TAURI_SIGNING_PRIVATE_KEY, TAURI_UPDATER_PUBKEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD) are not fully configured. Automatic signed updates require valid signing credentials; building unsigned preview Windows installers instead."
           }
 
       - name: Prepare Tauri build override config
@@ -103,6 +114,7 @@ jobs:
           SEMVER: ${{ steps.version.outputs.semver }}
           TAURI_PUB: ${{ secrets.TAURI_UPDATER_PUBKEY }}
         run: |
+          $ErrorActionPreference = 'Stop'
           $override = @{
             version = $env:SEMVER
             bundle = @{
@@ -121,7 +133,7 @@ jobs:
           }
           $override | ConvertTo-Json -Depth 6 | Set-Content -Path "src-tauri/tauri.ci.override.json" -Encoding utf8
 
-      - name: Build Windows Desktop installers (NSIS & MSI)
+      - name: Build Windows Desktop installers (NSIS .exe & MSI)
         shell: pwsh
         env:
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
@@ -131,10 +143,12 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
         run: |
+          $ErrorActionPreference = 'Stop'
           if (-not $env:VITE_API_BASE_URL) {
             Write-Warning "Repository variable VITE_API_BASE_URL is not set."
           }
           npx tauri build --config src-tauri/tauri.ci.override.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Stage Windows installers, updater manifest, and SHA-256 checksums
         shell: pwsh
@@ -144,6 +158,7 @@ jobs:
           IS_PRERELEASE: ${{ steps.version.outputs.is_prerelease }}
           SIGNING_READY: ${{ steps.signing.outputs.ready }}
         run: |
+          $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path "release-assets/windows" | Out-Null
           $bundleRoot = "src-tauri/target/release/bundle"
           Get-ChildItem -Path $bundleRoot -Recurse -File -Include *.exe,*.msi,*.sig | Copy-Item -Destination "release-assets/windows/"
@@ -194,6 +209,7 @@ jobs:
           IS_PRERELEASE: ${{ steps.version.outputs.is_prerelease }}
           SIGNING_READY: ${{ steps.signing.outputs.ready }}
         run: |
+          $ErrorActionPreference = 'Stop'
           $files = Get-ChildItem "release-assets/windows/*" -File | ForEach-Object { $_.FullName }
           $sums = Get-Content -Raw "release-assets/windows/SHA256SUMS-windows.txt"
           $sigNote = if ($env:SIGNING_READY -eq 'true') { "Signed Windows desktop installers (.exe NSIS + .msi) and Tauri auto-updater manifest." } else { "Unsigned preview Windows installers built without TAURI_SIGNING_PRIVATE_KEY." }
