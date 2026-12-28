@@ -12,6 +12,10 @@ export type DashboardTab =
 
 export type AppRoute =
   | { kind: 'public'; slug: WebsitePageSlug }
+  | { kind: 'docs'; docSlug?: string }
+  | { kind: 'roadmap' }
+  | { kind: 'suggestions' }
+  | { kind: 'faq' }
   | { kind: 'legal'; page: 'privacy' | 'terms' }
   | { kind: 'login' }
   | { kind: 'register' }
@@ -43,7 +47,8 @@ function stripBasePath(pathname: string): string {
 }
 
 export function parseRoute(pathname: string): AppRoute {
-  const clean = stripBasePath(pathname).toLowerCase();
+  const rawRel = stripBasePath(pathname);
+  const clean = rawRel.toLowerCase();
 
   if (clean === '/' || clean === '/home' || clean === '/index.html') {
     return { kind: 'public', slug: 'home' };
@@ -52,6 +57,16 @@ export function parseRoute(pathname: string): AppRoute {
   if (clean === '/features') return { kind: 'public', slug: 'features' };
   if (clean === '/pricing') return { kind: 'public', slug: 'pricing' };
   if (clean === '/contact') return { kind: 'public', slug: 'contact' };
+  if (clean === '/docs' || clean === '/documentation') {
+    return { kind: 'docs' };
+  }
+  const docsMatch = rawRel.match(/^\/docs\/([A-Za-z0-9-]+)$/i);
+  if (docsMatch) {
+    return { kind: 'docs', docSlug: docsMatch[1].toLowerCase() };
+  }
+  if (clean === '/roadmap') return { kind: 'roadmap' };
+  if (clean === '/suggestions') return { kind: 'suggestions' };
+  if (clean === '/faq') return { kind: 'faq' };
   if (clean === '/privacy' || clean === '/privacy-policy') return { kind: 'legal', page: 'privacy' };
   if (clean === '/terms' || clean === '/terms-of-service') return { kind: 'legal', page: 'terms' };
   if (clean === '/login' || clean === '/signin') return { kind: 'login' };
@@ -59,7 +74,7 @@ export function parseRoute(pathname: string): AppRoute {
     return { kind: 'register' };
   }
 
-  const inviteMatch = stripBasePath(pathname).match(/^\/invite\/([A-Za-z0-9_-]+)$/i);
+  const inviteMatch = rawRel.match(/^\/invite\/([A-Za-z0-9_-]+)$/i);
   if (inviteMatch) {
     return { kind: 'invite', code: inviteMatch[1] };
   }
@@ -99,6 +114,14 @@ export function routeToPath(route: AppRoute): string {
   switch (route.kind) {
     case 'public':
       return route.slug === 'home' ? '/' : `/${route.slug}`;
+    case 'docs':
+      return route.docSlug ? `/docs/${encodeURIComponent(route.docSlug)}` : '/docs';
+    case 'roadmap':
+      return '/roadmap';
+    case 'suggestions':
+      return '/suggestions';
+    case 'faq':
+      return '/faq';
     case 'legal':
       return `/${route.page}`;
     case 'login':

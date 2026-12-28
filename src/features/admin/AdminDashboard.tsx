@@ -41,6 +41,7 @@ import {
 } from '../../components/LiquidGlassPrimitives';
 import { WebsiteBuilder } from './WebsiteBuilder';
 import { AdminAiProvidersPanel } from './AdminAiProvidersPanel';
+import { AdminBackendStatusPanel } from './AdminBackendStatusPanel';
 
 interface AdminDashboardProps {
   currentUser: AuthUser;
@@ -82,7 +83,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const { appearance, isLight } = useAppearance();
   const glassEnabled = appearance.enableLiquidGlass;
 
-  const [activeTab, setActiveTab] = useState<'users' | 'ai' | 'website' | 'audit'>('users');
+  const [activeTab, setActiveTab] = useState<'users' | 'ai' | 'website' | 'backend' | 'audit'>('users');
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
   const [users, setUsers] = useState<AdminUserSummary[]>([]);
@@ -336,7 +337,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </p>
           </div>
 
-          <LiquidGlassSegmentedControl<'users' | 'ai' | 'website' | 'audit'>
+          <LiquidGlassSegmentedControl<'users' | 'ai' | 'website' | 'backend' | 'audit'>
             value={activeTab}
             onChange={setActiveTab}
             isLight={isLight}
@@ -345,6 +346,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               { id: 'users', label: `Users (${stats?.totalUsers ?? users.length})` },
               { id: 'ai', label: 'AI Providers' },
               { id: 'website', label: 'Website Builder' },
+              { id: 'backend', label: 'Backend' },
               { id: 'audit', label: `Audit Log (${auditLogs.length})` },
             ]}
           />
@@ -412,6 +414,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {activeTab === 'website' ? (
           <WebsiteBuilder />
+        ) : activeTab === 'backend' ? (
+          <AdminBackendStatusPanel isLight={isLight} glassEnabled={glassEnabled} />
         ) : activeTab === 'ai' ? (
           <AdminAiProvidersPanel
             isLight={isLight}

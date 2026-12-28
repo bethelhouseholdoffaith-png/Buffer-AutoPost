@@ -67,7 +67,6 @@ import {
   revokeActiveSession,
   saveAiProviderPreference,
   testAiProviderApi,
-  testAndSaveBackendUrl,
   updateAccountProfile,
 } from '../services/studioApi';
 
@@ -220,14 +219,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
 
-  // Integrations & Backend URL
+  // Integrations
   const [clearingTarget, setClearingTarget] = useState<
     'buffer' | 'gemini' | 'openai' | 'deepseek' | null
   >(null);
   const [removingChannelId, setRemovingChannelId] = useState<string | null>(null);
-  const [backendUrlInput, setBackendUrlInput] = useState('');
-  const [backendStatusMsg, setBackendStatusMsg] = useState<string | null>(null);
-  const [isTestingBackend, setIsTestingBackend] = useState(false);
 
   // Multi-provider AI state
   const [aiStatus, setAiStatus] = useState<Partial<PublicAiStatus> | null>(null);
@@ -270,9 +266,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setConfirmNewPassword('');
       setPasswordMsg(null);
       setPasswordErr(null);
-
-      setBackendUrlInput(getRuntimeInfo().backendUrl);
-      setBackendStatusMsg(null);
 
       setEditingProviderKey(null);
       setProviderInputs({ gemini: '', openai: '', deepseek: '' });
@@ -1690,48 +1683,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   )}
                 </div>
 
-                {/* Backend Server URL */}
-                <div className="p-3.5 rounded-[14px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] space-y-2">
-                  <p className="text-[12.5px] font-semibold text-[var(--text-primary)]">
-                    Studio Backend Server URL
-                  </p>
-                  <div className="flex gap-2">
-                    <LiquidGlassInput
-                      type="url"
-                      isLight={isLight}
-                      liquidGlass={glassEnabled}
-                      value={backendUrlInput}
-                      onChange={(e) => {
-                        setBackendUrlInput(e.target.value);
-                        setBackendStatusMsg(null);
-                      }}
-                      placeholder="https://your-autobuffer-api.onrender.com"
-                      containerClassName="flex-1"
-                    />
-                    <LiquidGlassButton
-                      size="sm"
-                      variant="primary"
-                      isLight={isLight}
-                      liquidGlass={glassEnabled}
-                      disabled={isTestingBackend}
-                      onClick={async () => {
-                        setIsTestingBackend(true);
-                        const res = await testAndSaveBackendUrl(backendUrlInput);
-                        setIsTestingBackend(false);
-                        setBackendStatusMsg(
-                          res.success
-                            ? 'Backend URL verified and active.'
-                            : res.error || 'Could not reach backend URL.'
-                        );
-                        if (res.success) onRuntimeChanged?.();
-                      }}
-                    >
-                      {isTestingBackend ? 'Testing…' : 'Apply'}
-                    </LiquidGlassButton>
+                {/* Read-only Server Connection Status (configured at deployment level) */}
+                <div className="p-3.5 rounded-[14px] border border-[var(--divider-subtle)] bg-[var(--control-bg)] flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      Server Connection
+                    </p>
+                    <p className="text-[11px] text-[var(--text-tertiary)] mt-0.5">
+                      Managed automatically for this deployment.
+                    </p>
                   </div>
-                  {backendStatusMsg && (
-                    <p className="text-[11px] text-[var(--text-secondary)]">{backendStatusMsg}</p>
-                  )}
+                  <span
+                    className={`text-[11.5px] font-medium shrink-0 ${
+                      getRuntimeInfo().status === 'connected'
+                        ? 'text-[var(--semantic-green)]'
+                        : 'text-[var(--semantic-amber)]'
+                    }`}
+                  >
+                    {getRuntimeInfo().status === 'connected'
+                      ? 'Connected'
+                      : getRuntimeInfo().status === 'misconfigured'
+                      ? 'Configuration Required'
+                      : 'Unavailable'}
+                  </span>
                 </div>
               </div>
             )}

@@ -35,13 +35,31 @@ import {
   WebsiteVersionSummary,
 } from '../types';
 
-export type RuntimeMode = 'backend' | 'unconfigured';
+import {
+  ApiConfigSource,
+  BackendConnectionStatus,
+  clearLegacyBackendUrlStorage,
+  isLikelyStaticSplitHost,
+  readConfiguredApiBaseUrl,
+} from '../config/apiConfig';
 
-const STORAGE_BACKEND_URL = 'autobuffer_backend_url';
-const ENV_API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
+export type RuntimeMode = 'backend' | 'unconfigured';
+export type { ApiConfigSource, BackendConnectionStatus };
+
+const ENV_API_CONFIG = readConfiguredApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
+const CONFIGURED_API_BASE = ENV_API_CONFIG.valid ? ENV_API_CONFIG.url : '';
+const HEALTH_PROBE_TIMEOUT_MS = 15000;
 
 let currentRuntimeMode: RuntimeMode = 'unconfigured';
-let currentApiBase = '';
+let currentBackendStatus: BackendConnectionStatus = ENV_API_CONFIG.valid
+  ? 'unreachable'
+  : 'misconfigured';
+let currentConfigSource: ApiConfigSource = CONFIGURED_API_BASE ? 'env' : 'none';
+let currentConfigError: string | null = ENV_API_CONFIG.valid ? null : ENV_API_CONFIG.error || null;
+let currentApiBase = CONFIGURED_API_BASE;
+let lastHealthLatencyMs: number | null = null;
+let lastHealthModel: string | null = null;
+let lastHealthTextAiConfigured: boolean | null = null;
 
 export function scrubLegacyBrowserSecrets(): void {
   const keysToRemove = [
@@ -61,21 +79,33 @@ export function scrubLegacyBrowserSecrets(): void {
       // ignore storage access issues
     }
   }
+  // Remove legacy per-browser backend URL override so all users share the canonical config
+  clearLegacyBackendUrlStorage();
 }
 
-export function getSavedBackendUrl(): string {
-  try {
-    return (localStorage.getItem(STORAGE_BACKEND_URL) || '').trim().replace(/\/$/, '');
-  } catch {
-    return '';
-  }
+export interface RuntimeInfoSnapshot {
+  mode: RuntimeMode;
+  status: BackendConnectionStatus;
+  backendUrl: string;
+  hasEnvBackend: boolean;
+  configSource: ApiConfigSource;
+  configError: string | null;
+  latencyMs: number | null;
+  model: string | null;
+  textAiConfigured: boolean | null;
 }
 
-export function getRuntimeInfo(): { mode: RuntimeMode; backendUrl: string; hasEnvBackend: boolean } {
+export function getRuntimeInfo(): RuntimeInfoSnapshot {
   return {
     mode: currentRuntimeMode,
-    backendUrl: currentApiBase || getSavedBackendUrl() || ENV_API_BASE,
-    hasEnvBackend: Boolean(ENV_API_BASE),
+    status: currentBackendStatus,
+    backendUrl: currentApiBase || CONFIGURED_API_BASE,
+    hasEnvBackend: Boolean(CONFIGURED_API_BASE),
+    configSource: currentConfigSource,
+    configError: currentConfigError,
+    latencyMs: lastHealthLatencyMs,
+    model: lastHealthModel,
+    textAiConfigured: lastHealthTextAiConfigured,
   };
 }
 
@@ -88,111 +118,204 @@ export function resolveBackendAssetUrl(rawUrl?: string | null): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) return '';
   if (trimmed.startsWith('/api/')) {
-    const base = currentApiBase || getSavedBackendUrl() || ENV_API_BASE || '';
+    const base = currentApiBase || CONFIGURED_API_BASE || '';
     return `${base}${trimmed}`;
   }
   return trimmed;
 }
 
-async function probeHealth(baseUrl: string): Promise<boolean> {
+interface ProbeHealthResult {
+  ok: boolean;
+  nonJsonResponse: boolean;
+  latencyMs: number;
+  model?: string;
+  textAiConfigured?: boolean;
+}
+
+async function probeHealth(baseUrl: string): Promise<ProbeHealthResult> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 3000);
+  const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const timer = window.setTimeout(() => controller.abort(), HEALTH_PROBE_TIMEOUT_MS);
   try {
     const res = await fetch(`${baseUrl}/api/health`, {
       credentials: baseUrl ? 'include' : 'same-origin',
       signal: controller.signal,
     });
-    if (!res.ok) return false;
+    const endedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const latencyMs = Math.max(0, Math.round(endedAt - startedAt));
+    if (!res.ok) {
+      return { ok: false, nonJsonResponse: false, latencyMs };
+    }
     const ct = res.headers.get('content-type') || '';
-    if (!ct.includes('application/json')) return false;
+    if (!ct.includes('application/json')) {
+      return { ok: false, nonJsonResponse: true, latencyMs };
+    }
     const data = await res.json();
-    return data?.status === 'ok';
+    if (data?.status === 'ok') {
+      return {
+        ok: true,
+        nonJsonResponse: false,
+        latencyMs,
+        model: typeof data.model === 'string' ? data.model : undefined,
+        textAiConfigured:
+          typeof data.textAiConfigured === 'boolean' ? data.textAiConfigured : undefined,
+      };
+    }
+    return { ok: false, nonJsonResponse: false, latencyMs };
   } catch {
-    return false;
+    const endedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    return {
+      ok: false,
+      nonJsonResponse: false,
+      latencyMs: Math.max(0, Math.round(endedAt - startedAt)),
+    };
   } finally {
     window.clearTimeout(timer);
   }
 }
 
-export async function resolveStudioBackend(): Promise<{
+export interface ResolveBackendResult {
   connected: boolean;
   mode: RuntimeMode;
+  status: BackendConnectionStatus;
   backendUrl: string;
-}> {
-  // 1. Same-origin API (local dev server or unified full-stack deployment)
-  if (await probeHealth('')) {
-    currentRuntimeMode = 'backend';
-    currentApiBase = '';
-    return { connected: true, mode: 'backend', backendUrl: '' };
-  }
-
-  // 2. Build-time configured backend (GitHub Pages VITE_API_BASE_URL)
-  if (ENV_API_BASE && (await probeHealth(ENV_API_BASE))) {
-    currentRuntimeMode = 'backend';
-    currentApiBase = ENV_API_BASE;
-    return { connected: true, mode: 'backend', backendUrl: ENV_API_BASE };
-  }
-
-  // 3. Optional user-specified HTTPS backend URL
-  const saved = getSavedBackendUrl();
-  if (saved && (await probeHealth(saved))) {
-    currentRuntimeMode = 'backend';
-    currentApiBase = saved;
-    return { connected: true, mode: 'backend', backendUrl: saved };
-  }
-
-  currentRuntimeMode = 'unconfigured';
-  currentApiBase = saved || ENV_API_BASE || '';
-  return { connected: false, mode: 'unconfigured', backendUrl: currentApiBase };
+  configSource: ApiConfigSource;
+  error?: string;
+  latencyMs?: number;
+  model?: string;
+  textAiConfigured?: boolean;
 }
 
-export async function testAndSaveBackendUrl(
-  rawUrl: string
-): Promise<{ success: boolean; mode: RuntimeMode; error?: string }> {
-  const cleaned = rawUrl.trim().replace(/\/$/, '');
-  if (!cleaned) {
-    try {
-      localStorage.removeItem(STORAGE_BACKEND_URL);
-    } catch {
-      // ignore
-    }
-    const probe = await resolveStudioBackend();
-    return { success: probe.connected, mode: probe.mode };
-  }
+export async function resolveStudioBackend(): Promise<ResolveBackendResult> {
+  // Always discard any stale per-user backend override from earlier builds
+  clearLegacyBackendUrlStorage();
 
-  let parsed: URL;
-  try {
-    parsed = new URL(cleaned);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return {
-        success: false,
-        mode: currentRuntimeMode,
-        error: 'Backend URL must start with https:// or http://',
-      };
-    }
-  } catch {
-    return { success: false, mode: currentRuntimeMode, error: 'Enter a valid server URL.' };
-  }
-
-  const normalized = parsed.toString().replace(/\/$/, '');
-  const ok = await probeHealth(normalized);
-  if (!ok) {
+  // 1. Invalid build-time VITE_API_BASE_URL -> explicit configuration error
+  if (!ENV_API_CONFIG.valid) {
+    currentRuntimeMode = 'unconfigured';
+    currentBackendStatus = 'misconfigured';
+    currentConfigSource = 'none';
+    currentConfigError =
+      ENV_API_CONFIG.error || 'The deployment backend URL (VITE_API_BASE_URL) is invalid.';
+    currentApiBase = '';
+    lastHealthLatencyMs = null;
+    lastHealthModel = null;
+    lastHealthTextAiConfigured = null;
     return {
-      success: false,
-      mode: currentRuntimeMode,
-      error:
-        'Could not reach /api/health at that URL. Verify the backend is running and allows this origin in ALLOWED_CORS_ORIGINS.',
+      connected: false,
+      mode: 'unconfigured',
+      status: 'misconfigured',
+      backendUrl: '',
+      configSource: 'none',
+      error: currentConfigError,
     };
   }
 
-  try {
-    localStorage.setItem(STORAGE_BACKEND_URL, normalized);
-  } catch {
-    // ignore
+  // 2. Canonical build-time backend URL (GitHub Pages, Android APK, split hosting)
+  if (CONFIGURED_API_BASE) {
+    const probe = await probeHealth(CONFIGURED_API_BASE);
+    currentApiBase = CONFIGURED_API_BASE;
+    currentConfigSource = 'env';
+    lastHealthLatencyMs = probe.latencyMs;
+
+    if (probe.ok) {
+      currentRuntimeMode = 'backend';
+      currentBackendStatus = 'connected';
+      currentConfigError = null;
+      lastHealthModel = probe.model ?? null;
+      lastHealthTextAiConfigured = probe.textAiConfigured ?? null;
+      return {
+        connected: true,
+        mode: 'backend',
+        status: 'connected',
+        backendUrl: CONFIGURED_API_BASE,
+        configSource: 'env',
+        latencyMs: probe.latencyMs,
+        model: probe.model,
+        textAiConfigured: probe.textAiConfigured,
+      };
+    }
+
+    currentRuntimeMode = 'unconfigured';
+    currentBackendStatus = 'unreachable';
+    currentConfigError =
+      'The configured backend server did not respond. It may be starting up or temporarily unavailable.';
+    lastHealthModel = null;
+    lastHealthTextAiConfigured = null;
+    return {
+      connected: false,
+      mode: 'unconfigured',
+      status: 'unreachable',
+      backendUrl: CONFIGURED_API_BASE,
+      configSource: 'env',
+      error: currentConfigError,
+      latencyMs: probe.latencyMs,
+    };
   }
-  currentRuntimeMode = 'backend';
-  currentApiBase = normalized;
-  return { success: true, mode: 'backend' };
+
+  // 3. No build-time VITE_API_BASE_URL set: probe same-origin API (local dev / unified deployment)
+  const sameOriginProbe = await probeHealth('');
+  lastHealthLatencyMs = sameOriginProbe.latencyMs;
+
+  if (sameOriginProbe.ok) {
+    currentRuntimeMode = 'backend';
+    currentBackendStatus = 'connected';
+    currentConfigSource = 'same-origin';
+    currentConfigError = null;
+    currentApiBase = '';
+    lastHealthModel = sameOriginProbe.model ?? null;
+    lastHealthTextAiConfigured = sameOriginProbe.textAiConfigured ?? null;
+    return {
+      connected: true,
+      mode: 'backend',
+      status: 'connected',
+      backendUrl: '',
+      configSource: 'same-origin',
+      latencyMs: sameOriginProbe.latencyMs,
+      model: sameOriginProbe.model,
+      textAiConfigured: sameOriginProbe.textAiConfigured,
+    };
+  }
+
+  currentRuntimeMode = 'unconfigured';
+  currentConfigSource = 'none';
+  currentApiBase = '';
+  lastHealthModel = null;
+  lastHealthTextAiConfigured = null;
+
+  // On static split hosts (GitHub Pages / Capacitor) or when SPA HTML is returned for /api/health,
+  // treat this as missing build-time configuration rather than prompting end users.
+  if (isLikelyStaticSplitHost() || sameOriginProbe.nonJsonResponse) {
+    currentBackendStatus = 'misconfigured';
+    currentConfigError =
+      'This deployment is missing its canonical backend URL (VITE_API_BASE_URL). Configure it in the deployment build variables and rebuild the site.';
+    return {
+      connected: false,
+      mode: 'unconfigured',
+      status: 'misconfigured',
+      backendUrl: '',
+      configSource: 'none',
+      error: currentConfigError,
+      latencyMs: sameOriginProbe.latencyMs,
+    };
+  }
+
+  currentBackendStatus = 'unreachable';
+  currentConfigError =
+    'The studio backend server is currently unreachable. It may be starting up or offline.';
+  return {
+    connected: false,
+    mode: 'unconfigured',
+    status: 'unreachable',
+    backendUrl: '',
+    configSource: 'none',
+    error: currentConfigError,
+    latencyMs: sameOriginProbe.latencyMs,
+  };
+}
+
+export async function probeBackendHealthDetailed(): Promise<ResolveBackendResult> {
+  return resolveStudioBackend();
 }
 
 async function apiFetch<T = any>(
@@ -230,16 +353,28 @@ async function apiFetch<T = any>(
 // Authentication & Session APIs
 // ==========================================
 
-export async function fetchCurrentSession(): Promise<AuthSnapshot & { backendReachable: boolean }> {
+export async function fetchCurrentSession(): Promise<
+  AuthSnapshot & {
+    backendReachable: boolean;
+    backendStatus: BackendConnectionStatus;
+    backendError?: string;
+  }
+> {
   const backend = await resolveStudioBackend();
   if (!backend.connected) {
-    return { backendReachable: false, authenticated: false };
+    return {
+      backendReachable: false,
+      backendStatus: backend.status,
+      backendError: backend.error,
+      authenticated: false,
+    };
   }
 
   try {
     const data = await apiFetch<AuthSnapshot>('/api/auth/me');
     return {
       backendReachable: true,
+      backendStatus: 'connected',
       authenticated: Boolean(data.authenticated),
       needsAdminBootstrap: Boolean(data.needsAdminBootstrap),
       isNewUser: Boolean(data.isNewUser),
@@ -253,7 +388,13 @@ export async function fetchCurrentSession(): Promise<AuthSnapshot & { backendRea
       activeOrgRole: data.activeOrgRole,
     };
   } catch {
-    return { backendReachable: false, authenticated: false };
+    return {
+      backendReachable: false,
+      backendStatus: 'unreachable',
+      backendError:
+        'Could not complete session check against the studio backend. Please retry in a moment.',
+      authenticated: false,
+    };
   }
 }
 
@@ -1220,8 +1361,11 @@ export interface ContactSubmissionItem {
   id: string;
   name: string;
   email: string;
+  subject?: string;
+  category?: string;
   company: string;
   message: string;
+  emailDelivered?: boolean;
   createdAt: number;
 }
 
@@ -1230,7 +1374,7 @@ export async function fetchPublicWebsiteNav(): Promise<{
   settings?: WebsiteSiteSettings;
   publishedAt?: number;
 }> {
-  if (currentRuntimeMode !== 'backend' && !ENV_API_BASE && !getSavedBackendUrl()) {
+  if (currentRuntimeMode !== 'backend' && !CONFIGURED_API_BASE) {
     return { success: false };
   }
   return await apiFetch('/api/public/website-nav');
@@ -1243,19 +1387,98 @@ export async function fetchPublicWebsitePage(slug: WebsitePageSlug): Promise<{
   version?: number;
   publishedAt?: number;
 }> {
-  if (currentRuntimeMode !== 'backend' && !ENV_API_BASE && !getSavedBackendUrl()) {
+  if (currentRuntimeMode !== 'backend' && !CONFIGURED_API_BASE) {
     return { success: false };
   }
   return await apiFetch(`/api/public/website/${encodeURIComponent(slug)}`);
 }
 
+export async function fetchPublicCapabilities(): Promise<{
+  success: boolean;
+  [key: string]: any;
+}> {
+  if (currentRuntimeMode !== 'backend' && !CONFIGURED_API_BASE) {
+    return { success: false };
+  }
+  return await apiFetch('/api/public/capabilities');
+}
+
 export async function submitContactForm(payload: {
   name: string;
   email: string;
+  subject?: string;
+  category?: 'general' | 'technical' | 'bug' | 'billing' | 'feature';
   company?: string;
   message: string;
-}): Promise<{ success: boolean; message?: string; error?: string }> {
+  website?: string;
+}): Promise<{
+  success: boolean;
+  id?: string;
+  emailDelivered?: boolean;
+  emailConfigured?: boolean;
+  message?: string;
+  error?: string;
+}> {
   return await apiFetch('/api/public/contact', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function submitSuggestionForm(payload: {
+  title: string;
+  category: 'feature' | 'integration' | 'ai' | 'mobile' | 'ui' | 'other';
+  description: string;
+  supportingInfo?: string;
+  website?: string;
+}): Promise<{ success: boolean; id?: string; message?: string; error?: string }> {
+  return await apiFetch('/api/public/suggestions', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchBillingPlans(): Promise<{
+  success: boolean;
+  providerConfigured?: boolean;
+  providerName?: 'stripe' | 'unconfigured';
+  trialDays?: number;
+  pricingOrderNotice?: string;
+  plans?: any[];
+  comparison?: any[];
+}> {
+  if (currentRuntimeMode !== 'backend' && !CONFIGURED_API_BASE) {
+    return { success: false };
+  }
+  return await apiFetch('/api/billing/plans');
+}
+
+export async function fetchBillingStatus(): Promise<{
+  success: boolean;
+  providerConfigured?: boolean;
+  subscription?: {
+    planId: string;
+    billingInterval: 'monthly' | 'yearly';
+    status: string;
+    trialEndsAt: number | null;
+    currentPeriodEnd: number | null;
+    cancelAtPeriodEnd: boolean;
+  };
+  error?: string;
+}> {
+  return await apiFetch('/api/billing/status');
+}
+
+export async function startBillingCheckout(payload: {
+  planId: 'creator' | 'pro';
+  interval: 'monthly' | 'yearly';
+}): Promise<{
+  success: boolean;
+  checkoutUrl?: string;
+  errorCode?: string;
+  error?: string;
+}> {
+  return await apiFetch('/api/billing/checkout', {
     method: 'POST',
     body: JSON.stringify(payload),
   });

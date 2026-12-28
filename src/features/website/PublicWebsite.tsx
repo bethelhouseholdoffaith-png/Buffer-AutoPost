@@ -1,37 +1,74 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowRight, Menu, X } from 'lucide-react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  Film,
+  HelpCircle,
+  MessageSquarePlus,
+  Smartphone,
+  Sparkles,
+} from 'lucide-react';
 import type {
   WebsitePageContent,
   WebsitePageSlug,
   WebsiteSiteSettings,
 } from '../../types/platform';
 import { DEFAULT_SITE_SETTINGS, DEFAULT_WEBSITE_PAGES } from '../../../server/defaultSiteContent';
+import { VERIFIED_BUFFER_PLATFORMS } from '../../../server/billingConfig';
 import { fetchPublicWebsitePage } from '../../services/studioApi';
 import { useAppearance } from '../../context/AppearanceContext';
 import { isExternalHref, navigateToPath } from '../../utils/router';
+import { PlatformIcon } from '../../components/PlatformIcon';
 import { SectionRenderer } from './SectionRenderer';
+import { WebsiteLayout } from './WebsiteLayout';
+import { DashboardProductPreview } from './DashboardProductPreview';
+import { PricingSection } from './PricingSection';
 
 interface PublicWebsiteProps {
   slug: WebsitePageSlug;
   isAuthenticated: boolean;
   userDisplayName?: string;
+  userEmail?: string;
   onNavigate?: (path: string) => void;
 }
+
+const AI_CAPABILITY_CARDS = [
+  {
+    name: 'Cloudflare Workers AI',
+    mode: 'Server-hosted',
+    capabilities: 'Text generation & YouTube SEO Title Studio',
+    videoSupport: 'Does not analyze video files',
+    notes: 'Ready out of the box using server credentials—no extra API key needed from you.',
+  },
+  {
+    name: 'Google Gemini',
+    mode: 'Bring Your Own Key',
+    capabilities: 'Full video file analysis + SEO Title Studio',
+    videoSupport: 'Analyzes dialogue, visuals & pacing',
+    notes: 'Uploaded MP4, MOV, or WebM clips are inspected via the Gemini Files API with your encrypted key.',
+  },
+  {
+    name: 'OpenAI & DeepSeek',
+    mode: 'Bring Your Own Key',
+    capabilities: 'YouTube SEO Title Studio text drafting',
+    videoSupport: 'Text & title prompts only',
+    notes: 'Connect either encrypted API key in Account Settings to switch generators inside Title Studio.',
+  },
+];
 
 export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
   slug,
   isAuthenticated,
   userDisplayName,
+  userEmail,
   onNavigate,
 }) => {
   const { effectiveReduceMotion } = useAppearance();
   const [settings, setSettings] = useState<WebsiteSiteSettings>(DEFAULT_SITE_SETTINGS);
   const [page, setPage] = useState<WebsitePageContent>(DEFAULT_WEBSITE_PAGES[slug]);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const go = (path: string) => {
-    setMobileMenuOpen(false);
     if (isExternalHref(path)) {
       window.location.href = path;
       return;
@@ -42,7 +79,6 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
 
   useEffect(() => {
     let active = true;
-    // Optimistically display matching fallback while checking published CMS content
     setPage(DEFAULT_WEBSITE_PAGES[slug]);
 
     fetchPublicWebsitePage(slug)
@@ -56,7 +92,7 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
         }
       })
       .catch(() => {
-        // Offline / static fallback gracefully keeps default published content
+        // Offline / GitHub Pages static fallback keeps bundled BufferPlus defaults
       });
 
     return () => {
@@ -78,214 +114,302 @@ export const PublicWebsite: React.FC<PublicWebsiteProps> = ({
   const activeTheme = page?.theme || settings.theme;
 
   return (
-    <div className="min-h-screen flex flex-col relative z-10 text-white">
-      {/* Floating Apple-Style Top Navigation Bar */}
-      <header className="sticky top-0 z-40 px-3 sm:px-6 pt-3 sm:pt-4">
-        <div className="max-w-7xl mx-auto liquid-glass rounded-2xl border border-white/[0.15] px-4 sm:px-5 h-16 flex items-center justify-between gap-4 shadow-[0_18px_48px_rgba(0,0,0,0.34)]">
-          {/* Left: Brand */}
-          <button
-            type="button"
-            onClick={() => go('/')}
-            className="flex items-center gap-2.5 shrink-0 cursor-pointer group"
-          >
-            <div className="w-8 h-8 rounded-xl bg-white text-[#0b0d12] border border-white/30 flex items-center justify-center">
-              <span className="font-bold text-sm tracking-tight">A</span>
-            </div>
-            <span className="text-[15px] font-semibold tracking-tight text-white group-hover:text-white/90 whitespace-nowrap">
-              {settings.brandName}
-            </span>
-          </button>
+    <WebsiteLayout
+      activePath={currentPath}
+      isAuthenticated={isAuthenticated}
+      userDisplayName={userDisplayName}
+      brandName={settings.brandName || 'BufferPlus'}
+      footerNote={settings.footerNote}
+      onNavigate={go}
+    >
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={slug}
+          initial={effectiveReduceMotion ? undefined : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
+          transition={{ duration: 0.2 }}
+          className="space-y-12"
+        >
+          {/* CMS-Backed Primary Page Sections */}
+          <SectionRenderer
+            sections={page.sections}
+            theme={activeTheme}
+            reduceMotion={effectiveReduceMotion}
+            onNavigate={go}
+            defaultEmail={userEmail}
+            defaultName={userDisplayName}
+          />
 
-          {/* Center: Navigation links */}
-          <nav className="hidden md:flex items-center gap-1" aria-label="Primary navigation">
-            {settings.navLinks.map((link) => {
-              const isActive =
-                link.href === currentPath || (link.href === '/' && currentPath === '/');
-              return (
-                <a
-                  key={link.id}
-                  href={link.href}
-                  onClick={(e) => {
-                    if (!isExternalHref(link.href)) {
-                      e.preventDefault();
-                      go(link.href);
-                    }
-                  }}
-                  className={`px-3.5 py-2 rounded-xl text-[13px] font-medium whitespace-nowrap transition-all duration-200 ${
-                    isActive
-                      ? 'bg-white/[0.14] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
-                      : 'text-white/70 hover:text-white hover:bg-white/[0.08]'
-                  }`}
-                >
-                  {link.label}
-                </a>
-              );
-            })}
-          </nav>
-
-          {/* Right: Auth / Workspace CTA */}
-          <div className="hidden md:flex items-center gap-2 shrink-0">
-            {isAuthenticated ? (
-              <button
-                type="button"
-                onClick={() => go('/dashboard')}
-                className="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-[13px] font-semibold text-[#0b0d12] bg-white hover:bg-white/90 transition-colors whitespace-nowrap cursor-pointer"
-              >
-                <span>{userDisplayName ? 'Open Dashboard' : 'Dashboard'}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => go('/login')}
-                  className="px-3.5 py-2 rounded-xl text-[13px] font-medium text-white/85 hover:text-white hover:bg-white/[0.09] transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  Sign In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => go('/register')}
-                  className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-[13px] font-semibold text-[#0b0d12] bg-white hover:bg-white/90 transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <span>Create Account</span>
-                </button>
-              </>
-            )}
-          </div>
-
-          {/* Mobile Drawer Trigger */}
-          <button
-            type="button"
-            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-            onClick={() => setMobileMenuOpen((v) => !v)}
-            className="md:hidden w-10 h-10 rounded-xl flex items-center justify-center bg-white/[0.08] border border-white/[0.14] text-white cursor-pointer"
-          >
-            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
-        </div>
-
-        {/* Mobile Drawer */}
-        <AnimatePresence>
-          {mobileMenuOpen && (
-            <motion.div
-              initial={effectiveReduceMotion ? undefined : { opacity: 0, y: -8, scale: 0.98 }}
-              animate={effectiveReduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
-              exit={effectiveReduceMotion ? undefined : { opacity: 0, y: -8, scale: 0.98 }}
-              transition={{ duration: 0.2 }}
-              className="md:hidden max-w-7xl mx-auto mt-2 liquid-glass rounded-2xl border border-white/[0.15] p-3 space-y-1 shadow-[0_24px_60px_rgba(0,0,0,0.5)]"
-            >
-              {settings.navLinks.map((link) => {
-                const isActive = link.href === currentPath;
-                return (
-                  <button
-                    key={link.id}
-                    type="button"
-                    onClick={() => go(link.href)}
-                    className={`w-full text-left px-4 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
-                      isActive ? 'bg-white/[0.14] text-white' : 'text-white/75 hover:bg-white/[0.08] hover:text-white'
-                    }`}
-                  >
-                    {link.label}
-                  </button>
-                );
-              })}
-              <div className="pt-2 mt-2 border-t border-white/[0.1] flex flex-col gap-2">
-                {isAuthenticated ? (
+          {/* Interactive BufferPlus Product Preview + Platform & AI Sections on Home */}
+          {slug === 'home' && (
+            <>
+              <section className="space-y-4">
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/50">
+                      Workspace Tour
+                    </p>
+                    <h2 className="text-2xl sm:text-3xl font-semibold text-white tracking-tight mt-1">
+                      Designed for fast daily publishing.
+                    </h2>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => go('/dashboard')}
-                    className="w-full py-2.5 rounded-xl bg-white text-[#0b0d12] text-sm font-semibold cursor-pointer"
+                    onClick={() => go('/docs')}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-white/75 hover:text-white cursor-pointer"
                   >
-                    Open Dashboard
+                    <span>Read setup guide</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
                   </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => go('/login')}
-                      className="w-full py-2.5 rounded-xl bg-white/[0.08] border border-white/[0.14] text-white text-sm font-medium cursor-pointer"
+                </div>
+                <DashboardProductPreview />
+              </section>
+
+              {/* Supported Social Channels */}
+              <section className="frosted-glass rounded-[28px] border border-white/[0.12] p-6 sm:p-10 space-y-6">
+                <div className="max-w-2xl space-y-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/50">
+                    Buffer Integrations
+                  </p>
+                  <h2 className="text-2xl sm:text-3xl font-semibold text-white tracking-tight">
+                    Publish across every Buffer-connected network.
+                  </h2>
+                  <p className="text-sm sm:text-base text-white/68 leading-relaxed">
+                    BufferPlus dynamically exposes the social channels configured in your connected Buffer account—no manual duplicate setup required.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  {VERIFIED_BUFFER_PLATFORMS.map((platform) => (
+                    <div
+                      key={platform.id}
+                      className="solid-surface rounded-2xl p-4 border border-white/[0.08] space-y-2"
                     >
-                      Sign In
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => go('/register')}
-                      className="w-full py-2.5 rounded-xl bg-white text-[#0b0d12] text-sm font-semibold cursor-pointer"
+                      <div className="flex items-center gap-2.5">
+                        <PlatformIcon service={platform.id} size={22} />
+                        <span className="text-sm font-semibold text-white">{platform.name}</span>
+                      </div>
+                      <p className="text-xs text-white/62 leading-relaxed">{platform.notes}</p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {/* Verified AI Providers & Video Understanding */}
+              <section className="space-y-5">
+                <div className="max-w-2xl space-y-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/50">
+                    Hybrid AI Capabilities
+                  </p>
+                  <h2 className="text-2xl sm:text-3xl font-semibold text-white tracking-tight">
+                    Clear separation between text generation and real video analysis.
+                  </h2>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                  {AI_CAPABILITY_CARDS.map((card) => (
+                    <div
+                      key={card.name}
+                      className="frosted-glass rounded-3xl p-6 border border-white/[0.12] flex flex-col gap-3"
                     >
-                      Create Account
-                    </button>
-                  </>
-                )}
-              </div>
-            </motion.div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-white/50">
+                          {card.mode}
+                        </span>
+                        <Sparkles className="w-4 h-4 text-white/65" />
+                      </div>
+                      <h3 className="text-lg font-semibold text-white">{card.name}</h3>
+                      <p className="text-xs font-medium text-emerald-300">{card.capabilities}</p>
+                      <p className="text-xs text-white/55">{card.videoSupport}</p>
+                      <p className="text-xs sm:text-sm text-white/70 leading-relaxed mt-auto pt-2 border-t border-white/[0.08]">
+                        {card.notes}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {/* Mobile & Coming Soon Android Section */}
+              <section className="frosted-glass rounded-[28px] border border-white/[0.12] p-6 sm:p-10 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+                <div className="lg:col-span-8 space-y-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/50">
+                    Mobile Access
+                  </p>
+                  <h2 className="text-2xl sm:text-3xl font-semibold text-white tracking-tight">
+                    Works on mobile browsers today. Android app coming soon.
+                  </h2>
+                  <p className="text-sm sm:text-base text-white/70 leading-relaxed">
+                    Access your queue, analytics, and settings cleanly from iOS and Android browsers or install the Progressive Web App directly to your home screen. A signed Android release APK / Play Store distribution is actively in progress and tracked on our public roadmap.
+                  </p>
+                </div>
+                <div className="lg:col-span-4 flex flex-col sm:flex-row lg:flex-col gap-3 lg:items-end">
+                  <button
+                    type="button"
+                    onClick={() => go('/roadmap')}
+                    className="inline-flex items-center justify-center gap-2 rounded-2xl px-5 py-3 text-sm font-semibold bg-white text-[#0C0D10] hover:bg-white/90 transition-colors cursor-pointer"
+                  >
+                    <Smartphone className="w-4 h-4" />
+                    <span>View Release Roadmap</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => go('/faq')}
+                    className="inline-flex items-center justify-center gap-2 rounded-2xl px-5 py-3 text-sm font-medium bg-white/[0.08] border border-white/[0.14] text-white hover:bg-white/[0.14] transition-colors cursor-pointer"
+                  >
+                    <HelpCircle className="w-4 h-4" />
+                    <span>Read Mobile FAQ</span>
+                  </button>
+                </div>
+              </section>
+            </>
           )}
-        </AnimatePresence>
-      </header>
 
-      {/* Main Content */}
-      <main className="flex-1 px-4 sm:px-6 py-8 sm:py-12">
-        <div className="max-w-7xl mx-auto">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={slug}
-              initial={effectiveReduceMotion ? undefined : { opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
-              transition={{ duration: 0.2 }}
-            >
-              <SectionRenderer
-                sections={page.sections}
-                theme={activeTheme}
-                reduceMotion={effectiveReduceMotion}
-                onNavigate={go}
-              />
-            </motion.div>
-          </AnimatePresence>
-        </div>
-      </main>
+          {/* Features Deep Breakdown */}
+          {slug === 'features' && (
+            <>
+              <section className="frosted-glass rounded-[28px] border border-white/[0.12] p-6 sm:p-10 space-y-6">
+                <div className="max-w-2xl space-y-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/50">
+                    Supported Social Networks
+                  </p>
+                  <h2 className="text-2xl sm:text-3xl font-semibold text-white">
+                    Channels verified against Buffer GraphQL
+                  </h2>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  {VERIFIED_BUFFER_PLATFORMS.map((platform) => (
+                    <div
+                      key={platform.id}
+                      className="solid-surface rounded-2xl p-4 border border-white/[0.08] space-y-2"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <PlatformIcon service={platform.id} size={22} />
+                        <span className="text-sm font-semibold text-white">{platform.name}</span>
+                      </div>
+                      <p className="text-xs text-white/62 leading-relaxed">{platform.notes}</p>
+                    </div>
+                  ))}
+                </div>
+              </section>
 
-      {/* Footer */}
-      <footer className="px-4 sm:px-6 pb-8 pt-6">
-        <div className="max-w-7xl mx-auto frosted-glass rounded-2xl border border-white/[0.12] px-6 sm:px-8 py-8 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
-          <div className="space-y-2 max-w-md">
-            <div className="flex items-center gap-2">
-              <div className="w-6 h-6 rounded-lg bg-white text-[#0b0d12] flex items-center justify-center text-xs font-bold">
-                A
+              <section className="frosted-glass rounded-[28px] border border-white/[0.12] p-6 sm:p-10 space-y-6">
+                <div className="flex flex-wrap items-end justify-between gap-4">
+                  <div className="max-w-2xl space-y-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/50">
+                      AI & Video Architecture
+                    </p>
+                    <h2 className="text-2xl sm:text-3xl font-semibold text-white">
+                      Honest capability split across providers
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => go('/docs/using-ai-title-generation')}
+                    className="text-xs font-medium text-white/75 hover:text-white cursor-pointer"
+                  >
+                    AI Title & Video Docs →
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                  {AI_CAPABILITY_CARDS.map((card) => (
+                    <div
+                      key={card.name}
+                      className="solid-surface rounded-2xl p-5 border border-white/[0.1] space-y-2.5"
+                    >
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-white/45">
+                        {card.mode}
+                      </p>
+                      <h3 className="text-base font-semibold text-white">{card.name}</h3>
+                      <p className="text-xs text-emerald-300 font-medium">{card.capabilities}</p>
+                      <p className="text-xs text-white/55">{card.videoSupport}</p>
+                      <p className="text-xs text-white/68 leading-relaxed pt-1">{card.notes}</p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <section className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div className="frosted-glass rounded-3xl p-6 border border-white/[0.12] space-y-3">
+                  <div className="flex items-center gap-2 text-emerald-300 text-xs font-semibold">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Available Today</span>
+                  </div>
+                  <h3 className="text-lg font-semibold text-white">Core Studio & Organization Workflows</h3>
+                  <ul className="space-y-2 text-xs sm:text-sm text-white/70">
+                    <li>• Guided 4-step upload wizard with next open Buffer slot calculation</li>
+                    <li>• Current-month published history import using verified sentAt timestamps</li>
+                    <li>• Multi-user organizations (Owner, Admin, Editor, Viewer) with expiring invite links</li>
+                    <li>• Cloud-synced Appearance Studio & Turso/IndexedDB custom wallpapers</li>
+                  </ul>
+                </div>
+
+                <div className="frosted-glass rounded-3xl p-6 border border-white/[0.12] space-y-3">
+                  <div className="flex items-center gap-2 text-amber-300 text-xs font-semibold">
+                    <Film className="w-4 h-4" />
+                    <span>Coming Soon</span>
+                  </div>
+                  <h3 className="text-lg font-semibold text-white">Upcoming Distribution & Billing Releases</h3>
+                  <ul className="space-y-2 text-xs sm:text-sm text-white/70">
+                    <li>• Signed Android APK & Google Play distribution (debug build pipeline already active)</li>
+                    <li>• Self-serve Stripe subscription activation once merchant price IDs are enabled</li>
+                    <li>• Extended multi-month analytics export reports</li>
+                  </ul>
+                  <button
+                    type="button"
+                    onClick={() => go('/suggestions')}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-white pt-1 cursor-pointer hover:underline"
+                  >
+                    <MessageSquarePlus className="w-3.5 h-3.5" />
+                    <span>Submit a feature suggestion</span>
+                  </button>
+                </div>
+              </section>
+            </>
+          )}
+
+          {/* Interactive Monthly / Yearly Pricing Matrix */}
+          {slug === 'pricing' && (
+            <PricingSection isAuthenticated={isAuthenticated} onNavigate={go} />
+          )}
+
+          {/* Contact Helpful Quick Links */}
+          {slug === 'contact' && (
+            <section className="frosted-glass rounded-3xl border border-white/[0.12] p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-white">Looking for self-serve answers or want to suggest a feature?</p>
+                <p className="text-xs text-white/65">
+                  Browse step-by-step documentation, read our FAQ, or submit product suggestions directly.
+                </p>
               </div>
-              <span className="text-sm font-semibold text-white">{settings.brandName}</span>
-            </div>
-            <p className="text-xs text-white/60 leading-relaxed">{settings.footerNote}</p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            {settings.navLinks.map((link) => (
-              <button
-                key={link.id}
-                type="button"
-                onClick={() => go(link.href)}
-                className="text-xs font-medium text-white/65 hover:text-white transition-colors cursor-pointer"
-              >
-                {link.label}
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => go('/privacy')}
-              className="text-xs font-medium text-white/55 hover:text-white transition-colors cursor-pointer"
-            >
-              Privacy Policy
-            </button>
-            <button
-              type="button"
-              onClick={() => go('/terms')}
-              className="text-xs font-medium text-white/55 hover:text-white transition-colors cursor-pointer"
-            >
-              Terms of Service
-            </button>
-          </div>
-        </div>
-      </footer>
-    </div>
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => go('/docs')}
+                  className="px-4 py-2 rounded-xl bg-white/[0.08] border border-white/[0.14] text-xs font-medium text-white hover:bg-white/[0.14] cursor-pointer"
+                >
+                  Docs
+                </button>
+                <button
+                  type="button"
+                  onClick={() => go('/faq')}
+                  className="px-4 py-2 rounded-xl bg-white/[0.08] border border-white/[0.14] text-xs font-medium text-white hover:bg-white/[0.14] cursor-pointer"
+                >
+                  FAQ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => go('/suggestions')}
+                  className="px-4 py-2 rounded-xl bg-white text-[#0C0D10] text-xs font-semibold hover:bg-white/90 cursor-pointer"
+                >
+                  Suggestions
+                </button>
+              </div>
+            </section>
+          )}
+        </motion.div>
+      </AnimatePresence>
+    </WebsiteLayout>
   );
 };

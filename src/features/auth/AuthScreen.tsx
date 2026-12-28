@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -11,11 +12,10 @@ import {
 } from 'lucide-react';
 import { AuthSnapshot } from '../../types';
 import {
+  BackendConnectionStatus,
   completePasswordReset,
-  getRuntimeInfo,
   loginWithEmail,
   requestPasswordReset,
-  testAndSaveBackendUrl,
 } from '../../services/studioApi';
 import { useAppearance } from '../../context/AppearanceContext';
 import { LiquidGlassSurface } from '../../components/LiquidGlassSurface';
@@ -29,6 +29,8 @@ type AuthMode = 'login' | 'register' | 'forgot' | 'reset';
 
 interface AuthScreenProps {
   backendReachable: boolean;
+  backendStatus?: BackendConnectionStatus;
+  backendError?: string | null;
   needsAdminBootstrap: boolean;
   initialResetToken?: string | null;
   initialMode?: 'login' | 'register';
@@ -41,6 +43,8 @@ interface AuthScreenProps {
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   backendReachable,
+  backendStatus,
+  backendError,
   needsAdminBootstrap,
   initialResetToken = null,
   initialMode,
@@ -68,9 +72,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
-  const [showServerPanel, setShowServerPanel] = useState(!backendReachable);
-  const [backendUrlInput, setBackendUrlInput] = useState(() => getRuntimeInfo().backendUrl);
-  const [isTestingBackend, setIsTestingBackend] = useState(false);
+  const [isRetryingBackend, setIsRetryingBackend] = useState(false);
+
+  const effectiveBackendStatus: BackendConnectionStatus = backendReachable
+    ? 'connected'
+    : backendStatus || 'unreachable';
 
   useEffect(() => {
     if (initialResetToken) {
@@ -81,12 +87,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialResetToken, initialMode]);
-
-  useEffect(() => {
-    if (!backendReachable) {
-      setShowServerPanel(true);
-    }
-  }, [backendReachable]);
 
   const switchMode = (next: AuthMode, prefillEmail?: string) => {
     setMode(next);
@@ -133,20 +133,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     );
   }
 
-  const handleTestBackend = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsTestingBackend(true);
+  const handleRetryBackend = async () => {
+    setIsRetryingBackend(true);
     setErrorMsg(null);
     setInfoMsg(null);
-    const res = await testAndSaveBackendUrl(backendUrlInput);
-    setIsTestingBackend(false);
-    if (!res.success) {
-      setErrorMsg(res.error || 'Could not reach the studio backend URL.');
-      return;
+    try {
+      await onBackendConnected();
+    } finally {
+      setIsRetryingBackend(false);
     }
-    setInfoMsg('Connected to AutoBuffer backend server.');
-    setShowServerPanel(false);
-    await onBackendConnected();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -155,8 +150,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setInfoMsg(null);
 
     if (!backendReachable) {
-      setShowServerPanel(true);
-      setErrorMsg('Connect a Studio backend server URL first to sign in.');
+      setErrorMsg(
+        effectiveBackendStatus === 'misconfigured'
+          ? 'This deployment is missing its configured backend URL. Please contact the site administrator.'
+          : 'The studio backend is currently unavailable. Please retry in a moment.'
+      );
       return;
     }
 
@@ -215,19 +213,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           <span />
         )}
 
-        <button
-          type="button"
-          onClick={() => setShowServerPanel((v) => !v)}
-          className="text-[12px] font-medium text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-        >
-          {backendReachable ? 'Server' : 'Connect Backend'}
-        </button>
+        <span />
       </header>
 
       {/* Vertically & Horizontally Centered Compact Login Panel */}
       <main className="flex-1 flex items-center justify-center py-6">
         <div className="w-full max-w-[380px] space-y-4">
-          {showServerPanel && (
+          {!backendReachable && (
             <LiquidGlassSurface
               material="frosted"
               enabled={appearance.enableLiquidGlass}
@@ -235,37 +227,36 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               elevated
               className="p-4"
             >
-              <form onSubmit={handleTestBackend} className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12px] font-semibold text-[var(--text-primary)]">
-                    Studio Backend URL
-                  </span>
-                  <span className="text-[11px] text-[var(--text-tertiary)]">
-                    {backendReachable ? 'Online' : 'Required'}
-                  </span>
+              <div role="alert" className="space-y-3">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-[var(--semantic-amber)] shrink-0 mt-0.5" />
+                  <div className="space-y-1 min-w-0">
+                    <p className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      {effectiveBackendStatus === 'misconfigured'
+                        ? 'Backend Configuration Required'
+                        : 'Backend Temporarily Unavailable'}
+                    </p>
+                    <p className="text-[11.5px] text-[var(--text-secondary)] leading-relaxed">
+                      {backendError ||
+                        (effectiveBackendStatus === 'misconfigured'
+                          ? 'This deployment is missing its canonical backend API URL (VITE_API_BASE_URL). A site administrator must configure it in deployment settings and rebuild.'
+                          : 'The configured studio backend server did not respond. It may be starting up or temporarily offline.')}
+                    </p>
+                  </div>
                 </div>
-                <div className="flex gap-2">
-                  <LiquidGlassInput
-                    type="url"
-                    isLight={isLight}
-                    liquidGlass={appearance.enableLiquidGlass}
-                    value={backendUrlInput}
-                    onChange={(e) => setBackendUrlInput(e.target.value)}
-                    placeholder="https://your-autobuffer-api.onrender.com"
-                    containerClassName="flex-1"
-                  />
-                  <LiquidGlassButton
-                    type="submit"
-                    variant="secondary"
-                    size="sm"
-                    isLight={isLight}
-                    liquidGlass={appearance.enableLiquidGlass}
-                    disabled={isTestingBackend}
-                  >
-                    {isTestingBackend ? 'Testing…' : 'Connect'}
-                  </LiquidGlassButton>
-                </div>
-              </form>
+                <LiquidGlassButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  isLight={isLight}
+                  liquidGlass={appearance.enableLiquidGlass}
+                  disabled={isRetryingBackend}
+                  onClick={handleRetryBackend}
+                  icon={<RefreshCw className={`w-3.5 h-3.5 ${isRetryingBackend ? 'animate-spin' : ''}`} />}
+                >
+                  {isRetryingBackend ? 'Checking…' : 'Retry Connection'}
+                </LiquidGlassButton>
+              </div>
             </LiquidGlassSurface>
           )}
 
@@ -447,7 +438,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   size="lg"
                   isLight={isLight}
                   liquidGlass={appearance.enableLiquidGlass}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || !backendReachable}
                   className="w-full"
                   icon={
                     isSubmitting ? (

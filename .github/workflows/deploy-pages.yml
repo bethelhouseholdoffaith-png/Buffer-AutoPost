@@ -38,6 +38,14 @@ jobs:
             npm install
           fi
 
+      - name: Check canonical backend API URL variable
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+        run: |
+          if [ -z "${VITE_API_BASE_URL:-}" ]; then
+            echo "::warning::Repository variable VITE_API_BASE_URL is not set. Static GitHub Pages builds require VITE_API_BASE_URL to connect to the deployed backend API (set it under Settings -> Secrets and variables -> Actions -> Variables)."
+          fi
+
       - name: Build static site for GitHub Pages
         env:
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}

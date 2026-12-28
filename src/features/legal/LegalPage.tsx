@@ -30,7 +30,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
 
   useEffect(() => {
-    document.title = `${doc.title} — AutoBuffer Studio`;
+    document.title = `${doc.title} — BufferPlus`;
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, [doc.title]);
 

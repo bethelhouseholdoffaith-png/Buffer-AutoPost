@@ -168,3 +168,105 @@ export interface SavedAppearancePreset {
   createdAt: number;
   settings: Record<string, unknown>;
 }
+
+// ==========================================
+// BufferPlus Website, Contact, Suggestions, Billing, Docs & Roadmap
+// ==========================================
+
+export type ContactCategory = 'general' | 'technical' | 'bug' | 'billing' | 'feature';
+
+export type SuggestionCategory = 'feature' | 'integration' | 'ai' | 'mobile' | 'ui' | 'other';
+
+export type BillingPlanId = 'free' | 'creator' | 'pro' | 'business';
+
+export type BillingInterval = 'monthly' | 'yearly';
+
+export interface BillingPlanConfig {
+  id: BillingPlanId;
+  name: string;
+  summary: string;
+  monthlyPriceUsd: number | null;
+  yearlyPriceUsd: number | null;
+  priceLabelMonthly: string;
+  priceLabelYearly: string;
+  trialDays: number | null;
+  billingType: 'free' | 'subscription' | 'custom';
+  highlighted?: boolean;
+  ctaLabel: string;
+  ctaHref: string;
+  features: string[];
+  clarificationNote?: string;
+}
+
+export interface BillingComparisonRow {
+  feature: string;
+  category: string;
+  free: string;
+  creator: string;
+  pro: string;
+  business: string;
+}
+
+export type RoadmapStatus = 'completed' | 'in_progress' | 'planned' | 'considering';
+
+export interface RoadmapItem {
+  id: string;
+  title: string;
+  summary: string;
+  status: RoadmapStatus;
+  area: 'Publishing' | 'Analytics' | 'AI Tools' | 'Mobile' | 'Teams' | 'Platform';
+}
+
+export interface PublicCapabilitiesPayload {
+  brand: {
+    name: string;
+    tagline: string;
+  };
+  supportedPlatforms: Array<{
+    id: string;
+    name: string;
+    notes: string;
+  }>;
+  aiCapabilities: {
+    cloudflareTextConfigured: boolean;
+    cloudflareTextModel: string;
+    videoUnderstandingProvider: string;
+    videoUnderstandingRequirement: string;
+    titleStudioProviders: Array<{
+      id: string;
+      name: string;
+      keySource: 'server-hosted' | 'byok';
+      supportsVideoFiles: boolean;
+      supportsTextTitles: boolean;
+      notes: string;
+    }>;
+  };
+  mobile: {
+    pwaLive: boolean;
+    androidAppStatus: 'coming_soon';
+    androidBuildNotes: string;
+  };
+  billing: {
+    providerConfigured: boolean;
+    providerName: 'stripe' | 'unconfigured';
+    trialDays: number;
+    pricingOrderNotice: string;
+    plans: BillingPlanConfig[];
+    comparison: BillingComparisonRow[];
+  };
+  roadmap: RoadmapItem[];
+}
+
+export interface DocArticle {
+  slug: string;
+  title: string;
+  category: 'Getting Started' | 'Scheduling & Calendar' | 'AI & Video' | 'Account & Support';
+  summary: string;
+  readTime: string;
+  steps?: string[];
+  sections: Array<{
+    heading: string;
+    body: string[];
+    bullets?: string[];
+  }>;
+}

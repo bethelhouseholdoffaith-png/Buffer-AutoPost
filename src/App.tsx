@@ -21,6 +21,10 @@ import { SocialAccountsView } from './components/SocialAccountsView';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { AdminDashboard } from './features/admin/AdminDashboard';
 import { PublicWebsite } from './features/website/PublicWebsite';
+import { DocsPage } from './features/website/DocsPage';
+import { RoadmapPage } from './features/website/RoadmapPage';
+import { SuggestionsPage } from './features/website/SuggestionsPage';
+import { FaqPage } from './features/website/FaqPage';
 import { LegalPage } from './features/legal/LegalPage';
 import { InviteAcceptPage } from './features/organizations/InviteAcceptPage';
 import { OrganizationSettingsModal } from './features/organizations/OrganizationSettingsModal';
@@ -60,6 +64,7 @@ import {
   logoutSession,
   markWelcomeAnimationSeen,
   saveCloudPreferences,
+  BackendConnectionStatus,
   scrubLegacyBrowserSecrets,
   updateBufferPostRemote,
   updateCloudPost,
@@ -145,6 +150,8 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
   // Authentication & SPA Routing State
   const [authLoaded, setAuthLoaded] = useState(false);
   const [backendReachable, setBackendReachable] = useState(true);
+  const [backendStatus, setBackendStatus] = useState<BackendConnectionStatus>('connected');
+  const [backendError, setBackendError] = useState<string | null>(null);
   const [needsAdminBootstrap, setNeedsAdminBootstrap] = useState(false);
   const [initialResetToken, setInitialResetToken] = useState<string | null>(() =>
     readResetTokenFromUrl()
@@ -242,7 +249,13 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
           setActiveTab(dashboardTabToStudioTab(next.tab));
         }
       }
-      if (next.kind === 'public') {
+      if (
+        next.kind === 'public' ||
+        next.kind === 'docs' ||
+        next.kind === 'roadmap' ||
+        next.kind === 'suggestions' ||
+        next.kind === 'faq'
+      ) {
         window.scrollTo({ top: 0, behavior: 'auto' });
       }
     };
@@ -379,6 +392,8 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
   const bootSession = useCallback(async () => {
     const snap = await fetchCurrentSession();
     setBackendReachable(snap.backendReachable);
+    setBackendStatus(snap.backendStatus);
+    setBackendError(snap.backendError || null);
     setNeedsAdminBootstrap(Boolean(snap.needsAdminBootstrap));
 
     if (snap.authenticated && snap.user) {
@@ -754,10 +769,97 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
           initial={effectiveReduceMotion ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
-          transition={{ duration: effectiveReduceMotion ? 0.1 : 0.52, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: effectiveReduceMotion ? 0.1 : 0.42, ease: [0.22, 1, 0.36, 1] }}
         >
           <PublicWebsite
             slug={route.slug}
+            isAuthenticated={Boolean(authUser)}
+            userDisplayName={authUser?.displayName}
+            userEmail={authUser?.email}
+            onNavigate={navigateToPath}
+          />
+        </motion.div>
+      </AnimatePresence>
+    );
+  }
+
+  // Documentation Portal (/docs, /docs/:slug)
+  if (route.kind === 'docs' && !initialResetToken) {
+    return (
+      <AnimatePresence mode="wait">
+        <motion.div
+          key="route-docs"
+          initial={effectiveReduceMotion ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
+          transition={{ duration: effectiveReduceMotion ? 0.1 : 0.35, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <DocsPage
+            docSlug={route.docSlug}
+            isAuthenticated={Boolean(authUser)}
+            userDisplayName={authUser?.displayName}
+            onNavigate={navigateToPath}
+          />
+        </motion.div>
+      </AnimatePresence>
+    );
+  }
+
+  // Public Roadmap (/roadmap)
+  if (route.kind === 'roadmap' && !initialResetToken) {
+    return (
+      <AnimatePresence mode="wait">
+        <motion.div
+          key="route-roadmap"
+          initial={effectiveReduceMotion ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
+          transition={{ duration: effectiveReduceMotion ? 0.1 : 0.35, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <RoadmapPage
+            isAuthenticated={Boolean(authUser)}
+            userDisplayName={authUser?.displayName}
+            onNavigate={navigateToPath}
+          />
+        </motion.div>
+      </AnimatePresence>
+    );
+  }
+
+  // Product Suggestions (/suggestions)
+  if (route.kind === 'suggestions' && !initialResetToken) {
+    return (
+      <AnimatePresence mode="wait">
+        <motion.div
+          key="route-suggestions"
+          initial={effectiveReduceMotion ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
+          transition={{ duration: effectiveReduceMotion ? 0.1 : 0.35, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <SuggestionsPage
+            isAuthenticated={Boolean(authUser)}
+            userDisplayName={authUser?.displayName}
+            userEmail={authUser?.email}
+            onNavigate={navigateToPath}
+          />
+        </motion.div>
+      </AnimatePresence>
+    );
+  }
+
+  // Frequently Asked Questions (/faq)
+  if (route.kind === 'faq' && !initialResetToken) {
+    return (
+      <AnimatePresence mode="wait">
+        <motion.div
+          key="route-faq"
+          initial={effectiveReduceMotion ? false : { opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={effectiveReduceMotion ? undefined : { opacity: 0 }}
+          transition={{ duration: effectiveReduceMotion ? 0.1 : 0.35, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <FaqPage
             isAuthenticated={Boolean(authUser)}
             userDisplayName={authUser?.displayName}
             onNavigate={navigateToPath}
@@ -814,6 +916,8 @@ function AppWorkspace({ authUser, setAuthUser, setCloudAppearance }: AppWorkspac
         >
           <AuthScreen
             backendReachable={backendReachable}
+            backendStatus={backendStatus}
+            backendError={backendError}
             needsAdminBootstrap={needsAdminBootstrap}
             initialResetToken={initialResetToken}
             initialMode={route.kind === 'register' ? 'register' : 'login'}

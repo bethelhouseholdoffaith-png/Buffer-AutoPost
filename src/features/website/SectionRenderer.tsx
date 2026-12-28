@@ -134,28 +134,55 @@ const ContactFormBlock: React.FC<{
   section: WebsiteSection;
   accentColor: string;
   previewMode?: boolean;
-}> = ({ section, accentColor, previewMode }) => {
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  defaultEmail?: string;
+  defaultName?: string;
+}> = ({ section, accentColor, previewMode, defaultEmail = '', defaultName = '' }) => {
+  const initialCategory = (() => {
+    if (typeof window === 'undefined') return 'general' as const;
+    const raw = new URLSearchParams(window.location.search).get('category')?.toLowerCase();
+    if (raw === 'technical' || raw === 'bug' || raw === 'billing' || raw === 'feature') {
+      return raw;
+    }
+    return 'general' as const;
+  })();
+
+  const [name, setName] = useState(defaultName);
+  const [email, setEmail] = useState(defaultEmail);
+  const [category, setCategory] = useState<'general' | 'technical' | 'bug' | 'billing' | 'feature'>(
+    initialCategory
+  );
+  const [subject, setSubject] = useState('');
   const [company, setCompany] = useState('');
   const [message, setMessage] = useState('');
+  const [honeypot, setHoneypot] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (previewMode) {
-      setFeedback({ kind: 'ok', text: 'Preview mode: messages are sent when viewing the live site.' });
+      setFeedback({ kind: 'ok', text: 'Preview mode: messages are saved when viewing the live site.' });
       return;
     }
     setSubmitting(true);
     setFeedback(null);
     try {
-      const res = await submitContactForm({ name, email, company, message });
+      const res = await submitContactForm({
+        name,
+        email,
+        category,
+        subject,
+        company,
+        message,
+        website: honeypot,
+      });
       if (res.success) {
-        setFeedback({ kind: 'ok', text: res.message || 'Thanks—your message has been sent.' });
-        setName('');
-        setEmail('');
+        const refText = res.id ? ` Reference ID: ${res.id.slice(0, 8)}.` : '';
+        setFeedback({
+          kind: 'ok',
+          text: `${res.message || 'Your message has been saved.'}${refText}`,
+        });
+        setSubject('');
         setCompany('');
         setMessage('');
       } else {
@@ -172,19 +199,39 @@ const ContactFormBlock: React.FC<{
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
       <div className="lg:col-span-5 space-y-4">
         {section.eyebrow && (
-          <p className="text-xs font-semibold uppercase tracking-[0.2em]" style={{ color: accentColor }}>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-white/55">
             {section.eyebrow}
           </p>
         )}
         <h2 className="text-3xl sm:text-4xl font-semibold text-white leading-tight">{section.heading}</h2>
         {section.subheading && <p className="text-base text-white/72 leading-relaxed">{section.subheading}</p>}
         {section.body && <p className="text-sm text-white/60 leading-relaxed pt-1">{section.body}</p>}
+        <div className="solid-surface rounded-2xl p-4 space-y-2 border border-white/[0.1] text-xs text-white/65">
+          <p className="font-semibold text-white/85">How support requests are handled</p>
+          <p className="leading-relaxed">
+            Every valid inquiry is stored in the BufferPlus database for admin review. Direct email notifications dispatch when server mail delivery is configured.
+          </p>
+        </div>
       </div>
 
       <form
         onSubmit={handleSubmit}
         className="lg:col-span-7 frosted-glass rounded-3xl p-6 sm:p-8 border border-white/[0.15] space-y-4 shadow-[0_24px_60px_rgba(0,0,0,0.35)]"
       >
+        {/* Honeypot anti-spam trap */}
+        <div className="hidden" aria-hidden="true">
+          <label>
+            Website
+            <input
+              type="text"
+              tabIndex={-1}
+              autoComplete="off"
+              value={honeypot}
+              onChange={(e) => setHoneypot(e.target.value)}
+            />
+          </label>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <label className="space-y-1.5 block">
             <span className="text-xs font-medium text-white/75">Name</span>
@@ -195,11 +242,11 @@ const ContactFormBlock: React.FC<{
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Your name"
-              className="w-full rounded-xl bg-black/30 border border-white/15 px-3.5 py-2.5 text-sm text-white placeholder-white/35 focus:outline-none focus:border-[#0A84FF]/70 transition-colors"
+              className="w-full rounded-xl bg-black/30 border border-white/15 px-3.5 py-2.5 text-sm text-white placeholder-white/35 focus:outline-none focus:border-white/50 transition-colors"
             />
           </label>
           <label className="space-y-1.5 block">
-            <span className="text-xs font-medium text-white/75">Email</span>
+            <span className="text-xs font-medium text-white/75">Reply Email</span>
             <input
               type="email"
               required
@@ -207,20 +254,54 @@ const ContactFormBlock: React.FC<{
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@company.com"
-              className="w-full rounded-xl bg-black/30 border border-white/15 px-3.5 py-2.5 text-sm text-white placeholder-white/35 focus:outline-none focus:border-[#0A84FF]/70 transition-colors"
+              className="w-full rounded-xl bg-black/30 border border-white/15 px-3.5 py-2.5 text-sm text-white placeholder-white/35 focus:outline-none focus:border-white/50 transition-colors"
+            />
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <label className="space-y-1.5 block">
+            <span className="text-xs font-medium text-white/75">Category</span>
+            <select
+              value={category}
+              onChange={(e) =>
+                setCategory(
+                  e.target.value as 'general' | 'technical' | 'bug' | 'billing' | 'feature'
+                )
+              }
+              className="w-full rounded-xl bg-black/40 border border-white/15 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-white/50 transition-colors"
+            >
+              <option value="general">General question</option>
+              <option value="technical">Technical support</option>
+              <option value="bug">Bug report</option>
+              <option value="billing">Billing question</option>
+              <option value="feature">Feature request</option>
+            </select>
+          </label>
+
+          <label className="space-y-1.5 block">
+            <span className="text-xs font-medium text-white/75">Organization (optional)</span>
+            <input
+              type="text"
+              maxLength={120}
+              value={company}
+              onChange={(e) => setCompany(e.target.value)}
+              placeholder="Studio, team, or brand"
+              className="w-full rounded-xl bg-black/30 border border-white/15 px-3.5 py-2.5 text-sm text-white placeholder-white/35 focus:outline-none focus:border-white/50 transition-colors"
             />
           </label>
         </div>
 
         <label className="space-y-1.5 block">
-          <span className="text-xs font-medium text-white/75">Organization (optional)</span>
+          <span className="text-xs font-medium text-white/75">Subject</span>
           <input
             type="text"
-            maxLength={120}
-            value={company}
-            onChange={(e) => setCompany(e.target.value)}
-            placeholder="Studio, team, or brand name"
-            className="w-full rounded-xl bg-black/30 border border-white/15 px-3.5 py-2.5 text-sm text-white placeholder-white/35 focus:outline-none focus:border-[#0A84FF]/70 transition-colors"
+            required
+            maxLength={140}
+            value={subject}
+            onChange={(e) => setSubject(e.target.value)}
+            placeholder="Brief summary of your question or issue"
+            className="w-full rounded-xl bg-black/30 border border-white/15 px-3.5 py-2.5 text-sm text-white placeholder-white/35 focus:outline-none focus:border-white/50 transition-colors"
           />
         </label>
 
@@ -229,16 +310,17 @@ const ContactFormBlock: React.FC<{
           <textarea
             required
             rows={4}
-            maxLength={2500}
+            maxLength={3000}
             value={message}
             onChange={(e) => setMessage(e.target.value)}
-            placeholder="Tell us what you’re working on or ask a question about AutoBuffer Studio..."
-            className="w-full rounded-xl bg-black/30 border border-white/15 px-3.5 py-2.5 text-sm text-white placeholder-white/35 focus:outline-none focus:border-[#0A84FF]/70 transition-colors resize-y"
+            placeholder="Share details, relevant steps, or questions about BufferPlus..."
+            className="w-full rounded-xl bg-black/30 border border-white/15 px-3.5 py-2.5 text-sm text-white placeholder-white/35 focus:outline-none focus:border-white/50 transition-colors resize-y"
           />
         </label>
 
         {feedback && (
           <div
+            role="status"
             className={`rounded-xl px-4 py-3 text-sm flex items-center gap-2.5 border ${
               feedback.kind === 'ok'
                 ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200'
@@ -253,8 +335,7 @@ const ContactFormBlock: React.FC<{
         <button
           type="submit"
           disabled={submitting}
-          className="inline-flex items-center justify-center gap-2 rounded-2xl px-6 py-3 text-sm font-semibold text-white border border-white/25 shadow-[0_12px_30px_rgba(10,132,255,0.32)] hover:brightness-110 active:scale-[0.98] transition-all disabled:opacity-60 cursor-pointer"
-          style={{ backgroundColor: accentColor }}
+          className="inline-flex items-center justify-center gap-2 rounded-2xl px-6 py-3 text-sm font-semibold text-[#0C0D10] bg-white hover:bg-white/90 active:scale-[0.98] transition-all disabled:opacity-60 cursor-pointer"
         >
           <Send className="w-4 h-4" />
           <span>{submitting ? 'Sending...' : 'Send Message'}</span>
@@ -302,6 +383,8 @@ export interface SectionRendererProps {
   previewMode?: boolean;
   selectedSectionId?: string | null;
   onSelectSection?: (id: string) => void;
+  defaultEmail?: string;
+  defaultName?: string;
 }
 
 export const SectionRenderer: React.FC<SectionRendererProps> = ({
@@ -312,6 +395,8 @@ export const SectionRenderer: React.FC<SectionRendererProps> = ({
   previewMode = false,
   selectedSectionId,
   onSelectSection,
+  defaultEmail,
+  defaultName,
 }) => {
   const defaultAccent = theme?.accentColor || '#0A84FF';
   const headingFont = getHeadingFontClass(theme);
@@ -712,7 +797,13 @@ export const SectionRenderer: React.FC<SectionRendererProps> = ({
             )}
 
             {section.type === 'contact_form' && (
-              <ContactFormBlock section={section} accentColor={accent} previewMode={previewMode} />
+              <ContactFormBlock
+                section={section}
+                accentColor={accent}
+                previewMode={previewMode}
+                defaultEmail={defaultEmail}
+                defaultName={defaultName}
+              />
             )}
           </motion.section>
         );

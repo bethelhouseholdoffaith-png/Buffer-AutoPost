@@ -150,7 +150,14 @@ const upload = multer({
   },
 });
 
-app.use(express.json({ limit: '5mb' }));
+app.use(
+  express.json({
+    limit: '5mb',
+    verify: (req: any, _res, buf) => {
+      req.rawBody = buf;
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 
 // Optional explicit allowlisted CORS for pairing a GitHub Pages UI with a hosted Studio backend

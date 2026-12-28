@@ -14,7 +14,7 @@ AutoBuffer uses **Capacitor** (`@capacitor/android`) to package the React SPA in
 
 The repository includes `.github/workflows/android-apk.yml` which builds a downloadable Debug APK automatically on `main` pushes or manual dispatch (`workflow_dispatch`):
 
-1. Set optional repository variable `VITE_API_BASE_URL` (e.g. `https://your-autobuffer-api.onrender.com`) in **Settings → Secrets and variables → Actions → Variables** so new installs connect automatically without typing the backend URL.
+1. Set repository variable `VITE_API_BASE_URL` to your deployed HTTPS backend origin (e.g. `https://your-autobuffer-api.onrender.com`) in **Settings → Secrets and variables → Actions → Variables** so every APK install connects automatically to the canonical backend.
 2. Run **Actions → Build Android Debug APK → Run workflow**.
 3. Download `autobuffer-android-debug-apk` (`app-debug.apk`) from the workflow run artifacts.
 

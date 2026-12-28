@@ -1676,7 +1676,7 @@ export const UploadWizardModal: React.FC<UploadWizardModalProps> = ({
                     <p className="text-xs text-[#8e929c] max-w-xs mx-auto">"{activeTitle}"</p>
                     {scheduledLocallyOnly && (
                       <p className="text-[11px] text-[#7b808c] max-w-xs mx-auto">
-                        Static GitHub Pages mode: saved to your local studio calendar. Add a Studio Backend URL in Settings for remote Buffer sync.
+                        Saved to your studio calendar. Remote Buffer sync runs automatically when the configured backend is reachable.
                       </p>
                     )}
                   </div>

@@ -58,7 +58,6 @@ import {
   resolveStudioBackend,
   saveCloudPreferences,
   searchOrganizationsPublic,
-  testAndSaveBackendUrl,
   updateOnboardingProgress,
 } from '../../services/studioApi';
 import { LEGAL_POLICY_VERSION } from '../legal/legalContent';
@@ -118,7 +117,7 @@ const STEP_META = [
   { step: 1, title: 'Your Name', label: 'Profile' },
   { step: 2, title: 'Email & Password', label: 'Account' },
   { step: 3, title: 'Business or Channel', label: 'Workspace' },
-  { step: 4, title: 'Backend Connection', label: 'Infrastructure' },
+  { step: 4, title: 'Server Connection', label: 'Connection' },
   { step: 5, title: 'Social Accounts', label: 'Buffer' },
   { step: 6, title: 'AI Providers', label: 'AI Setup' },
   { step: 7, title: 'Theme & Complete', label: 'Finish' },
@@ -197,13 +196,12 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
   const [inviteCodeInput, setInviteCodeInput] = useState(initialInviteCode || '');
   const [rejectedOrgIds, setRejectedOrgIds] = useState<string[]>([]);
 
-  // Step 4 Backend setup & auto-detection state
-  const [backendStatus, setBackendStatus] = useState<'checking' | 'connected' | 'unreachable'>(() =>
-    getRuntimeInfo().mode === 'backend' ? 'connected' : 'checking'
-  );
-  const [customBackendUrl, setCustomBackendUrl] = useState(() => getRuntimeInfo().backendUrl || '');
-  const [showCustomBackendInput, setShowCustomBackendInput] = useState(false);
-  const [isTestingBackend, setIsTestingBackend] = useState(false);
+  // Step 4 Backend verification state (canonical build-time config — no user URL entry)
+  const [backendStatus, setBackendStatus] = useState<
+    'checking' | 'connected' | 'unreachable' | 'misconfigured'
+  >(() => (getRuntimeInfo().mode === 'backend' ? 'connected' : 'checking'));
+  const [backendErrorDetail, setBackendErrorDetail] = useState<string | null>(null);
+  const [isRetryingBackend, setIsRetryingBackend] = useState(false);
 
   // Authenticated state during steps 5-7
   const [authedUser, setAuthedUser] = useState<AuthUser | null>(existingUser);
@@ -244,15 +242,17 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
     if (step !== 4) return;
     let active = true;
     setBackendStatus('checking');
+    setBackendErrorDetail(null);
     resolveStudioBackend()
       .then((res) => {
         if (!active) return;
-        setBackendStatus(res.connected ? 'connected' : 'unreachable');
-        if (res.backendUrl) setCustomBackendUrl(res.backendUrl);
+        setBackendStatus(res.connected ? 'connected' : res.status);
+        setBackendErrorDetail(res.error || null);
       })
       .catch(() => {
         if (!active) return;
         setBackendStatus('unreachable');
+        setBackendErrorDetail('Could not reach the studio backend server. Please retry.');
       });
     return () => {
       active = false;
@@ -294,23 +294,21 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
     return null;
   };
 
-  const handleTestCustomBackend = async () => {
-    if (isTestingBackend) return;
+  const handleRetryBackendCheck = async () => {
+    if (isRetryingBackend) return;
     setErrorMsg(null);
-    setIsTestingBackend(true);
+    setBackendErrorDetail(null);
+    setIsRetryingBackend(true);
+    setBackendStatus('checking');
     try {
-      const res = await testAndSaveBackendUrl(customBackendUrl);
-      if (res.success) {
-        setBackendStatus('connected');
-      } else {
-        setBackendStatus('unreachable');
-        setErrorMsg(res.error || 'Could not reach the specified backend URL.');
-      }
+      const res = await resolveStudioBackend();
+      setBackendStatus(res.connected ? 'connected' : res.status);
+      setBackendErrorDetail(res.error || null);
     } catch {
       setBackendStatus('unreachable');
-      setErrorMsg('Failed to test backend URL.');
+      setBackendErrorDetail('Could not reach the studio backend server. Please retry.');
     } finally {
-      setIsTestingBackend(false);
+      setIsRetryingBackend(false);
     }
   };
 
@@ -497,20 +495,24 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
       return;
     }
 
-    // Step 4: Backend availability & setup info -> creates backend account if needed & moves to Step 5
+    // Step 4: Verify configured backend connection -> creates backend account if needed & moves to Step 5
     if (step === 4) {
       setIsBusy(true);
       try {
         if (backendStatus !== 'connected') {
           const probe = await resolveStudioBackend();
           if (!probe.connected) {
-            setBackendStatus('unreachable');
+            setBackendStatus(probe.status);
+            setBackendErrorDetail(probe.error || null);
             setErrorMsg(
-              'Backend is currently unreachable. Connect your backend URL below or click Skip for now to finish appearance setup.'
+              probe.status === 'misconfigured'
+                ? 'This deployment is missing its configured backend URL (VITE_API_BASE_URL). Please ask the site administrator to update deployment settings.'
+                : 'The studio backend is currently unreachable. Wait a moment and click Retry Check.'
             );
             return;
           }
           setBackendStatus('connected');
+          setBackendErrorDetail(null);
         }
 
         const ok = await createBackendAccountIfNeeded();
@@ -519,7 +521,7 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
         await persistAuthStep(5, { companyName: companyName.trim() || undefined });
         goToStep(5);
       } catch {
-        setErrorMsg('Could not connect to studio server. Check your connection or skip for now.');
+        setErrorMsg('Could not connect to studio server. Please retry in a moment.');
       } finally {
         setIsBusy(false);
       }
@@ -1115,27 +1117,27 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                     </div>
                   )}
 
-                  {/* STEP 4: Backend Availability & Setup Info */}
+                  {/* STEP 4: Canonical Backend Connection Check */}
                   {step === 4 && (
                     <div className="space-y-4">
                       <div className="space-y-1.5">
                         <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-tertiary)]">
-                          Step 4 · Studio Infrastructure
+                          Step 4 · Account Sync
                         </span>
                         <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
-                          Backend service availability
+                          Connecting your workspace
                         </h1>
                         <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
-                          The AutoBuffer backend securely stores your encrypted API tokens, handles Buffer post scheduling, and runs server-side AI requests so private keys stay off your device.
+                          Your account, encrypted API tokens, and scheduled posts sync automatically through the studio server so you never have to configure a server address on each device.
                         </p>
                       </div>
 
-                      <div className="rounded-xl border border-[var(--divider-subtle)] bg-[var(--control-bg)] p-4 space-y-2.5">
+                      <div className="rounded-xl border border-[var(--divider-subtle)] bg-[var(--control-bg)] p-4 space-y-3">
                         <div className="flex items-center justify-between gap-3">
                           <div className="flex items-center gap-2.5">
                             <Server className="w-4 h-4 text-[var(--text-secondary)]" />
                             <span className="text-[13px] font-medium text-[var(--text-primary)]">
-                              Backend Status
+                              Studio Server
                             </span>
                           </div>
                           <span
@@ -1151,51 +1153,42 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                               ? 'Connected & Ready'
                               : backendStatus === 'checking'
                               ? 'Checking…'
-                              : 'Not Reachable'}
+                              : backendStatus === 'misconfigured'
+                              ? 'Configuration Required'
+                              : 'Temporarily Unavailable'}
                           </span>
                         </div>
 
                         <p className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
                           {backendStatus === 'connected'
-                            ? customBackendUrl
-                              ? `Connected to ${customBackendUrl}. Server credentials remain private on the server.`
-                              : 'Connected to the active same-origin studio server. No private server keys are needed here.'
-                            : 'No studio backend responded at the default address. You can point to your deployed Render/HTTPS backend URL below or skip for now.'}
+                            ? 'Ready to create your account and sync your workspace securely across browsers and devices.'
+                            : backendStatus === 'checking'
+                            ? 'Verifying connection to the configured studio server…'
+                            : backendErrorDetail ||
+                              (backendStatus === 'misconfigured'
+                                ? 'This site deployment is missing its backend API configuration (VITE_API_BASE_URL). Please ask the site administrator to set it and rebuild.'
+                                : 'The configured studio server did not respond. It may be starting up or temporarily offline.')}
                         </p>
 
-                        <button
-                          type="button"
-                          onClick={() => setShowCustomBackendInput((v) => !v)}
-                          className="text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline cursor-pointer"
-                        >
-                          {showCustomBackendInput ? 'Hide custom backend URL' : 'Configure custom backend URL'}
-                        </button>
-                      </div>
-
-                      {(showCustomBackendInput || backendStatus === 'unreachable') && (
-                        <div className="flex gap-2">
-                          <LiquidGlassInput
-                            type="url"
-                            isLight={isLight}
-                            liquidGlass={appearance.enableLiquidGlass}
-                            value={customBackendUrl}
-                            onChange={(e) => setCustomBackendUrl(e.target.value)}
-                            placeholder="https://your-autobuffer-api.onrender.com"
-                            containerClassName="flex-1"
-                          />
+                        {backendStatus !== 'connected' && backendStatus !== 'checking' && (
                           <LiquidGlassButton
                             type="button"
                             variant="secondary"
-                            size="md"
+                            size="sm"
                             isLight={isLight}
                             liquidGlass={appearance.enableLiquidGlass}
-                            disabled={isTestingBackend}
-                            onClick={handleTestCustomBackend}
+                            disabled={isRetryingBackend}
+                            onClick={handleRetryBackendCheck}
+                            icon={
+                              <RefreshCw
+                                className={`w-3.5 h-3.5 ${isRetryingBackend ? 'animate-spin' : ''}`}
+                              />
+                            }
                           >
-                            {isTestingBackend ? 'Testing…' : 'Test'}
+                            {isRetryingBackend ? 'Checking…' : 'Retry Check'}
                           </LiquidGlassButton>
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </div>
                   )}
 
@@ -1448,7 +1441,7 @@ export const AppleOnboardingWizard: React.FC<AppleOnboardingWizardProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2.5">
-                  {(step === 4 || step === 5 || step === 6) && (
+                  {(step === 5 || step === 6) && (
                     <LiquidGlassButton
                       variant="ghost"
                       size="md"

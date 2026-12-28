@@ -1,7 +1,18 @@
 import crypto from 'crypto';
 import type { Express, Request, Response } from 'express';
 import multer from 'multer';
+import { getPublicAiStatus } from './aiProvider.js';
 import { getClientIp, requireAdmin, requireAuth } from './authRoutes.js';
+import {
+  BILLING_PLANS,
+  getBillingProviderStatus,
+  getStripePriceIdForPlan,
+  PLAN_COMPARISON_ROWS,
+  PRICING_ORDER_NOTICE,
+  PUBLIC_ROADMAP_ITEMS,
+  VERIFIED_BUFFER_PLATFORMS,
+  verifyStripeWebhookSignature,
+} from './billingConfig.js';
 import { getDb, initDatabase, recordAuditLog } from './db.js';
 import { DEFAULT_SITE_SETTINGS, DEFAULT_WEBSITE_PAGES } from './defaultSiteContent.js';
 import {
@@ -11,13 +22,37 @@ import {
   sanitizeSiteSettings,
   sanitizeWebsitePageContent,
 } from './sanitize.js';
-import type { WebsitePageContent, WebsitePageSlug } from '../src/types/platform.js';
+import type {
+  BillingInterval,
+  BillingPlanId,
+  ContactCategory,
+  SuggestionCategory,
+  WebsitePageContent,
+  WebsitePageSlug,
+} from '../src/types/platform.js';
 
 const ASSET_MAX_BYTES = 1024 * 1024; // 1 MB Turso BLOB limit
 const assetUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: ASSET_MAX_BYTES },
 });
+
+const ALLOWED_CONTACT_CATEGORIES = new Set<ContactCategory>([
+  'general',
+  'technical',
+  'bug',
+  'billing',
+  'feature',
+]);
+
+const ALLOWED_SUGGESTION_CATEGORIES = new Set<SuggestionCategory>([
+  'feature',
+  'integration',
+  'ai',
+  'mobile',
+  'ui',
+  'other',
+]);
 
 function detectImageMime(buf: Buffer): 'image/png' | 'image/jpeg' | 'image/webp' | null {
   if (!buf || buf.length < 12) return null;
@@ -51,7 +86,7 @@ function detectImageMime(buf: Buffer): 'image/png' | 'image/jpeg' | 'image/webp'
   return null;
 }
 
-// Simple in-memory sliding window rate limiter for public contact form
+// Sliding window rate limiters for public forms
 const contactRateMap = new Map<string, number[]>();
 function allowContactSubmit(ip: string): boolean {
   const now = Date.now();
@@ -64,7 +99,70 @@ function allowContactSubmit(ip: string): boolean {
   return true;
 }
 
+const suggestionRateMap = new Map<string, number[]>();
+function allowSuggestionSubmit(ip: string): boolean {
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const maxReqs = 5;
+  const recent = (suggestionRateMap.get(ip) || []).filter((t) => now - t < windowMs);
+  if (recent.length >= maxReqs) return false;
+  recent.push(now);
+  suggestionRateMap.set(ip, recent);
+  return true;
+}
+
+async function dispatchSupportEmailViaResend(params: {
+  submissionId: string;
+  name: string;
+  email: string;
+  subject: string;
+  category: ContactCategory;
+  company: string;
+  message: string;
+}): Promise<{ configured: boolean; delivered: boolean }> {
+  const resendKey = (process.env.RESEND_API_KEY || '').trim();
+  const recipient = (process.env.SUPPORT_EMAIL_TO || '').trim();
+  const mailFrom = (process.env.MAIL_FROM || '').trim() || 'BufferPlus <onboarding@resend.dev>';
+
+  if (!resendKey || !recipient) {
+    return { configured: false, delivered: false };
+  }
+
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: mailFrom,
+        to: [recipient],
+        reply_to: params.email,
+        subject: `[BufferPlus ${params.category}] ${params.subject}`,
+        text: [
+          `Submission ID: ${params.submissionId}`,
+          `Category: ${params.category}`,
+          `From: ${params.name} <${params.email}>`,
+          params.company ? `Organization: ${params.company}` : '',
+          '',
+          params.message,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      }),
+    });
+    return { configured: true, delivered: res.ok };
+  } catch {
+    return { configured: true, delivered: false };
+  }
+}
+
 let websiteInitPromise: Promise<void> | null = null;
+
+export function resetWebsiteInitForTests(): void {
+  websiteInitPromise = null;
+}
 
 export async function initWebsiteSchema(): Promise<void> {
   if (websiteInitPromise) return websiteInitPromise;
@@ -124,7 +222,57 @@ export async function initWebsiteSchema(): Promise<void> {
         ip_address TEXT,
         created_at INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS website_suggestions (
+        id TEXT PRIMARY KEY,
+        user_id TEXT,
+        user_email TEXT,
+        title TEXT NOT NULL,
+        category TEXT NOT NULL,
+        description TEXT NOT NULL,
+        supporting_info TEXT,
+        status TEXT NOT NULL DEFAULT 'received',
+        ip_hash TEXT,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_website_suggestions_created
+        ON website_suggestions(created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS billing_subscriptions (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        organization_id TEXT,
+        provider TEXT NOT NULL,
+        customer_id TEXT,
+        subscription_id TEXT,
+        plan_id TEXT NOT NULL,
+        billing_interval TEXT NOT NULL DEFAULT 'monthly',
+        status TEXT NOT NULL,
+        trial_ends_at INTEGER,
+        current_period_end INTEGER,
+        cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_billing_subscriptions_user
+        ON billing_subscriptions(user_id, updated_at DESC);
     `);
+
+    const contactAlters = [
+      `ALTER TABLE contact_submissions ADD COLUMN subject TEXT`,
+      `ALTER TABLE contact_submissions ADD COLUMN category TEXT DEFAULT 'general'`,
+      `ALTER TABLE contact_submissions ADD COLUMN user_id TEXT`,
+      `ALTER TABLE contact_submissions ADD COLUMN email_delivered INTEGER NOT NULL DEFAULT 0`,
+    ];
+    for (const stmt of contactAlters) {
+      try {
+        await db.execute(stmt);
+      } catch {
+        // Column already exists
+      }
+    }
 
     const now = Date.now();
     await db.execute({
@@ -157,6 +305,50 @@ export async function initWebsiteSchema(): Promise<void> {
           args: [crypto.randomUUID(), slug, json, now],
         });
       }
+    }
+
+    // One-time safe migration updating untouched version-1 seed rows from AutoBuffer Studio -> BufferPlus
+    const migRes = await db.execute({
+      sql: `SELECT 1 FROM schema_migrations WHERE id = ? LIMIT 1`,
+      args: ['2026_12_bufferplus_rebrand_v1'],
+    });
+    if (migRes.rows.length === 0) {
+      const settingsRow = await db.execute({
+        sql: `SELECT published_json, draft_json FROM website_settings WHERE id = 1 LIMIT 1`,
+        args: [],
+      });
+      if (settingsRow.rows.length > 0) {
+        const pub = safeParseJson<any>(settingsRow.rows[0].published_json, {});
+        const draft = safeParseJson<any>(settingsRow.rows[0].draft_json, {});
+        if (pub.brandName === 'AutoBuffer Studio' && draft.brandName === 'AutoBuffer Studio') {
+          const settingsJson = JSON.stringify(DEFAULT_SITE_SETTINGS);
+          await db.execute({
+            sql: `UPDATE website_settings SET draft_json = ?, published_json = ?, updated_at = ?, published_at = ? WHERE id = 1`,
+            args: [settingsJson, settingsJson, now, now],
+          });
+        }
+      }
+
+      for (const slug of ALLOWED_PAGE_SLUGS) {
+        const rowRes = await db.execute({
+          sql: `SELECT current_version, published_json FROM website_pages WHERE slug = ? LIMIT 1`,
+          args: [slug],
+        });
+        const ver = Number(rowRes.rows[0]?.current_version || 1);
+        const pubStr = String(rowRes.rows[0]?.published_json || '');
+        if (ver === 1 && pubStr.includes('AutoBuffer Studio')) {
+          const json = JSON.stringify(DEFAULT_WEBSITE_PAGES[slug]);
+          await db.execute({
+            sql: `UPDATE website_pages SET draft_json = ?, published_json = ?, updated_at = ?, published_at = ? WHERE slug = ?`,
+            args: [json, json, now, now, slug],
+          });
+        }
+      }
+
+      await db.execute({
+        sql: `INSERT OR IGNORE INTO schema_migrations (id, applied_at) VALUES (?, ?)`,
+        args: ['2026_12_bufferplus_rebrand_v1', now],
+      });
     }
   })();
 
@@ -198,6 +390,84 @@ export function registerWebsiteRoutes(app: Express) {
       });
     } catch {
       return res.status(500).json({ success: false, error: 'Could not load website navigation.' });
+    }
+  });
+
+  app.get('/api/public/capabilities', async (_req, res) => {
+    try {
+      const aiStatus = await getPublicAiStatus({
+        hasGeminiKey: false,
+        hasOpenaiKey: false,
+        hasDeepseekKey: false,
+        userPreferredTitleProvider: 'auto',
+      });
+      const billingStatus = getBillingProviderStatus();
+
+      return res.json({
+        success: true,
+        brand: {
+          name: 'BufferPlus',
+          tagline: 'Giving Buffer the tools it needs',
+        },
+        supportedPlatforms: VERIFIED_BUFFER_PLATFORMS,
+        aiCapabilities: {
+          cloudflareTextConfigured: aiStatus.textProvider.available,
+          cloudflareTextModel: aiStatus.textProvider.model,
+          videoUnderstandingProvider: 'Google Gemini',
+          videoUnderstandingRequirement: 'Bring your own Gemini API key encrypted per user',
+          titleStudioProviders: [
+            {
+              id: 'cloudflare',
+              name: 'Cloudflare Workers AI',
+              keySource: 'server-hosted',
+              supportsVideoFiles: false,
+              supportsTextTitles: true,
+              notes: 'Server-hosted text generation and YouTube SEO Title Studio drafting.',
+            },
+            {
+              id: 'gemini',
+              name: 'Google Gemini',
+              keySource: 'byok',
+              supportsVideoFiles: true,
+              supportsTextTitles: true,
+              notes: 'Analyzes uploaded video files via Gemini Files API and generates SEO titles.',
+            },
+            {
+              id: 'openai',
+              name: 'OpenAI',
+              keySource: 'byok',
+              supportsVideoFiles: false,
+              supportsTextTitles: true,
+              notes: 'Bring-your-own API key for YouTube SEO Title Studio text drafting.',
+            },
+            {
+              id: 'deepseek',
+              name: 'DeepSeek',
+              keySource: 'byok',
+              supportsVideoFiles: false,
+              supportsTextTitles: true,
+              notes: 'Bring-your-own API key for YouTube SEO Title Studio text drafting.',
+            },
+          ],
+        },
+        mobile: {
+          pwaLive: true,
+          androidAppStatus: 'coming_soon',
+          androidBuildNotes:
+            'Responsive mobile web and PWA install are live. Signed Android APK / Google Play distribution is in progress.',
+        },
+        billing: {
+          providerConfigured: billingStatus.providerConfigured,
+          providerName: billingStatus.providerName,
+          trialDays: 7,
+          pricingOrderNotice: PRICING_ORDER_NOTICE,
+          plans: BILLING_PLANS,
+          comparison: PLAN_COMPARISON_ROWS,
+        },
+        roadmap: PUBLIC_ROADMAP_ITEMS,
+      });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Could not load capability metadata.' });
     }
   });
 
@@ -285,10 +555,20 @@ export function registerWebsiteRoutes(app: Express) {
     }
   });
 
-  // Public contact form (validated + rate-limited + saved to Turso)
+  // Public contact form (validated + honeypot + rate-limited + Turso persistence + conditional Resend dispatch)
   app.post('/api/public/contact', async (req, res) => {
     try {
       await initWebsiteSchema();
+
+      // Honeypot bot guard
+      const honeypot = typeof req.body?.website === 'string' ? req.body.website.trim() : '';
+      if (honeypot) {
+        return res.status(400).json({
+          success: false,
+          error: 'Could not verify your submission.',
+        });
+      }
+
       const ip = getClientIp(req);
       if (!allowContactSubmit(ip)) {
         return res.status(429).json({
@@ -297,42 +577,392 @@ export function registerWebsiteRoutes(app: Express) {
         });
       }
 
-      const name = sanitizePlainText(req.body?.name, 100);
-      const email = sanitizePlainText(req.body?.email, 160).toLowerCase();
+      const name = sanitizePlainText(req.body?.name, 100) || (req.authUser?.displayName || '');
+      const rawEmail = sanitizePlainText(req.body?.email, 160).toLowerCase();
+      const email = rawEmail || (req.authUser?.email || '').toLowerCase();
+      const rawCategory = String(req.body?.category || 'general').trim().toLowerCase() as ContactCategory;
+      const category: ContactCategory = ALLOWED_CONTACT_CATEGORIES.has(rawCategory)
+        ? rawCategory
+        : 'general';
+      const subject = sanitizePlainText(req.body?.subject, 140) || 'Support Inquiry';
       const company = sanitizePlainText(req.body?.company, 120);
-      const message = sanitizePlainText(req.body?.message, 2500);
+      const message = sanitizePlainText(req.body?.message, 3000);
 
       if (!name || name.length < 2) {
         return res.status(400).json({ success: false, error: 'Please enter your name.' });
       }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
-        return res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
+        return res.status(400).json({ success: false, error: 'Please enter a valid reply email address.' });
+      }
+      if (subject.length < 3) {
+        return res.status(400).json({
+          success: false,
+          error: 'Please enter a short subject (at least 3 characters).',
+        });
       }
       if (!message || message.length < 10) {
         return res.status(400).json({
           success: false,
-          error: 'Please include a short message (at least 10 characters).',
+          error: 'Please include a clear message (at least 10 characters).',
         });
       }
 
       const db = getDb();
       const id = crypto.randomUUID();
+      const mailResult = await dispatchSupportEmailViaResend({
+        submissionId: id,
+        name,
+        email,
+        subject,
+        category,
+        company,
+        message,
+      });
+
       await db.execute({
-        sql: `INSERT INTO contact_submissions (id, name, email, company, message, ip_address, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        args: [id, name, email, company || null, message, ip.slice(0, 64), Date.now()],
+        sql: `INSERT INTO contact_submissions (id, name, email, subject, category, company, message, user_id, email_delivered, ip_address, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          id,
+          name,
+          email,
+          subject,
+          category,
+          company || null,
+          message,
+          req.authUser?.id || null,
+          mailResult.delivered ? 1 : 0,
+          ip.slice(0, 64),
+          Date.now(),
+        ],
       });
 
       return res.status(201).json({
         success: true,
         id,
-        message: 'Your message has been received. Thank you for reaching out.',
+        emailDelivered: mailResult.delivered,
+        emailConfigured: mailResult.configured,
+        message: mailResult.delivered
+          ? 'Your message was saved and delivered to the BufferPlus support inbox.'
+          : 'Your message was saved to the BufferPlus support database for team review.',
       });
     } catch {
       return res.status(500).json({
         success: false,
         error: 'Could not save your message right now. Please try again later.',
       });
+    }
+  });
+
+  // Public & authenticated feature suggestions submission -> Turso website_suggestions
+  app.post('/api/public/suggestions', async (req, res) => {
+    try {
+      await initWebsiteSchema();
+
+      const honeypot = typeof req.body?.website === 'string' ? req.body.website.trim() : '';
+      if (honeypot) {
+        return res.status(400).json({
+          success: false,
+          error: 'Could not verify your suggestion submission.',
+        });
+      }
+
+      const ip = getClientIp(req);
+      if (!allowSuggestionSubmit(ip)) {
+        return res.status(429).json({
+          success: false,
+          error: 'Rate limit reached for suggestions. Please wait a few minutes before submitting another idea.',
+        });
+      }
+
+      const title = sanitizePlainText(req.body?.title, 120);
+      const rawCat = String(req.body?.category || 'feature').trim().toLowerCase() as SuggestionCategory;
+      const category: SuggestionCategory = ALLOWED_SUGGESTION_CATEGORIES.has(rawCat)
+        ? rawCat
+        : 'feature';
+      const description = sanitizePlainText(req.body?.description, 3000);
+      const supportingInfo = sanitizePlainText(req.body?.supportingInfo, 1500);
+
+      if (!title || title.length < 4) {
+        return res.status(400).json({
+          success: false,
+          error: 'Please enter a descriptive suggestion title (at least 4 characters).',
+        });
+      }
+      if (!description || description.length < 15) {
+        return res.status(400).json({
+          success: false,
+          error: 'Please describe your suggestion clearly (at least 15 characters).',
+        });
+      }
+
+      const ipHash = crypto.createHash('sha256').update(ip || 'unknown').digest('hex').slice(0, 24);
+      const db = getDb();
+      const fifteenMinsAgo = Date.now() - 15 * 60 * 1000;
+
+      const duplicate = await db.execute({
+        sql: `SELECT id FROM website_suggestions
+              WHERE LOWER(title) = LOWER(?) AND ip_hash = ? AND created_at > ?
+              LIMIT 1`,
+        args: [title, ipHash, fifteenMinsAgo],
+      });
+      if (duplicate.rows.length > 0) {
+        return res.status(409).json({
+          success: false,
+          error: 'This exact suggestion was already submitted recently from your connection.',
+        });
+      }
+
+      const id = crypto.randomUUID();
+      await db.execute({
+        sql: `INSERT INTO website_suggestions
+              (id, user_id, user_email, title, category, description, supporting_info, status, ip_hash, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, 'received', ?, ?)`,
+        args: [
+          id,
+          req.authUser?.id || null,
+          req.authUser?.email || null,
+          title,
+          category,
+          description,
+          supportingInfo || null,
+          ipHash,
+          Date.now(),
+        ],
+      });
+
+      return res.status(201).json({
+        success: true,
+        id,
+        message: 'Thank you. Your suggestion has been saved for product team review.',
+      });
+    } catch {
+      return res.status(500).json({
+        success: false,
+        error: 'Could not save your suggestion right now. Please try again later.',
+      });
+    }
+  });
+
+  // ==========================================
+  // BILLING PLANS, STATUS, CHECKOUT & WEBHOOKS
+  // ==========================================
+
+  app.get('/api/billing/plans', (_req, res) => {
+    const provider = getBillingProviderStatus();
+    return res.json({
+      success: true,
+      ...provider,
+      trialDays: 7,
+      pricingOrderNotice: PRICING_ORDER_NOTICE,
+      plans: BILLING_PLANS,
+      comparison: PLAN_COMPARISON_ROWS,
+    });
+  });
+
+  app.get('/api/billing/status', requireAuth, async (req, res) => {
+    try {
+      await initWebsiteSchema();
+      const db = getDb();
+      const subRes = await db.execute({
+        sql: `SELECT plan_id, billing_interval, status, trial_ends_at, current_period_end, cancel_at_period_end, updated_at
+              FROM billing_subscriptions
+              WHERE user_id = ?
+              ORDER BY updated_at DESC
+              LIMIT 1`,
+        args: [req.authUser!.id],
+      });
+      const provider = getBillingProviderStatus();
+
+      if (subRes.rows.length === 0) {
+        return res.json({
+          success: true,
+          ...provider,
+          subscription: {
+            planId: 'free',
+            billingInterval: 'monthly',
+            status: 'active',
+            trialEndsAt: null,
+            currentPeriodEnd: null,
+            cancelAtPeriodEnd: false,
+          },
+        });
+      }
+
+      const row = subRes.rows[0];
+      return res.json({
+        success: true,
+        ...provider,
+        subscription: {
+          planId: String(row.plan_id),
+          billingInterval: String(row.billing_interval || 'monthly'),
+          status: String(row.status),
+          trialEndsAt: row.trial_ends_at != null ? Number(row.trial_ends_at) : null,
+          currentPeriodEnd: row.current_period_end != null ? Number(row.current_period_end) : null,
+          cancelAtPeriodEnd: Boolean(row.cancel_at_period_end),
+        },
+      });
+    } catch {
+      return res.status(500).json({ success: false, error: 'Failed to load billing status.' });
+    }
+  });
+
+  app.post('/api/billing/checkout', requireAuth, async (req, res) => {
+    try {
+      await initWebsiteSchema();
+      const planId = String(req.body?.planId || '').trim().toLowerCase() as BillingPlanId;
+      const interval = (
+        String(req.body?.interval || 'monthly').trim().toLowerCase() === 'yearly' ? 'yearly' : 'monthly'
+      ) as BillingInterval;
+
+      if (planId === 'business') {
+        return res.status(400).json({
+          success: false,
+          errorCode: 'CONTACT_REQUIRED',
+          error: 'Business plans use custom onboarding. Please submit an inquiry via /contact.',
+        });
+      }
+
+      if (planId !== 'creator' && planId !== 'pro') {
+        return res.status(400).json({
+          success: false,
+          errorCode: 'INVALID_PLAN',
+          error: 'Select Creator or Pro to start a 7-day trial checkout.',
+        });
+      }
+
+      const secretKey = (process.env.STRIPE_SECRET_KEY || '').trim();
+      const priceId = getStripePriceIdForPlan(planId, interval);
+      if (!secretKey || !priceId) {
+        return res.status(503).json({
+          success: false,
+          errorCode: 'BILLING_NOT_CONFIGURED',
+          error:
+            'Paid Stripe checkout is not enabled on this deployment yet. You can continue on the Free workspace or contact support.',
+        });
+      }
+
+      const host = req.get('x-forwarded-host') || req.get('host') || 'localhost:3000';
+      const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+        .split(',')[0]
+        .trim();
+      const baseUrl = (process.env.APP_URL || `${proto}://${host}`).replace(/\/$/, '');
+
+      const params = new URLSearchParams({
+        mode: 'subscription',
+        customer_email: req.authUser!.email,
+        'line_items[0][price]': priceId,
+        'line_items[0][quantity]': '1',
+        'subscription_data[trial_period_days]': '7',
+        'metadata[userId]': req.authUser!.id,
+        'metadata[planId]': planId,
+        'metadata[interval]': interval,
+        success_url: `${baseUrl}/dashboard/settings?billing=success`,
+        cancel_url: `${baseUrl}/pricing?billing=cancelled`,
+      });
+
+      const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${secretKey}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: params.toString(),
+      });
+
+      const stripeData: any = await stripeRes.json().catch(() => ({}));
+      if (!stripeRes.ok || !stripeData?.url) {
+        return res.status(502).json({
+          success: false,
+          errorCode: 'BILLING_PROVIDER_ERROR',
+          error: stripeData?.error?.message || 'Unable to start Stripe checkout session.',
+        });
+      }
+
+      return res.json({
+        success: true,
+        checkoutUrl: stripeData.url,
+        sessionId: stripeData.id,
+      });
+    } catch {
+      return res.status(500).json({
+        success: false,
+        error: 'Could not initialize billing checkout.',
+      });
+    }
+  });
+
+  app.post('/api/billing/webhook', async (req, res) => {
+    const webhookSecret = (process.env.STRIPE_WEBHOOK_SECRET || '').trim();
+    if (!webhookSecret) {
+      return res.status(503).json({
+        success: false,
+        errorCode: 'BILLING_WEBHOOK_UNCONFIGURED',
+        error: 'Stripe webhook secret is not configured.',
+      });
+    }
+
+    const sigHeader = req.get('stripe-signature') || undefined;
+    const rawBody: Buffer | string =
+      (req as any).rawBody || Buffer.from(JSON.stringify(req.body || {}), 'utf8');
+
+    if (!verifyStripeWebhookSignature(rawBody, sigHeader, webhookSecret)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid Stripe webhook signature.',
+      });
+    }
+
+    try {
+      await initWebsiteSchema();
+      const event: any =
+        req.body && typeof req.body === 'object'
+          ? req.body
+          : JSON.parse(Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody));
+
+      const eventType = String(event?.type || '');
+      const obj = event?.data?.object || {};
+      const metadata = obj?.metadata || {};
+      const userId = typeof metadata.userId === 'string' ? metadata.userId.trim() : '';
+      const planId = typeof metadata.planId === 'string' ? metadata.planId.trim() : '';
+      const interval = metadata.interval === 'yearly' ? 'yearly' : 'monthly';
+      const now = Date.now();
+      const db = getDb();
+
+      if (eventType === 'checkout.session.completed' && userId && planId) {
+        const subId = obj.subscription ? String(obj.subscription) : null;
+        const custId = obj.customer ? String(obj.customer) : null;
+        await db.execute({
+          sql: `INSERT INTO billing_subscriptions
+                (id, user_id, provider, customer_id, subscription_id, plan_id, billing_interval, status, updated_at, created_at)
+                VALUES (?, ?, 'stripe', ?, ?, ?, ?, 'trialing', ?, ?)`,
+          args: [crypto.randomUUID(), userId, custId, subId, planId, interval, now, now],
+        });
+      } else if (
+        (eventType === 'customer.subscription.updated' ||
+          eventType === 'customer.subscription.deleted') &&
+        obj?.id
+      ) {
+        const subId = String(obj.id);
+        const status =
+          eventType === 'customer.subscription.deleted'
+            ? 'canceled'
+            : String(obj.status || 'active');
+        const trialEnd = obj.trial_end ? Number(obj.trial_end) * 1000 : null;
+        const periodEnd = obj.current_period_end ? Number(obj.current_period_end) * 1000 : null;
+        const cancelAtEnd = obj.cancel_at_period_end ? 1 : 0;
+
+        await db.execute({
+          sql: `UPDATE billing_subscriptions
+                SET status = ?, trial_ends_at = ?, current_period_end = ?, cancel_at_period_end = ?, updated_at = ?
+                WHERE subscription_id = ?`,
+          args: [status, trialEnd, periodEnd, cancelAtEnd, now, subId],
+        });
+      }
+
+      return res.json({ received: true });
+    } catch {
+      return res.status(400).json({ success: false, error: 'Malformed webhook payload.' });
     }
   });
 
@@ -358,12 +988,22 @@ export function registerWebsiteRoutes(app: Express) {
           args: [],
         }),
         db.execute({
-          sql: `SELECT id, name, email, company, message, created_at FROM contact_submissions ORDER BY created_at DESC LIMIT 50`,
+          sql: `SELECT id, name, email, subject, category, company, message, email_delivered, created_at FROM contact_submissions ORDER BY created_at DESC LIMIT 50`,
           args: [],
         }),
       ]);
 
-      const pages: Record<string, { draft: WebsitePageContent; published: WebsitePageContent; version: number; hasUnpublishedChanges: boolean; updatedAt: number; publishedAt: number }> = {};
+      const pages: Record<
+        string,
+        {
+          draft: WebsitePageContent;
+          published: WebsitePageContent;
+          version: number;
+          hasUnpublishedChanges: boolean;
+          updatedAt: number;
+          publishedAt: number;
+        }
+      > = {};
       for (const row of pagesRes.rows) {
         const slug = String(row.slug) as WebsitePageSlug;
         if (!isValidPageSlug(slug)) continue;
@@ -382,10 +1022,16 @@ export function registerWebsiteRoutes(app: Express) {
 
       const settingsRow = settingsRes.rows[0];
       const settingsDraft = settingsRow
-        ? sanitizeSiteSettings(safeParseJson(settingsRow.draft_json, DEFAULT_SITE_SETTINGS), DEFAULT_SITE_SETTINGS)
+        ? sanitizeSiteSettings(
+            safeParseJson(settingsRow.draft_json, DEFAULT_SITE_SETTINGS),
+            DEFAULT_SITE_SETTINGS
+          )
         : DEFAULT_SITE_SETTINGS;
       const settingsPublished = settingsRow
-        ? sanitizeSiteSettings(safeParseJson(settingsRow.published_json, DEFAULT_SITE_SETTINGS), DEFAULT_SITE_SETTINGS)
+        ? sanitizeSiteSettings(
+            safeParseJson(settingsRow.published_json, DEFAULT_SITE_SETTINGS),
+            DEFAULT_SITE_SETTINGS
+          )
         : DEFAULT_SITE_SETTINGS;
 
       const assets = assetsRes.rows.map((r) => ({
@@ -401,8 +1047,11 @@ export function registerWebsiteRoutes(app: Express) {
         id: String(r.id),
         name: String(r.name),
         email: String(r.email),
+        subject: r.subject ? String(r.subject) : 'Support Inquiry',
+        category: r.category ? String(r.category) : 'general',
         company: r.company ? String(r.company) : '',
         message: String(r.message),
+        emailDelivered: Boolean(r.email_delivered),
         createdAt: Number(r.created_at),
       }));
 
@@ -589,7 +1238,6 @@ export function registerWebsiteRoutes(app: Express) {
         const now = Date.now();
         const json = JSON.stringify(restored);
 
-        // Save restored snapshot as both draft and published (preserving full immutable history)
         await db.execute({
           sql: `UPDATE website_pages
                 SET draft_json = ?, published_json = ?, current_version = ?, updated_at = ?, published_at = ?
